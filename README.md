@@ -304,7 +304,7 @@ Each cell also gets a JSON line with `"lte_prio"` and `"legacy_prio"`.
 The decoder is the upstream `lte_phy` style: the `esp_sdr_sib3_parse` / `sib5` / `sib6` / `sib7` functions in
 `components/lte_phy/system_info.c`, the SI-window read in `components/phy10/phy10_si.c`, the scanner read in
 `apps/cell_scan/main/scan.c`, and the schedule mask from SIB1's `schedulingInfoList` in `apps/cell_scan/main/sib1.c`.
-A host-side check of the four parsers, no radio or ESP-IDF needed, is in `tests/system_info_host.c`.
+Golden-vector host tests (no radio or ESP-IDF; `make -C tests test`) feed the parsers real UPER payloads generated from the 3GPP ASN.1 (`tests/vectors/rrc_8_6_0.asn`, `scripts/gen_sib_vectors.py`).
 
 ## Docs
 
