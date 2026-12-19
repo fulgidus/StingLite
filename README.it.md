@@ -32,12 +32,13 @@ sul 2G. Si leggono dalla broadcast (niente SIM, niente attach) e vengono stampat
 
 ```
    MHz   band  PCI  type  width   ports  signal (dB, relative)  SNR (dB)  details
-  2140.0    1   37  FDD   10 MHz      2                  -47.8       9.6  PLMN 001/01 TAC 4321 cell 26113 | prio lte 5 legacy 7
+  2140.0    1   37  FDD   10 MHz      2                  -47.8       9.6  PLMN 001/01 TAC 4321 cell 26113 | prio lte 5 legacy 7 (prefers legacy)
 ```
 
-Una priorità `legacy` maggiore di quella `lte` nella stessa cella è l'indicatore del downgrade 2G. Lo scanner
-stampa entrambi i numeri e lascia il verdetto a chi legge: è un osservatore passivo, non un rilevatore con
-un'opinione. Ogni cella ha anche una riga JSON con `"lte_prio"` e `"legacy_prio"`.
+Il tag tra parentesi è il verdetto: `prefers legacy` quando la priorità legacy è più alta di quella LTE
+(indicatore del downgrade 2G), `legacy only` quando sono pubblicizzati solo vicini legacy senza priorità LTE,
+`none` altrimenti. La regola è una funzione sola, `scan_verdict.c`, testata sull'host.
+Ogni cella ha anche una riga JSON con `"lte_prio"`, `"legacy_prio"` e `"downgrade"`.
 
 Il decoder segue lo stile di `lte_phy` di upstream: le funzioni `esp_sdr_sib3_parse` / `sib5` / `sib6` / `sib7`
 in `components/lte_phy/system_info.c`, la lettura nella finestra SI in `components/phy10/phy10_si.c`, la lettura

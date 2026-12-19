@@ -36,8 +36,12 @@ idf.py build flash monitor
 
 **The table:** frequency, band, cell number (PCI), FDD or TDD, width and antenna ports (from the cell's MIB),
 signal (dB, relative to this board's input) and SNR. For 10 MHz cells with 2 ports, `details` shows the cell's
-SIB1: its operators (PLMN, MCC/MNC), area code (TAC) and 28-bit cell identity. Other widths say `details: 10 MHz
-cells only for now`. TDD cells are listed as not supported; extended-CP cells (rare) may be missed. Every cell also gets one `JSON` line.
+SIB1: its operators (PLMN, MCC/MNC), area code (TAC) and 28-bit cell identity, followed by the cell reselection
+priorities the cell broadcasts (`prio lte <n> legacy <n> (<verdict>)`: `prefers legacy` when a legacy 3G/2G
+neighbour is given a higher priority than the best LTE one, `legacy only` when only legacy neighbours are
+advertised, `none` otherwise). Other widths say `details: 10 MHz cells only for now`. TDD cells are listed as
+not supported; extended-CP cells (rare) may be missed. Every cell also gets one `JSON` line, with
+`lte_prio`, `legacy_prio` and `downgrade` when the priorities were decoded.
 A very strong cell (for example one cabled to the board) also reaches the radio 16, 32 or 48 MHz away from its
 frequency, because the 16 MS/s capture folds them onto each other. The scanner re-checks every cell it finds with a
 40 MS/s capture, where such copies land elsewhere, and lists only the real one.
