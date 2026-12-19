@@ -1,5 +1,3 @@
-<div align="center">
-
 # NoModem: LTE on a $5 ESP32-S3
 
 **No modem chip. No SIM card. A real mobile network and real data.**
@@ -281,6 +279,12 @@ Step by step, with hardware, crystal and troubleshooting: **[Getting started](do
 | Signing in to any cell without per-cell tables | ⬜ |
 | IPv6, SMS, roaming, power saving | ⬜ |
 
+## Broadcast cell reselection priorities (SIB3/5/6/7)
+
+Besides SIB1 (PLMN, TAC, cell identity), the scanner decodes the cell reselection priorities broadcast in
+**SIB3** (serving frequency), **SIB5** (inter-frequency LTE neighbours), **SIB6** and **SIB7** (legacy 3G/2G
+neighbours). They are read from the broadcast — no SIM, no attach — and printed with the scan:
+
 ## Support the project
 
 NoModem is a side project, tested in short slots in an academic lab close to my place that lets me use its test
@@ -295,7 +299,11 @@ weeks, and for base station mode ([#34](../../issues/34)).
 
 NoModem has no token or coin. Any crypto using its name isn't mine.
 
-The decoder is the upstream `lte_phy` style: the `esp_sdr_sib3_parse` / `sib5` / `sib6` / `sib7` functions in
+A `legacy` priority higher than `lte` in the same cell is the 2G-downgrade indicator. The scanner prints both
+numbers and leaves the verdict to the reader: it is a passive observer, not a detector with an opinion.
+Each cell's JSON line carries the same two values (`lte_prio`, `legacy_prio`).
+
+The decoders (`esp_sdr_sib3_parse` and the same for 5, 6 and 7) are in
 `components/lte_phy/system_info.c`, the SI-window read in `components/phy10/phy10_si.c`, the scanner read in
 `apps/cell_scan/main/scan.c`, and the schedule mask from SIB1's `schedulingInfoList` in `apps/cell_scan/main/sib1.c`.
 Golden-vector host tests (no radio or ESP-IDF; `make -C tests test`) feed the parsers UPER payloads generated with
