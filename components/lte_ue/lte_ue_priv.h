@@ -397,6 +397,10 @@ struct s3_lte_system_info {
 	float cfo;	/* the MIB sync's DL CFO estimate (Hz) */
 	uint64_t sync_cycle;	/* the MIB sync's capture start (cycles) */
 	bool sib2_cached;	/* rach from the cache (SIB1 tag unchanged) */
+	/* cellReselectionPriority of the broadcast SIBs (phy10_si.c read_other_sibs): the LTE serving/neighbour
+	 * priority (SIB3/SIB5) and the highest legacy 3G/2G neighbour priority (SIB6/SIB7), 0 when unset. */
+	unsigned lte_priority, legacy_priority;
+	bool lte_priority_set, legacy_priority_set;
 };
 
 struct s3_lte_prerach {

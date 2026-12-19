@@ -217,6 +217,43 @@ static void read_sib1(struct cell *c, uint64_t frame_start, struct esp_sdr_rx_bu
 	}
 }
 
+/* SIB3/5/6/7 in the SI window after SIB1. Each SI message carries one SIB (the first entry of its
+ * sib-TypeAndInfo list); a parser rejects a payload whose entry key is not its own. Priorities only:
+ * SIB3/SIB5 give the LTE serving/neighbour cellReselectionPriority, SIB6/SIB7 the legacy 3G/2G one.
+ * The window is the cell's own SI period (SIB1 schedules it); the sweep covers one window at each phase. */
+static void read_other_sibs(struct cell *c, uint64_t frame_start, struct esp_sdr_rx_burst *b)
+{
+	const uint64_t mask = c->si.sib_schedule_mask; /* from SIB1's schedulingInfoList: bit = sib-Type */
+	if (!mask) return;
+	const unsigned period = c->si.si_period_frames * 10; /* frames per SI period (SIB1 si-Periodicity) */
+	const unsigned window = c->si.si_window_ms ? c->si.si_window_ms : 1; /* ms -> try each subframe in it */
+	for (unsigned i = 0; i < window; i++) {
+		if (i % 20 == 5) continue; /* SF5 of an even frame carries SIB1 */
+		int start;
+		if (capture_sf(next_sf(frame_start, period, i), b, &start) != 0) continue;
+		uint8_t payload[96];
+		const int len = esp_sdr_si_from_capture(b->words, (int)b->count, start, (int)(i % 10), payload, sizeof(payload));
+		if (len <= 0) continue;
+		struct esp_sdr_sib_priority p;
+		if ((mask & (1ULL << 3)) && esp_sdr_sib3_parse(payload, (size_t)len, &p) == 0 && p.present) {
+			c->lte_prio = p.priority;
+			c->lte_prio_set = true;
+		}
+		if ((mask & (1ULL << 5)) && esp_sdr_sib5_parse(payload, (size_t)len, &p) == 0 && p.present) {
+			c->lte_prio = p.priority;
+			c->lte_prio_set = true;
+		}
+		if ((mask & (1ULL << 6)) && esp_sdr_sib6_parse(payload, (size_t)len, &p) == 0 && p.present) {
+			c->legacy_prio = p.priority;
+			c->legacy_prio_set = true;
+		}
+		if ((mask & (1ULL << 7)) && esp_sdr_sib7_parse(payload, (size_t)len, &p) == 0 && p.present) {
+			c->legacy_prio = p.priority;
+			c->legacy_prio_set = true;
+		}
+	}
+}
+
 /* The capture at 16 MS/s folds everything k * 16 MHz from the LO onto it: a strong cell 16, 32 or 48 MHz away shows
  * here with its own PCI (the front end's filter is wider). At 40 MS/s that cell folds to -16, -8 or +8 MHz instead:
  * a short 40 MS/s capture on the cell's PSS keeps the real cell and drops the image. */
@@ -255,7 +292,10 @@ static void details(struct cell *c)
 	if (read_mib(c, &frame_start, &b, &cfo, &c->xtal_ok) == 1) {
 		c->ppb = ppb_for(ppb, cfo, c->khz);
 		c->cfo_hz = (float)(ppb_was - c->ppb) * hz_of(c->khz) * 1e-9f; /* the precise offset at the scan's value */
-		if (c->nprb == 50 && c->ports == 2) read_sib1(c, frame_start, &b);
+		if (c->nprb == 50 && c->ports == 2) {
+			read_sib1(c, frame_start, &b);
+			if (c->sib1) read_other_sibs(c, frame_start, &b);
+		}
 	}
 out:
 	(void)esp_sdr_set_freq_corr_ppb(ppb_was);
@@ -411,6 +451,13 @@ void scan_print(const struct cell *c, int n)
 		} else {
 			snprintf(details, sizeof(details), "no SIB1 (weak?)");
 		}
+		/* cellReselectionPriority of the broadcast SIBs, when decoded (36.331): both shown, no verdict — a
+		 * higher legacy than LTE priority is the 2G-downgrade indicator, decided by the consumer. */
+		if (c->sib1 && (c->lte_prio_set || c->legacy_prio_set)) {
+			size_t at = strlen(details);
+			snprintf(details + at, sizeof(details) - at, " | prio lte %u legacy %u",
+				 c->lte_prio_set ? c->lte_prio : 0u, c->legacy_prio_set ? c->legacy_prio : 0u);
+		}
 		char width[24] = "-";
 		if (c->nprb) snprintf(width, sizeof(width), "%g MHz", c->nprb == 6 ? 1.4 : c->nprb / 5.0);
 		P("%6ld.%ld %4d  %3d  %-4s  %-7s %5s  %21.1f  %8.1f  %s\n", (long)(c->khz / 1000),
@@ -433,6 +480,8 @@ void scan_print(const struct cell *c, int n)
 			       (long)x->ppb);
 		if (x->sib1) P(",\"plmn\":[%s],\"tac\":%u,\"cell_id\":%u,\"barred\":%s", p, x->si.tac, x->si.cell_id,
 			       x->si.barred ? "true" : "false");
+		if (x->lte_prio_set) P(",\"lte_prio\":%u", x->lte_prio);
+		if (x->legacy_prio_set) P(",\"legacy_prio\":%u", x->legacy_prio);
 		P("}\n");
 	}
 }

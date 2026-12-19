@@ -122,8 +122,22 @@ struct esp_sdr_sib1_cell {
 	int mcc, mnc, mnc_digits, nplmn, barred;
 	unsigned si_period_frames, si_window_ms, si_value_tag;
 	bool tdd;
+	/* SibTypeAndInfo in SIB1's schedulingInfoList (36.331 5.2.1.2): one bit per announced SIB type, the
+	 * position is the sib-Type value (3 SIB3, 5 SIB5, 6 SIB6, 7 SIB7, ...), 0 for an empty list. */
+	uint64_t sib_schedule_mask;
 };
 int esp_sdr_sib1_parse(const uint8_t* sib1, int nbytes, struct esp_sdr_sib1_cell* c);
+/* Cell reselection priorities of the broadcast SIBs (36.331 6.3.1, UPER):
+ * SIB3 serving cell, SIB5 inter-frequency LTE neighbours, SIB6/SIB7 legacy (UTRA/GSM) neighbours.
+ * The priority is the 3-bit cellReselectionPriority (0..7), 0 when the list entry carries none. */
+struct esp_sdr_sib_priority {
+	bool present;
+	unsigned priority;
+};
+int esp_sdr_sib3_parse(const uint8_t *si, size_t size, struct esp_sdr_sib_priority *out);
+int esp_sdr_sib5_parse(const uint8_t *si, size_t size, struct esp_sdr_sib_priority *out);
+int esp_sdr_sib6_parse(const uint8_t *si, size_t size, struct esp_sdr_sib_priority *out);
+int esp_sdr_sib7_parse(const uint8_t *si, size_t size, struct esp_sdr_sib_priority *out);
 struct esp_sdr_sib2_rach {
 	uint16_t root, n1pucch;
 	uint8_t prach_index, prach_rb, zcz, group_a_preambles;
