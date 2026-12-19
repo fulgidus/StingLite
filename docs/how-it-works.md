@@ -23,7 +23,7 @@ is hand-tuned and placed in fast internal RAM.
 | Step | What happens |
 |---|---|
 | 1. Find the cell | Record a few ms of signal, find the cell's sync signals, measure timing and frequency error. |
-| 2. Read the cell's settings | Decode its broadcast messages (MIB, SIB1, SIB2). |
+| 2. Read the cell's settings | Decode its broadcast messages: MIB, SIB1 (the cell's identity and the SI schedule), SIB2 (the random-access settings), and the SIB3/5/6/7 priorities (the 3G/2G neighbour priorities, read from the same SI window; the scanner prints them as `prio lte`/`legacy`). |
 | 3. Knock | Send a random-access preamble (made on the chip for the cell's settings, once, and kept in flash). |
 | 4. First answer | The cell answers with a temporary ID, a timing correction and an uplink slot. |
 | 5. Ask to connect | Send "RRC connection request" in that slot; the cell answers with the connection set-up. |
