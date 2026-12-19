@@ -295,6 +295,12 @@ weeks, and for base station mode ([#34](../../issues/34)).
 
 NoModem has no token or coin. Any crypto using its name isn't mine.
 
+The decoder is the upstream `lte_phy` style: the `esp_sdr_sib3_parse` / `sib5` / `sib6` / `sib7` functions in
+`components/lte_phy/system_info.c`, the SI-window read in `components/phy10/phy10_si.c`, the scanner read in
+`apps/cell_scan/main/scan.c`, and the schedule mask from SIB1's `schedulingInfoList` in `apps/cell_scan/main/sib1.c`.
+Golden-vector host tests (no radio or ESP-IDF; `make -C tests test`) feed the parsers UPER payloads generated with
+`scripts/gen_sib_vectors.py` (`asn1tools` plus the 3GPP TS 36.331 ASN.1, not vendored here).
+
 ## Docs
 
 - [Getting started](docs/getting-started.md): what to buy, build, flash, your cell, troubleshooting.
