@@ -2,7 +2,7 @@ set(repo ${CMAKE_CURRENT_LIST_DIR}/../../..)
 
 # The console (app_main.c, on apps/lab_shell.c), the scan (scan.c) and the cell search (pss.c, sss.c, synth.c and
 # sib1.c: plain C, also built on the PC).
-idf_component_register(SRCS "app_main.c" "scan.c" "pss.c" "sss.c" "synth.c" "sib1.c" "../../lab_shell.c"
+idf_component_register(SRCS "app_main.c" "scan.c" "scan_verdict.c" "pss.c" "sss.c" "synth.c" "sib1.c" "../../lab_shell.c"
                        INCLUDE_DIRS "." "../.."
                        REQUIRES esp_sdr sdr_os lte_phy board_xtal esp_timer)
 # lte_phy_internal.h (the PHY worker's start) is not in lte_phy's public include folder.

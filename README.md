@@ -295,12 +295,13 @@ They are read from the broadcast (no SIM, no attach) and printed with the scan:
 
 ```
    MHz   band  PCI  type  width   ports  signal (dB, relative)  SNR (dB)  details
-  2140.0    1   37  FDD   10 MHz      2                  -47.8       9.6  PLMN 001/01 TAC 4321 cell 26113 | prio lte 5 legacy 7
+  2140.0    1   37  FDD   10 MHz      2                  -47.8       9.6  PLMN 001/01 TAC 4321 cell 26113 | prio lte 5 legacy 7 (prefers legacy)
 ```
 
-A `legacy` priority higher than `lte` in the same cell is the 2G-downgrade indicator. The scanner prints both
-numbers and leaves the verdict to the reader: it is a passive observer, not a detector with an opinion.
-Each cell also gets a JSON line with `"lte_prio"` and `"legacy_prio"`.
+The parenthesised tag is the verdict: `prefers legacy` when the legacy priority is higher than the best LTE
+one (the 2G-downgrade indicator), `legacy only` when legacy neighbours are advertised with no LTE priority,
+`none` otherwise. The rule is one function, `scan_verdict.c`, unit-tested on the host.
+Each cell also gets a JSON line with `"lte_prio"`, `"legacy_prio"` and `"downgrade"`.
 
 The decoder is the upstream `lte_phy` style: the `esp_sdr_sib3_parse` / `sib5` / `sib6` / `sib7` functions in
 `components/lte_phy/system_info.c`, the SI-window read in `components/phy10/phy10_si.c`, the scanner read in

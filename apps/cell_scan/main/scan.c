@@ -14,6 +14,7 @@
 
 #include "lte_phy_internal.h"
 #include "scan.h"
+#include "scan_verdict.h"
 #include "sdr_os.h"
 
 #define P sdr_console_printf
@@ -435,7 +436,7 @@ void scan_print(const struct cell *c, int n)
 	const struct cell *const base = c;
 	P("\n   MHz   band  PCI  type  width   ports  signal (dB, relative)  SNR (dB)  details\n");
 	for (int i = 0; i < n; i++, c++) {
-		char details[96] = "";
+		char details[128] = "";
 		if (c->layout >= CS_TDD_NORMAL) snprintf(details, sizeof(details), "TDD: not supported");
 		else if (c->layout == CS_FDD_EXT) snprintf(details, sizeof(details), "extended CP: not supported");
 		else if (!c->nprb) snprintf(details, sizeof(details), "no MIB (weak?)");
@@ -451,12 +452,14 @@ void scan_print(const struct cell *c, int n)
 		} else {
 			snprintf(details, sizeof(details), "no SIB1 (weak?)");
 		}
-		/* cellReselectionPriority of the broadcast SIBs, when decoded (36.331): both shown, no verdict — a
-		 * higher legacy than LTE priority is the 2G-downgrade indicator, decided by the consumer. */
+		/* cellReselectionPriority of the broadcast SIBs, when decoded (36.331): both numbers and the verdict
+		 * (scan_verdict.c) — a higher legacy than LTE priority is the 2G-downgrade indicator. */
 		if (c->sib1 && (c->lte_prio_set || c->legacy_prio_set)) {
 			size_t at = strlen(details);
-			snprintf(details + at, sizeof(details) - at, " | prio lte %u legacy %u",
-				 c->lte_prio_set ? c->lte_prio : 0u, c->legacy_prio_set ? c->legacy_prio : 0u);
+			snprintf(details + at, sizeof(details) - at, " | prio lte %u legacy %u (%s)",
+				 c->lte_prio_set ? c->lte_prio : 0u, c->legacy_prio_set ? c->legacy_prio : 0u,
+				 scan_downgrade_name(scan_downgrade_verdict(c->lte_prio_set, c->lte_prio,
+									      c->legacy_prio_set, c->legacy_prio)));
 		}
 		char width[24] = "-";
 		if (c->nprb) snprintf(width, sizeof(width), "%g MHz", c->nprb == 6 ? 1.4 : c->nprb / 5.0);
@@ -482,6 +485,9 @@ void scan_print(const struct cell *c, int n)
 			       x->si.barred ? "true" : "false");
 		if (x->lte_prio_set) P(",\"lte_prio\":%u", x->lte_prio);
 		if (x->legacy_prio_set) P(",\"legacy_prio\":%u", x->legacy_prio);
+		if (x->lte_prio_set || x->legacy_prio_set)
+			P(",\"downgrade\":\"%s\"", scan_downgrade_name(scan_downgrade_verdict(
+				x->lte_prio_set, x->lte_prio, x->legacy_prio_set, x->legacy_prio)));
 		P("}\n");
 	}
 }
