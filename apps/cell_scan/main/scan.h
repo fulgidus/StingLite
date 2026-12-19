@@ -15,6 +15,10 @@ struct sib1_info {
 	} plmn[6];
 	unsigned tac, cell_id;
 	bool barred, tdd;
+	/* one bit per sib-Type announced in SIB1's schedulingInfoList (sib-Type value, 3 SIB3 ... 7 SIB7) */
+	uint64_t sib_schedule_mask;
+	unsigned si_period_frames;	/* first schedulingInfoList si-Periodicity, in radio frames */
+	unsigned si_window_ms;		/* si-WindowLength, ms */
 };
 int sib1_cell(const uint8_t *b, int size, struct sib1_info *out);
 
@@ -30,6 +34,10 @@ struct cell {
 	bool weak;		/* a weak SSS: kept only with a MIB */
 	bool sib1;
 	struct sib1_info si;
+	/* cellReselectionPriority from the broadcast SIBs (36.331): highest LTE neighbour/serving priority and
+	 * highest legacy 3G/2G neighbour priority, set only when the corresponding SIB decoded. */
+	unsigned lte_prio, legacy_prio;
+	bool lte_prio_set, legacy_prio_set;
 };
 
 #define SCAN_CELLS_MAX 32

@@ -1,0 +1,14 @@
+# Test vectors
+
+`rrc_8_6_0.asn` is the 3GPP TS 36.331 ASN.1 (version 8.12.0, LTE RRC) module, taken from the
+`eerimoq/asn1tools` test corpus (`tests/files/3gpp/rrc_8_6_0.asn`). It is the reference the
+SIB3/5/6/7 parsers in `components/lte_phy/system_info.c` were checked against, field by field.
+
+It is checked in so the golden vectors can be regenerated offline, with no download:
+
+    python3 -m venv /tmp/asn1 && /tmp/asn1/bin/pip install asn1tools==0.169.0
+    /tmp/asn1/bin/python scripts/gen_sib_vectors.py
+
+The script prints the hex payloads and the expected `cellReselectionPriority` that
+`tests/sib_golden_test.c` asserts. `asn1tools` is needed only to regenerate the vectors, not to
+build the firmware or run the tests (the payloads are constants in the test source).

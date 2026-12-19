@@ -51,7 +51,9 @@ int esp_sdr_sib1_parse(const uint8_t *sib1, int size, struct esp_sdr_sib1_cell *
 		for (unsigned j = 0; j < sibs; j++) {
 			bool extension = rrc_read(&in, 1);
 			if (extension && rrc_read(&in, 1)) return -ENOTSUP;
-			rrc_read(&in, extension ? 6 : 4);
+			unsigned type = rrc_read(&in, extension ? 6 : 4);
+			/* SIB-Type ENUMERATED: sibType3=0 .. sibType11=8, so the SIB number is type + 3. */
+			if (type <= 8) cell.sib_schedule_mask |= 1ULL << (type + 3);
 		}
 	}
 	if (cell.tdd) rrc_read(&in, 7);
@@ -125,3 +127,203 @@ bool esp_sdr_prach_format0_opportunity(unsigned index, unsigned sfn, unsigned su
 	    ((index < 3 || index == 15) && (sfn & 1))) return false;
 	return (subframes[index] >> subframe) & 1;
 }
+
+/* The SI payload of a SystemInformation message starts with the same 3-bit criticalExtensions choice as SIB2
+ * (SystemInformation-r8). sib-TypeAndInfo is a SEQUENCE OF entries; each entry is a CHOICE (extensible, lb 0
+ * ub 9) whose value is a 4-bit key unless the extension bit selects the future group. The keys are not SIB
+ * numbers: Sib2=0, Sib3=1, Sib4=2, Sib5=3, Sib6=4, Sib7=5. Each parser accepts only its own entry.
+ * A SIB is a SEQUENCE OF that follows its entry key; SIB3, SIB5 and SIB6 carry the ext marker bit; SIB7 too. */
+
+/* Enter the first sib-TypeAndInfo entry and accept only the expected key (Sib3=1, Sib5=3, Sib6=4, Sib7=5).
+ * Returns 0 with *in positioned on the SIB's own SEQUENCE (its ext marker follows). */
+static int si_entry_first(struct rrc_bits *in, unsigned want_key)
+{
+	if (rrc_read(in, 3) != 0) return -ENOMSG; /* SystemInformation-r8. */
+	(void)rrc_read(in, 1); /* nonCriticalExtension, OPTIONAL */
+	(void)rrc_read(in, 5); /* sib-TypeAndInfo: SEQUENCE OF size 1..32 (5-bit length, n-1) */
+	bool ext = rrc_read(in, 1); /* entry CHOICE extension marker */
+	unsigned key = rrc_read(in, 4);
+	if (ext) return -ENOTSUP; /* entry of the future extension group */
+	if (key != want_key || in->truncated) return -ENOMSG;
+	return 0;
+}
+
+int esp_sdr_sib3_parse(const uint8_t *si, size_t size, struct esp_sdr_sib_priority *out)
+{
+	if (!si || !out || size == 0 || size > SIZE_MAX / 8) return -EINVAL;
+	*out = (struct esp_sdr_sib_priority){0};
+	struct rrc_bits in = {.bytes = si, .bits = size * 8};
+	int rc = si_entry_first(&in, 1);
+	if (rc != 0) return rc;
+	(void)rrc_read(&in, 1); /* SIB3's own ext marker */
+	(void)rrc_read(&in, 4); /* q-Hyst ENUMERATED(0..15) */
+	bool speed = rrc_read(&in, 1);
+	if (speed) { /* SpeedStateReselectionPars: MobilityStateParameters + q-HystSF */
+		(void)rrc_read(&in, 3); /* t-Evaluation ENUMERATED(0..7) */
+		(void)rrc_read(&in, 3); /* t-HystNormal ENUMERATED(0..7) */
+		(void)rrc_read(&in, 4); /* n-CellChangeMedium INTEGER(1..16) */
+		(void)rrc_read(&in, 4); /* n-CellChangeHigh INTEGER(1..16) */
+		(void)rrc_read(&in, 4); /* q-HystSF: sf-Medium, sf-High, each ENUMERATED(0..3) */
+	}
+	bool s_non_intra = rrc_read(&in, 1);
+	if (s_non_intra) (void)rrc_read(&in, 5); /* ReselectionThreshold */
+	(void)rrc_read(&in, 5); /* threshServingLow */
+	out->priority = rrc_read(&in, 3);
+	out->present = true;
+	return in.truncated ? -EBADMSG : 0;
+}
+
+int esp_sdr_sib5_parse(const uint8_t *si, size_t size, struct esp_sdr_sib_priority *out)
+{
+	if (!si || !out || size == 0 || size > SIZE_MAX / 8) return -EINVAL;
+	*out = (struct esp_sdr_sib_priority){0};
+	struct rrc_bits in = {.bytes = si, .bits = size * 8};
+	int rc = si_entry_first(&in, 3);
+	if (rc != 0) return rc;
+	(void)rrc_read(&in, 1); /* SIB5's own ext marker */
+	unsigned count = rrc_read(&in, 3) + 1; /* InterFreqCarrierFreqList: 1..8 */
+	unsigned best = 0;
+	bool any = false;
+	for (unsigned i = 0; i < count; i++) {
+		(void)rrc_read(&in, 1); /* InterFreqCarrierFreqInfo ext marker */
+		unsigned opt = rrc_read(&in, 6); /* optional bitmap: p-Max, t-ReselectionEUTRA-SF,
+						    cellReselectionPriority, q-OffsetFreq,
+						    interFreqNeighCellList, interFreqBlackCellList */
+		(void)rrc_read(&in, 16); /* dl-CarrierFreq ARFCN(0..65535) */
+		(void)rrc_read(&in, 6); /* q-RxLevMin INTEGER(-70..-22) */
+		if (opt & 0x20) (void)rrc_read(&in, 6); /* p-Max(-30..33) */
+		(void)rrc_read(&in, 3); /* t-ReselectionEUTRA(0..7) */
+		if (opt & 0x10) (void)rrc_read(&in, 4); /* t-ReselectionEUTRA-SF: sf-Medium+sf-High, 2 bits each */
+		(void)rrc_read(&in, 5); /* threshX-High(0..31) */
+		(void)rrc_read(&in, 5); /* threshX-Low(0..31) */
+		(void)rrc_read(&in, 3); /* allowedMeasBandwidth ENUM(0..5) */
+		(void)rrc_read(&in, 1); /* presenceAntennaPort1 */
+		if (opt & 0x08) { /* cellReselectionPriority */
+			unsigned p = rrc_read(&in, 3);
+			if (p > best) best = p;
+			any = true;
+		}
+		(void)rrc_read(&in, 2); /* neighCellConfig BIT STRING(2) */
+		if (opt & 0x04) (void)rrc_read(&in, 5); /* q-OffsetFreq ENUM(0..30) */
+		if (opt & 0x02) { /* InterFreqNeighCellList: 1..16 entries of (physCellId 9, q-OffsetCell 4) */
+			unsigned n = rrc_read(&in, 4) + 1;
+			for (unsigned j = 0; j < n; j++) {
+				(void)rrc_read(&in, 9);
+				(void)rrc_read(&in, 4);
+			}
+		}
+		if (opt & 0x01) { /* InterFreqBlackCellList: 1..16 entries of (start 9, range 3) */
+			unsigned n = rrc_read(&in, 4) + 1;
+			for (unsigned j = 0; j < n; j++) {
+				(void)rrc_read(&in, 9);
+				(void)rrc_read(&in, 3);
+			}
+		}
+		if (in.truncated) return -EBADMSG;
+	}
+	out->priority = best;
+	out->present = any;
+	return 0;
+}
+
+int esp_sdr_sib6_parse(const uint8_t *si, size_t size, struct esp_sdr_sib_priority *out)
+{
+	if (!si || !out || size == 0 || size > SIZE_MAX / 8) return -EINVAL;
+	*out = (struct esp_sdr_sib_priority){0};
+	struct rrc_bits in = {.bytes = si, .bits = size * 8};
+	int rc = si_entry_first(&in, 4);
+	if (rc != 0) return rc;
+	(void)rrc_read(&in, 1); /* SIB6's own ext marker */
+	unsigned opt = rrc_read(&in, 3); /* optional bitmap: carrierFreqListUTRA-FDD,
+					    carrierFreqListUTRA-TDD, t-ReselectionUTRA-SF */
+	unsigned best = 0;
+	bool any = false;
+	if (opt & 0x04) { /* carrierFreqListUTRA-FDD: 1..16 entries */
+		unsigned count = rrc_read(&in, 4) + 1;
+		for (unsigned i = 0; i < count; i++) {
+			(void)rrc_read(&in, 1); /* CarrierFreqUTRA-FDD ext marker */
+			bool prio = rrc_read(&in, 1); /* optional bitmap: cellReselectionPriority */
+			(void)rrc_read(&in, 14); /* carrierFreq ARFCN(0..16383) */
+			if (prio) {
+				unsigned p = rrc_read(&in, 3);
+				if (p > best) best = p;
+				any = true;
+			}
+			(void)rrc_read(&in, 5); /* threshX-High */
+			(void)rrc_read(&in, 5); /* threshX-Low */
+			(void)rrc_read(&in, 6); /* q-RxLevMin(-60..-13) */
+			(void)rrc_read(&in, 7); /* p-MaxUTRA(-50..33) */
+			(void)rrc_read(&in, 5); /* q-QualMin(-24..0) */
+		}
+	}
+	if (opt & 0x02) { /* carrierFreqListUTRA-TDD: 1..16 entries */
+		unsigned count = rrc_read(&in, 4) + 1;
+		for (unsigned i = 0; i < count; i++) {
+			(void)rrc_read(&in, 1); /* CarrierFreqUTRA-TDD ext marker */
+			bool prio = rrc_read(&in, 1); /* optional bitmap: cellReselectionPriority */
+			(void)rrc_read(&in, 14); /* carrierFreq */
+			if (prio) {
+				unsigned p = rrc_read(&in, 3);
+				if (p > best) best = p;
+				any = true;
+			}
+			(void)rrc_read(&in, 5);
+			(void)rrc_read(&in, 5);
+			(void)rrc_read(&in, 6);
+			(void)rrc_read(&in, 7);
+		}
+	}
+	if (opt & 0x01) (void)rrc_read(&in, 4); /* t-ReselectionUTRA-SF */
+	(void)rrc_read(&in, 3); /* t-ReselectionUTRA */
+	out->priority = best;
+	out->present = any;
+	return in.truncated ? -EBADMSG : 0;
+}
+
+int esp_sdr_sib7_parse(const uint8_t *si, size_t size, struct esp_sdr_sib_priority *out)
+{
+	if (!si || !out || size == 0 || size > SIZE_MAX / 8) return -EINVAL;
+	*out = (struct esp_sdr_sib_priority){0};
+	struct rrc_bits in = {.bytes = si, .bits = size * 8};
+	int rc = si_entry_first(&in, 5);
+	if (rc != 0) return rc;
+	(void)rrc_read(&in, 1); /* SIB7's own ext marker */
+	unsigned opt = rrc_read(&in, 2); /* optional bitmap: t-ReselectionGERAN-SF, carrierFreqsInfoList */
+	(void)rrc_read(&in, 3); /* t-ReselectionGERAN(0..7) */
+	if (opt & 0x02) (void)rrc_read(&in, 4); /* t-ReselectionGERAN-SF */
+	unsigned best = 0;
+	bool any = false;
+	if (opt & 0x01) { /* carrierFreqsInfoList: 1..16 entries */
+		unsigned count = rrc_read(&in, 4) + 1;
+		for (unsigned i = 0; i < count; i++) {
+			(void)rrc_read(&in, 1); /* CarrierFreqsInfoGERAN ext marker */
+			(void)rrc_read(&in, 10); /* startingARFCN(0..1023) */
+			(void)rrc_read(&in, 1); /* bandIndicator ENUM(0..1) */
+			unsigned following = rrc_read(&in, 2); /* followingARFCNs CHOICE(0..2) */
+			if (following == 0) { /* explicitListOfARFCNs: 0..31 entries */
+				unsigned n = rrc_read(&in, 5);
+				for (unsigned j = 0; j < n; j++) (void)rrc_read(&in, 10);
+			} else if (following == 1) { /* equallySpacedARFCNs */
+				(void)rrc_read(&in, 3); /* arfcn-Spacing(1..8) */
+				(void)rrc_read(&in, 5); /* numberOfFollowingARFCNs(0..31) */
+			} else { /* variableBitMapOfARFCNs: OCTET STRING(1..16), variable length */
+				return -ENOTSUP;
+			}
+			unsigned aopt = rrc_read(&in, 2); /* commonInfo optional bitmap: prio, p-MaxGERAN */
+			if (aopt & 0x02) {
+				unsigned p = rrc_read(&in, 3);
+				if (p > best) best = p;
+				any = true;
+			}
+			(void)rrc_read(&in, 8); /* ncc-Permitted BIT STRING(8) */
+			(void)rrc_read(&in, 6); /* q-RxLevMin(0..45) */
+			if (aopt & 0x01) (void)rrc_read(&in, 6); /* p-MaxGERAN(0..39) */
+			(void)rrc_read(&in, 5); /* threshX-High */
+			(void)rrc_read(&in, 5); /* threshX-Low */
+		}
+	}
+	out->priority = best;
+	out->present = any;
+	return in.truncated ? -EBADMSG : 0;
+}
+

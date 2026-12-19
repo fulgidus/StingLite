@@ -1,0 +1,15 @@
+# Host-side tests: the SIB parsers and the SIB1 golden vectors, compiled with the system C compiler.
+# No ESP-IDF, no radio, no board: this is the cheap check that runs on every push and PR.
+name: host tests
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and run the host tests
+        run: make -C tests test

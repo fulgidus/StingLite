@@ -1,5 +1,18 @@
 <div align="center">
 
+# StingLite
+
+**A small, cheap cousin of [EFF Rayhunter](https://github.com/EFForg/rayhunter) on an ESP32-S3: passive LTE,
+with the broadcast SIB priorities that reveal a 2G downgrade.**
+
+<sub>Fork of [NoModem](https://github.com/jonathanmuller/NoModem) — the modem and cell scanner are upstream's;
+this fork adds SIB3/5/6/7 priority decoding to the scanner. AGPL-3.0-or-later, same as upstream.
+[Italiano](README.it.md)</sub>
+
+</div>
+
+<div align="center">
+
 # NoModem: LTE on a $5 ESP32-S3
 
 **No modem chip. No SIM card. A real mobile network and real data.**
@@ -272,6 +285,27 @@ Step by step, with hardware, crystal and troubleshooting: **[Getting started](do
 | Faster uplink (today 0.4 to 2 s per small packet) | ⬜ |
 | Signing in to any cell without per-cell tables | ⬜ |
 | IPv6, SMS, roaming, power saving | ⬜ |
+
+## What this fork adds: the broadcast SIB priorities
+
+The upstream cell scanner reads SIB1 (PLMN, TAC, cell identity). This fork also decodes the cell reselection
+priorities broadcast in **SIB3** (serving frequency), **SIB5** (inter-frequency LTE neighbours), **SIB6** and
+**SIB7** (legacy 3G/2G neighbours) — the same values an IMSI catcher exploits when it pushes a phone down to 2G.
+They are read from the broadcast (no SIM, no attach) and printed with the scan:
+
+```
+   MHz   band  PCI  type  width   ports  signal (dB, relative)  SNR (dB)  details
+  2140.0    1   37  FDD   10 MHz      2                  -47.8       9.6  PLMN 001/01 TAC 4321 cell 26113 | prio lte 5 legacy 7
+```
+
+A `legacy` priority higher than `lte` in the same cell is the 2G-downgrade indicator. The scanner prints both
+numbers and leaves the verdict to the reader: it is a passive observer, not a detector with an opinion.
+Each cell also gets a JSON line with `"lte_prio"` and `"legacy_prio"`.
+
+The decoder is the upstream `lte_phy` style: the `esp_sdr_sib3_parse` / `sib5` / `sib6` / `sib7` functions in
+`components/lte_phy/system_info.c`, the SI-window read in `components/phy10/phy10_si.c`, the scanner read in
+`apps/cell_scan/main/scan.c`, and the schedule mask from SIB1's `schedulingInfoList` in `apps/cell_scan/main/sib1.c`.
+Golden-vector host tests (no radio or ESP-IDF; `make -C tests test`) feed the parsers real UPER payloads generated from the 3GPP ASN.1 (`tests/vectors/rrc_8_6_0.asn`, `scripts/gen_sib_vectors.py`).
 
 ## Docs
 

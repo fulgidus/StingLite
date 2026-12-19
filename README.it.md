@@ -1,0 +1,106 @@
+<div align="center">
+
+# StingLite
+
+**Un cugino piccolo ed economico di [EFF Rayhunter](https://github.com/EFForg/rayhunter) su ESP32-S3: LTE
+passivo, con le priorità broadcast dei SIB che rendono visibile un downgrade verso il 2G.**
+
+<sub>Fork di [NoModem](https://github.com/jonathanmuller/NoModem): il modem e lo scanner di celle sono di
+upstream; questo fork aggiunge la decodifica delle priorità SIB3/5/6/7 allo scanner. AGPL-3.0-or-later, come
+upstream.</sub>
+
+</div>
+
+> **English:** [README.md](README.md)
+
+## In un minuto
+
+Un ESP32-S3 di solito fa Wi-Fi e Bluetooth. [NoModem](https://github.com/jonathanmuller/NoModem) usa la sua radio
+come **telefono LTE**: il Wi-Fi diventa un software-defined radio (SDR), lo stack LTE gira sul chip, una SoftSIM
+prende il posto della SIM fisica. Risultato: una normale interfaccia di rete ESP-IDF — `getaddrinfo()`, UDP e
+TCP come su Wi-Fi. Tutto upstream, non è cambiato in questo fork.
+
+StingLite è il fork "piccolo e leggero" di quel lavoro. L'obiettivo è diverso da Rayhunter: niente caccia
+attiva né UI da hotspot, ma un **osservatore passivo** che riceve le broadcast LTE e mostra quello che vede.
+
+## Cosa aggiunge questo fork: le priorità broadcast dei SIB
+
+Lo scanner di celle di upstream legge SIB1 (PLMN, TAC, identità di cella). Questo fork decodifica anche le
+priorità di cella broadcast in **SIB3** (frequenza di servizio), **SIB5** (vicini LTE inter-frequenza), **SIB6**
+e **SIB7** (vicini legacy 3G/2G): sono gli stessi valori che un IMSI catcher sfrutta quando spinge un telefono
+sul 2G. Si leggono dalla broadcast (niente SIM, niente attach) e vengono stampati con la scan:
+
+```
+   MHz   band  PCI  type  width   ports  signal (dB, relative)  SNR (dB)  details
+  2140.0    1   37  FDD   10 MHz      2                  -47.8       9.6  PLMN 001/01 TAC 4321 cell 26113 | prio lte 5 legacy 7
+```
+
+Una priorità `legacy` maggiore di quella `lte` nella stessa cella è l'indicatore del downgrade 2G. Lo scanner
+stampa entrambi i numeri e lascia il verdetto a chi legge: è un osservatore passivo, non un rilevatore con
+un'opinione. Ogni cella ha anche una riga JSON con `"lte_prio"` e `"legacy_prio"`.
+
+Il decoder segue lo stile di `lte_phy` di upstream: le funzioni `esp_sdr_sib3_parse` / `sib5` / `sib6` / `sib7`
+in `components/lte_phy/system_info.c`, la lettura nella finestra SI in `components/phy10/phy10_si.c`, la lettura
+dello scanner in `apps/cell_scan/main/scan.c`, e la maschera di schedulazione dal `schedulingInfoList` di SIB1 in
+`apps/cell_scan/main/sib1.c`. I test host con golden vector (senza radio né ESP-IDF; `make -C tests test`) alimentano i parser con payload UPER veri generati dall'ASN.1 3GPP (`tests/vectors/rrc_8_6_0.asn`, `scripts/gen_sib_vectors.py`).
+
+## Provarlo in 5 minuti
+
+Basta **ESP32-S3** e un cavo USB (nessuna SoftSIM). Lo scanner non trasmette: il build lo controlla
+(`no_tx.cmake`). Ricevere la parte broadcast di LTE, quello che ogni telefono legge prima di registrarsi, è
+permesso nella maggior parte dei paesi; verifica le regole locali.
+
+**1. Flash** dal browser (Chrome o Edge, [pagina flash](docs/flash/), un click), oppure compila (il primo build
+richiede un po' di tempo):
+
+```sh
+cd apps/cell_scan
+idf.py set-target esp32s3
+idf.py build flash monitor
+```
+
+**2. Dalla console `lte>`:**
+
+| Comando | Cosa |
+|---|---|
+| `scan` | Tutti i 100 kHz delle bande FDD che la radio raggiunge (1840-1880, 1930-2020, 2110-2200, 2350-2360, 2620-2690 MHz) |
+| `scan <band>` | Una banda, es. `scan 1` |
+| `scan <from> <to>` | Un intervallo in MHz, es. `scan 2110 2170` |
+| `lock <MHz> [PCI]` | Misuratore di segnale per la cella più forte lì (o quella PCI), una riga circa ogni secondo |
+| `xtal` / `xtal clear` | Mostra / dimentica la correzione del quarzo salvata |
+| `selftest` | Celle finte attraverso il rilevatore: deve finire con `0 wrong` e `0 phantoms` |
+
+## Collegarsi a una rete reale (lab)
+
+> **Trasmettere: solo in lab.** La scheda parla lo stesso LTE standard di un telefono, e il protocollo non ha
+> scorciatoie da lab. Ma le frequenze LTE sono licenziate: trasmettere senza il permesso dell'operatore è
+> **illegale** quasi ovunque e può disturbare telefoni veri. Quindi: lab schermato, la scheda collegata via cavo
+> a una cella di test che sei autorizzato a usare, e permesso di trasmettere sulle sue frequenze. È così che
+> abbiamo costruito e testato, e l'unico modo che supportiamo. La trasmissione è **spenta per default** in ogni
+> build.
+
+Tutto quello che riguarda il tuo lab sta in una cartella, `private/`, in cima al repo: arriva con valori di
+esempio, sostituiscili con i tuoi e non committare mai quelli reali. I dettagli (scheda, SoftSIM, cella, tabelle)
+sono in [Getting started](docs/getting-started.md).
+
+## Differenza da Rayhunter
+
+Rayhunter gira su hotspot mobili (Orbic, Mudi) e ragiona sul traffico *diag* del modem Qualcomm con una SIM
+dentro: per questo vede IMSI Request, null cipher, redirect unicast. StingLite sta su un **ESP32-S3 da pochi
+euro**, in ascolto passivo: vede le broadcast LTE — SIB1/3/5/6/7 — e le dell'UE che si attacca (con SoftSIM, in
+lab). Le heuristiche che richiedono il traffico diag del modem non si applicano qui; la priorità 2G sul broadcast
+sì, ed è quella che inculca tutti gli UE nell'area, non solo chi è in 5G.
+
+## Docs
+
+- [Getting started](docs/getting-started.md): cosa comprare, build, flash, la tua cella, troubleshooting.
+- [How it works](docs/how-it-works.md): i pezzi e come si stabilisce una connessione.
+- [Sockets over LTE](docs/sockets.md): l'API (`lte_netif_*`), gli eventi e i limiti per la tua app.
+- [Roadmap](docs/roadmap.md): cosa viene dopo.
+
+## Licenza
+
+**GNU AGPL-3.0** ([LICENSE](LICENSE)), come upstream: usala, modificala, condividila; tieni i crediti, e
+pubblica il codice di ciò che ci costruisci sopra, anche se è usato solo via rete. Parti vengono da
+[srsRAN 4G](https://github.com/srsran/srsRAN_4G) (AGPL-3.0) e da [ESPARGOS esp-sdr](https://github.com/ESPARGOS/esp-sdr)
+(GPL-3.0-or-later, `components/esp_sdr`). Vedi [README.md](README.md) per il progetto originale NoModem.
