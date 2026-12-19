@@ -117,6 +117,45 @@ static int read_sib2(struct s3_lte_system_info *info, struct esp_sdr_rx_burst *b
 	return -ENOMSG;
 }
 
+/* SIB3/5/6/7: same SI window slot as SIB2, tried after it. Every SI message carries the SI whose typeAndInfo
+ * entry is first in its list; a cell that schedules a redirection SIB announces it in SIB1's schedule mask. Each
+ * parser accepts only its own entry key, so a mismatched payload is rejected without side effects. */
+static int read_other_sibs(struct s3_lte_system_info *info, struct esp_sdr_rx_burst *burst)
+{
+	const uint64_t mask = info->sib1.sib_schedule_mask;
+	unsigned period = info->sib1.si_period_frames * 10;
+	unsigned phase = (period - info->sfn * 10 % period) % period;
+	unsigned window = info->sib1.si_window_ms;
+	for (unsigned i = 0; i < window; i++) {
+		if (i % 20 == 5) continue; /* an even-frame SF5 carries SIB1 */
+		unsigned frame_offset = next_subframe(info->frame_start, period, (phase + i) % period);
+		uint64_t expected = info->frame_start + frame_offset * (uint64_t)cycles_per_subframe;
+		int start;
+		if (capture_si(burst, expected, &start) != 0) continue;
+		uint8_t payload[96];
+		int len = esp_sdr_si_from_capture(burst->words, burst->count, start, i % 10, payload, sizeof(payload));
+		if (len <= 0) continue;
+		struct esp_sdr_sib_priority p;
+		if ((mask & (1ULL << 3)) && esp_sdr_sib3_parse(payload, (size_t)len, &p) == 0 && p.present) {
+			info->lte_priority = p.priority; /* serving frequency priority from SIB3 */
+			info->lte_priority_set = true;
+		}
+		if ((mask & (1ULL << 5)) && esp_sdr_sib5_parse(payload, (size_t)len, &p) == 0 && p.present) {
+			info->lte_priority = p.priority; /* inter-frequency LTE neighbour priority from SIB5 */
+			info->lte_priority_set = true;
+		}
+		if ((mask & (1ULL << 6)) && esp_sdr_sib6_parse(payload, (size_t)len, &p) == 0 && p.present) {
+			info->legacy_priority = p.priority;
+			info->legacy_priority_set = true;
+		}
+		if ((mask & (1ULL << 7)) && esp_sdr_sib7_parse(payload, (size_t)len, &p) == 0 && p.present) {
+			info->legacy_priority = p.priority;
+			info->legacy_priority_set = true;
+		}
+	}
+	return 0;
+}
+
 int s3_lte_read_system_info(struct lte_ue *ue, struct s3_lte_system_info *info)
 {
 	struct esp_sdr_rx_burst burst;
@@ -146,5 +185,6 @@ int s3_lte_read_system_info(struct lte_ue *ue, struct s3_lte_system_info *info)
 		sib2_cache.tag = info->sib1.si_value_tag;
 		sib2_cache.rach = info->rach;
 	}
+	read_other_sibs(info, &burst);
 	return 0;
 }
