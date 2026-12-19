@@ -6,7 +6,8 @@
 with the broadcast SIB priorities that reveal a 2G downgrade.**
 
 <sub>Fork of [NoModem](https://github.com/jonathanmuller/NoModem) — the modem and cell scanner are upstream's;
-this fork adds SIB3/5/6/7 priority decoding to the scanner. AGPL-3.0-or-later, same as upstream.</sub>
+this fork adds SIB3/5/6/7 priority decoding to the scanner. AGPL-3.0-or-later, same as upstream.
+[Italiano](README.it.md)</sub>
 
 </div>
 

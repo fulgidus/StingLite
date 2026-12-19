@@ -1,3 +1,5 @@
 # Only for scripts/gen_*.py (regenerating tables); the firmware and scripts/load_sim.py need none of this.
 numpy==2.5.5
 scipy==1.18.1
+# Only for scripts/gen_sib_vectors.py (regenerating the SIB golden vectors); the firmware needs none of this.
+asn1tools==0.169.0
