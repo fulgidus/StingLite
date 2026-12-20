@@ -1,0 +1,33 @@
+# Overnight work queue (for /loop)
+
+One item per round, top to bottom. Each item: implement, add or extend a host test (`make -C tests test`),
+build (`idf.py -B /opt/data/build_cell_scan build` from `apps/cell_scan`), commit with a conventional
+message, push to `origin main`. Mark the item `[x]` here in the same commit. Stop the loop with
+`LOOP_COMPLETE` when every item below is `[x]`.
+
+Ground rules: receive-only (no TX symbols in `cell_scan`, `no_tx.cmake` enforces it); no SIM; host tests
+must not be weakened to make a feature pass; docs (`docs/roadmap.md`, `README.md`, `docs/getting-started.md`,
+`README.it.md`) updated in the same commit when behaviour changes.
+
+- [ ] **Incomplete SIB1** (`incomplete_sib`, Rayhunter parity): `sib1_info` keeps the number of
+      `schedulingInfoList` entries; a SIB1 with fewer than 2 is flagged (`scan_verdict` or a new
+      `sib_anomaly` bit). Host test with a golden SIB1 vector that has one entry.
+- [ ] **SIB1 anomalies**: multiple PLMNs in a single-SIB1 cell (more than 1 entry in plmn list);
+      `barred` set while full SI is broadcast. Flag from `struct sib1_info`, one host test per rule.
+- [ ] **SI schedule oddities**: announced SIB types vs `si_period_frames`/`si_window_ms` ranges;
+      a SIB announced but never decoded across the window (needs `read_other_sibs` to record which
+      types were seen). Host-testable on the sib1 parser + a fake schedule.
+- [ ] **Legacy-priority garbage**: SIB6/7 with priority 0, or LTE priority set with legacy unset and
+      vice versa, reported as a soft anomaly (not the downgrade verdict).
+- [ ] **Cell identity checks**: SIB1 band vs EARFCN (scan_band of `c->khz` should match `si.band`),
+      PCI sanity (0..503). Host test on `sib1_cell` + `scan_band`.
+- [ ] **Verdict surface**: a `downgrade` line in the scan summary (counts per verdict) and a hook point
+      for an LED (GPIO on the supermini; default off, no board-specific pin in sib) — do NOT wire a
+      pin without a board; just expose `scan_verdict_any()` so a build can light an LED.
+- [ ] **Weak cells: MIB over several frames**: when `no MIB (weak?)`, retry the MIB over N frames and
+      combine; keep the one-frame path as is for strong cells. Host-testable part: the combining
+      decision function.
+- [ ] **Docs**: after the above, reconcile `docs/roadmap.md` marks (move what landed to Done).
+
+Blocked for now: 15/20 MHz SIB1 (needs the 100-PRB SI path — big), TDD cells, 4-port cells,
+sniffing a foreign UE (separate design), softsim bench. Do not start those unprompted.

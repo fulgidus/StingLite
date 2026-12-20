@@ -70,9 +70,21 @@ follow someone else's handshake.
 
 ## What is left of the NoModem roadmap
 
-Not ours to drive: 20 MHz SIB1, 5/15 MHz SIB1 details, 1/4-port cells, TDD cells, weak-cell multi-frame
-MIB, extended CP, faster full scan, the whole "Connecting" table. Upstream's roadmap is the place for
-those; the list above is ours.
+Not ours to drive, but a few items are on the path to a working detector. Ranked by what blocks detection:
+
+| Upstream item | Do we need it | Why |
+|---|---|---|
+| SIB1 details for 15 / 20 MHz cells | **yes, first** | Italian cells are 10/15/20 MHz: without SIB1 on 15/20 the detector sees no priorities there. Today `scan.c` reads SIB1 only for `nprb == 50 && ports == 2`; `esp_sdr_si_from_capture` is 50-PRB hard-wired (`NCRS`), `lte20` has no SIB parser |
+| Weak cells: MIB over several frames | **yes** | low SNR (trains, indoors) gives `no MIB (weak?)`; multi-frame MIB recovers cells exactly where it matters |
+| TDD cells (B38/41 in Italy) | medium | TDD is only named today; no MIB/SIB1, so no detection on TDD cells |
+| SIB1 for 1 / 4-port cells | medium | 4-port MIMO cells exist; the MIB path is 2-port only |
+| SIB1 details for 5 / 3 / 1.4 MHz | low | same path as 15/20 once the PRB loop is general |
+| Faster full scan | low | about 3000 points; UX only, not detection |
+| Extended CP cells | low | rare; not worth the path |
+| More bands | **not ours** | the S3 radio stops at 1.84–2.69 GHz (B1, 3, 7, 30, …); bands 8/20/28 — the Italian coverage layer — need another board |
+| The "Connecting" table (20 MHz DNS/sockets, longer links, IPv6, …) | **not ours** | lab modem work, does not touch the detector |
+
+Upstream's roadmap is the place for their own list; the table above is only what we have to borrow.
 
 Reports still help: a [scan report](../.github/ISSUE_TEMPLATE/scan-report.yml) or a
 [board report](../.github/ISSUE_TEMPLATE/board-report.yml) tells which boards, antennas and bands work.
