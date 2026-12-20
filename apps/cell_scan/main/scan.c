@@ -546,6 +546,10 @@ void scan_print(const struct cell *c, int n)
 				snprintf(details + at, sizeof(details) - at, " | pci out of range");
 			}
 		}
+		if (c->null_cipher) {
+			size_t at = strlen(details);
+			snprintf(details + at, sizeof(details) - at, " | null cipher");
+		}
 		/* the RA-RNTIs the cell's PRACH configuration answers (SIB2 prach-ConfigIndex, FDD format 0):
 		 * the RNTI chase starts here — an RA-RNTI the scanner heard on the PDCCH is one of these. */
 		if (c->prach_index >= 0) {
@@ -608,6 +612,7 @@ void scan_print(const struct cell *c, int n)
 		}
 		if (x->lte_prio_set) P(",\"lte_prio\":%u", x->lte_prio);
 		if (x->legacy_prio_set) P(",\"legacy_prio\":%u", x->legacy_prio);
+		if (x->null_cipher) P(",\"null_cipher\":true");
 		if (x->lte_prio_set || x->legacy_prio_set) {
 			P(",\"downgrade\":\"%s\"", scan_downgrade_name(scan_downgrade_verdict(
 				x->lte_prio_set, x->lte_prio, x->legacy_prio_set, x->legacy_prio)));
@@ -641,7 +646,9 @@ void scan_print(const struct cell *c, int n)
 	}
 	P("verdict: %d cells, none %d, legacy only %d, prefers legacy %d, flagged %d\n", n, n_none, n_legacy,
 	  n_pref, n_flag);
-	verdict_led_run(n > 0, n_flag > 0, n_pref > 0, VERDICT_HS_NONE);
+	bool null_cipher = false;
+	for (int i = 0; i < n; i++) null_cipher = null_cipher || base[i].null_cipher;
+	verdict_led_run(n > 0, n_flag > 0, n_pref > 0, null_cipher ? VERDICT_HS_NULL_CIPHER : VERDICT_HS_NONE);
 }
 
 void scan_selftest(void)

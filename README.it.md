@@ -57,7 +57,10 @@ legacy`, `"lte_prio_zero":true`). Viene controllata anche l'identità della cell
 `freqBandIndicator` del SIB1 contro la banda della frequenza sintonizzata (` | band mismatch (SIB1 N)`,
 `"band_mismatch":true`) e un PCI fuori da 0..503 (` | pci out of range`, `"pci_out_of_range":true`). Quando
 il SIB2 decodifica, gli RA-RNTI della cella seguono dal suo `prach-ConfigIndex` (` | ra-rnti 5,10`,
-`"ra_rnti":[...]`) — l'inizio dell'RNTI chase del random access di una UE altrui.
+`"ra_rnti":[...]`) — l'inizio dell'RNTI chase del random access di una UE altrui. Un
+`SecurityModeCommand` o `RRCConnectionReconfiguration` (`securityConfigHO`) che chiede alla UE `EEA0`
+(cipheringAlgorithm 0, nessuna cifratura) è un null cipher — ` | null cipher`, `"null_cipher":true`, LED
+rosso (`VERDICT_HS_NULL_CIPHER`) — decodificato dalla chain DL di una UE altrui.
 
 La scansione chiude con una riga di riepilogo, `verdict: N cells, none X, legacy only Y, prefers legacy Z,
 flagged W`, e il LED RGB WS2812 della SuperMini (GPIO48; `VERDICT_LED_GPIO`, `-1` lo spegne) mostra la

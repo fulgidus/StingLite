@@ -171,3 +171,8 @@ unsigned scan_rnti_ra_list(unsigned prach_index, unsigned sfn_parity, uint16_t *
 	}
 	return n < cap ? n : cap;
 }
+
+bool scan_null_cipher(bool eea_set, unsigned eea)
+{
+	return eea_set && eea == 0; /* EEA0: cipheringAlgorithm 0, no ciphering */
+}

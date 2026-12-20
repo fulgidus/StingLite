@@ -131,4 +131,9 @@ uint16_t scan_rnti_rar_tcrnti(const uint8_t *pdu, size_t len, unsigned rapid);
  * (parity 1), as RA-RNTIs (1 + t_id; f_id is 0 on FDD). Returns how many entries were written (<= cap). */
 unsigned scan_rnti_ra_list(unsigned prach_index, unsigned sfn_parity, uint16_t *out, unsigned cap);
 
+/* Null cipher verdict (Rayhunter `null_cipher`): a decoded SecurityModeCommand (or an
+ * RRCConnectionReconfiguration securityConfigHO) asked the UE for cipheringAlgorithm EEA0 — TS 33.401:
+ * EEA0 is the null cipher, no encryption. `eea_set` separates "no algorithm decoded" from "eea = 0". */
+bool scan_null_cipher(bool eea_set, unsigned eea);
+
 #endif

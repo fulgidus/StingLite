@@ -64,8 +64,12 @@ follow someone else's handshake.
       framing (DL-CCCH, DL-DCCH header, MAC -> RLC AM free-running VR(R) -> PDCP -> RRC) is in
       `s3_lte_dl.c` and tested (`tests/foreign_dl_test.c`); the PHY paths exist
       (`esp_sdr_dl_crnti_decode`, PDSCH, turbo) but are still wired for our own UE only.
-- [ ] **Null cipher** (Rayhunter `null_cipher`, `nas_null_cipher`): `SecurityModeCommand` and
-      `RRCConnectionReconfiguration` carrying `EEA0`, sent in clear before security is on.
+- [x] **Null cipher** (Rayhunter `null_cipher`): `SecurityModeCommand` and
+      `RRCConnectionReconfiguration` (`securityConfigHO`) carrying `EEA0`, sent in clear before
+      security is on. Host parsers + rule in `s3_lte_dl.c` / `scan_verdict.c` (`s3_lte_rrc_reconfig_security`,
+      `s3_lte_foreign_null_cipher`, `scan_null_cipher`), golden vectors from the ASN.1, JSON
+      `null_cipher`, LED red; the capture side is still own-UE only. `nas_null_cipher` (NAS EEA0) not
+      wired yet.
 - [ ] **Connection redirect** (Rayhunter `connection_redirect_2g_downgrade`): `RRCConnectionRelease`
       with `redirectedCarrierInfo` at GERAN/UTRA.
 - [ ] **IMSI request** (Rayhunter `imsi_requested`): NAS `IdentityRequest` outside a valid attach

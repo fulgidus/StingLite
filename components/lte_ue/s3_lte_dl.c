@@ -888,6 +888,8 @@ int s3_lte_foreign_dl_mac(struct s3_lte_foreign_dl *rx, const uint8_t *pdu, size
 	for (unsigned i = 0; i < mac.sdus; i++) {
 		if (mac.sdu[i].lcid != S3_LTE_LCID_CCCH) continue;
 		result->kind = S3_LTE_FOREIGN_CCCH;
+		result->rrc = mac.sdu[i].bytes;
+		result->rrc_size = mac.sdu[i].size;
 		const int rc = s3_lte_rrc_dl_ccch(mac.sdu[i].bytes, mac.sdu[i].size, &result->ccch);
 		result->ready = rc == 0;
 		return rc == 0 ? 0 : rc;
@@ -911,7 +913,56 @@ int s3_lte_foreign_dl_mac(struct s3_lte_foreign_dl *rx, const uint8_t *pdu, size
 	result->rlc = s3_lte_rlc_am_rx_pdu(&rx->srb1, srb1->bytes, srb1->size, foreign_deliver, rx);
 	if (!rx->srb1_sdu_ready || rx->srb1_sdu_size < 2) return 0; /* no whole SDU yet (a segment) */
 	/* SRB PDCP header: 1 byte (SN 5 bits); before security there is no MAC-I. */
-	const int rc = s3_lte_rrc_dl_dcch_header(rx->srb1_sdu + 1, rx->srb1_sdu_size - 1, &result->dcch);
+	result->rrc = rx->srb1_sdu + 1;
+	result->rrc_size = rx->srb1_sdu_size - 1;
+	const int rc = s3_lte_rrc_dl_dcch_header(result->rrc, result->rrc_size, &result->dcch);
 	result->ready = rc == 0;
 	return rc == 0 ? 0 : rc;
+}
+
+/* Null cipher: a SecurityModeCommand / SecurityConfigHO asking for EEA0 (no ciphering). */
+
+bool s3_lte_sec_null_cipher(bool eea_set, unsigned eea)
+{
+	return eea_set && eea == 0; /* eea0: cipheringAlgorithm 0 = no ciphering */
+}
+
+int s3_lte_rrc_reconfig_security(const uint8_t *rrc, size_t size, struct s3_lte_rrc_sec *sec)
+{
+	if (!rrc || !sec || size < 1) return -EINVAL;
+	struct bit_reader in = {.bytes = rrc, .bits = size * 8};
+	uint8_t txn;
+	if (dl_dcch_header(&in, S3_LTE_RRC_DL_CONNECTION_RECONFIGURATION, &txn) != 0) return -ENOTSUP;
+	if (read_bits(&in, 3)) return in.truncated ? -EBADMSG : -ENOTSUP; /* c1: r8, spares */
+	uint8_t present = 0;
+	for (unsigned i = 0; i < 6; i++) present |= (uint8_t)(read_bits(&in, 1) << i);
+	if (in.truncated) return -EBADMSG;
+	if (present & ~S3_LTE_RECONF_SECURITY_HO) return -ENOTSUP; /* fields in the way: not reached here */
+	if (!(present & S3_LTE_RECONF_SECURITY_HO)) return -ENODATA;
+	/* SecurityConfigHO ::= SEQUENCE { handoverType CHOICE { intraLTE SEQ { securityAlgorithmConfig
+	 * OPTIONAL, ...}, interRAT SEQ { securityAlgorithmConfig, ... } }, ... } */
+	if (read_bits(&in, 1)) return in.truncated ? -EBADMSG : -ENOTSUP; /* SecurityConfigHO extension */
+	if (read_bits(&in, 1)) return -ENOTSUP; /* interRAT: NAS security param, not decoded here */
+	if (!read_bits(&in, 1)) return -ENODATA; /* no securityAlgorithmConfig in this intraLTE */
+	sec->eea = read_bits(&in, 1) ? 0xff : (uint8_t)read_bits(&in, 3);
+	if (sec->eea == 0xff) (void)read_small(&in);
+	sec->eia = read_bits(&in, 1) ? 0xff : (uint8_t)read_bits(&in, 3);
+	if (sec->eia == 0xff) (void)read_small(&in);
+	return in.truncated ? -EBADMSG : 0;
+}
+
+bool s3_lte_foreign_null_cipher(const struct s3_lte_foreign_result *result)
+{
+	if (!result || !result->ready || !result->rrc) return false;
+	if (result->dcch.message == S3_LTE_RRC_DL_SECURITY_MODE_COMMAND) {
+		struct s3_lte_rrc_smc smc;
+		if (s3_lte_rrc_security_mode_command(result->rrc, result->rrc_size, &smc) != 0) return false;
+		return s3_lte_sec_null_cipher(smc.eea != 0xff, smc.eea);
+	}
+	if (result->dcch.message == S3_LTE_RRC_DL_CONNECTION_RECONFIGURATION) {
+		struct s3_lte_rrc_sec sec;
+		if (s3_lte_rrc_reconfig_security(result->rrc, result->rrc_size, &sec) != 0) return false;
+		return s3_lte_sec_null_cipher(sec.eea != 0xff, sec.eea);
+	}
+	return false;
 }

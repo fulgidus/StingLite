@@ -45,6 +45,9 @@ struct cell {
 	/* SIB2's prach-ConfigIndex (0..15, -1 not decoded): the PRACH subframes of the cell, from which the
 	 * RA-RNTIs it will answer follow (scan_rnti_ra_list). */
 	int prach_index;
+	/* A foreign UE's SecurityModeCommand / RRCConnectionReconfiguration asked for EEA0 (scan_null_cipher):
+	 * the cipher was stripped. Set by the DL chain when it runs (not yet wired to a capture). */
+	bool null_cipher;
 };
 
 #define SCAN_CELLS_MAX 32

@@ -44,11 +44,18 @@ need a board or a lab bench to be believed, leave it `[ ]` with a note and stop.
       (any DL-DCCH message type + transaction), `s3_lte_foreign_dl_mac` (MAC demux -> CCCH as RLC-less
       RRC, or SRB1 as RLC AM with a free-running VR(R) set by the first AMD PDU -> 1-byte PDCP SRB header
       -> RRC DL-DCCH header). Host-tested on golden RRC payloads from the ASN.1 (`tests/foreign_dl_test.c`).
-- [ ] **Null cipher** (Rayhunter `null_cipher`, `nas_null_cipher`): `SecurityModeCommand` and
-      `RRCConnectionReconfiguration` carrying `EEA0` (ciphering algorithm 0 = no ciphering), sent in
-      clear before security is on. A host-side ASN.1 parser for the DL-DCCH SecurityModeCommand (the
-      cipheringAlgorithm field) + golden vectors from the ASN.1; wire it into the chain; a null cipher
-      sets `VERDICT_HS_NULL_CIPHER` (LED red) and a JSON `null_cipher` field.
+- [x] **Null cipher** (Rayhunter `null_cipher`): `SecurityModeCommand` and
+      `RRCConnectionReconfiguration` (`securityConfigHO`) carrying `EEA0` (cipheringAlgorithm 0 = no
+      ciphering), sent in clear before security is on. Host parsers in `s3_lte_dl.c`:
+      `s3_lte_rrc_security_mode_command` (existing, EEA field), `s3_lte_rrc_reconfig_security`
+      (new: securityConfigHO), `s3_lte_sec_null_cipher` and `s3_lte_foreign_null_cipher` (a decoded
+      foreign DL-DCCH message is a null cipher when its algorithm is EEA0); `scan_null_cipher()` in
+      `scan_verdict.c`. Golden vectors from the ASN.1 (eea0/eea2 for both messages) in
+      `tests/foreign_dl_test.c` / `tests/verdict_led_test.c`; scan line ` | null cipher`, JSON
+      `"null_cipher":true`, LED `VERDICT_HS_NULL_CIPHER` (red). The capture side that fills the flag is
+      the PHY's (still own-UE only) — the `null_cipher` field is set by the DL chain when it runs.
+      `nas_null_cipher` (NAS SecurityModeCommand EEA0): the NAS parser `s3_lte_nas_parse` already
+      exposes `eea`; not wired into the scan yet (no foreign NAS capture).
 - [ ] **Connection redirect** (Rayhunter `connection_redirect_2g_downgrade`):
       `RRCConnectionRelease` with `redirectedCarrierInfo` set to GERAN / UTRA (directions 45/65,
       ARFCN). A host parser for the release message + golden vector, then it is a verdict `redirect`

@@ -43,6 +43,12 @@ int main(void)
 		if (!ok) fail++;
 	}
 
+	/* null cipher verdict: EEA0 with the algorithm set is the stripped cipher; anything else is not */
+	if (!scan_null_cipher(true, 0) || scan_null_cipher(true, 2) || scan_null_cipher(false, 0)) {
+		printf("FAIL: scan_null_cipher (eea_set, eea)\n");
+		fail++;
+	}
+
 	/* the flagged rule: any single non-zero hint flags the cell, a clean cell does not */
 	if (scan_cell_flagged(false, 0, 0, false, 0, 0)) {
 		printf("FAIL: clean cell flagged\n");

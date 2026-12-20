@@ -331,11 +331,35 @@ struct s3_lte_foreign_result {
 	struct s3_lte_rrc_dl dcch;	/* kind == DCCH (header) */
 	int rlc;		/* s3_lte_rlc_am_rx_foreign() return */
 	bool ready;		/* an RRC message decoded */
+	/* The RRC message bytes (PDCP header stripped), valid until the next call on the same rx. */
+	const uint8_t *rrc;
+	size_t rrc_size;
 };
 /* One MAC PDU of a foreign UE (decoded with its C-RNTI): MAC demux, the CCCH SDU as RRC DL-CCCH, or
  * the SRB1 SDU through the sync'ed RLC AM receiver to a PDCP PDU and its RRC DL-DCCH header. */
 int s3_lte_foreign_dl_mac(struct s3_lte_foreign_dl *rx, const uint8_t *pdu, size_t size,
 			  struct s3_lte_foreign_result *result);
+
+/* SecurityConfigHO of RRCConnectionReconfiguration (36.331 6.3.2): the AS algorithms offered in a
+ * handover. eea: 0 eea0 (no ciphering), 1 eea1, 2 eea2; 0xff extension (not decoded). */
+struct s3_lte_rrc_sec {
+	uint8_t eea;
+	uint8_t eia;
+};
+/* Parse the securityConfigHO of an RRCConnectionReconfiguration whose earlier optional fields
+ * (measConfig, mobilityControlInfo, dedicatedInfoNASList, radioResourceConfigDedicated) are absent or
+ * not in the way: returns 0 and *sec when securityConfigHO follows the presence bits directly,
+ * -ENOTSUP when the message cannot be reached here, -EBADMSG when malformed, -ENODATA when the message
+ * has no securityConfigHO. */
+int s3_lte_rrc_reconfig_security(const uint8_t *rrc, size_t size, struct s3_lte_rrc_sec *sec);
+
+/* Null cipher (Rayhunter null_cipher): the security config asks for EEA0 (cipheringAlgorithm 0 = no
+ * ciphering) — eea == 0 with the config present (eea_set). A clean config (eea != 0) returns false. */
+bool s3_lte_sec_null_cipher(bool eea_set, unsigned eea);
+
+/* Is this foreign DL-DCCH message a null cipher? SecurityModeCommand or RRCConnectionReconfiguration
+ * whose cipheringAlgorithm is EEA0. */
+bool s3_lte_foreign_null_cipher(const struct s3_lte_foreign_result *result);
 
 /* Append count bits of value MSB first at bit *pos (out zeroed beforehand). */
 static inline void write_bits(uint8_t *out, size_t *pos, unsigned value, unsigned count)
