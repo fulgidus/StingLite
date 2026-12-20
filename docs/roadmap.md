@@ -90,13 +90,13 @@ Not ours to drive, but a few items are on the path to a working detector. Ranked
 
 | Upstream item | Do we need it | Why |
 |---|---|---|
-| SIB1 details for 15 / 20 MHz cells | **yes, first** | Italian cells are 10/15/20 MHz: without SIB1 on 15/20 the detector sees no priorities there. Today `scan.c` reads SIB1 only for `nprb == 50 && ports == 2`; `esp_sdr_si_from_capture` is 50-PRB hard-wired (`NCRS`), `lte20` has no SIB parser |
+| SIB1 details for 15 / 20 MHz cells | **yes, first** | Italian cells are 10/15/20 MHz: without SIB1 on 15/20 the detector sees no priorities there. Today `scan.c` reads SIB1 only for `nprb == 50 && ports == 2`; `esp_sdr_si_from_capture` is 50-PRB hard-wired (`NCRS`), `lte20` has no SIB parser. Parser/buffer part is host-testable (queue tier 2); the capture part needs a wide cell |
 | Weak cells: MIB over several frames | **done** | low SNR (trains, indoors) gave `no MIB (weak?)`; two agreeing frames now confirm the MIB (`scan_mib_combine()`) |
-| TDD cells (B38/41 in Italy) | medium | TDD is only named today; no MIB/SIB1, so no detection on TDD cells |
-| SIB1 for 1 / 4-port cells | medium | 4-port MIMO cells exist; the MIB path is 2-port only |
-| SIB1 details for 5 / 3 / 1.4 MHz | low | same path as 15/20 once the PRB loop is general |
+| TDD cells (B38/41 in Italy) | medium | TDD is only named today; the SIB1 `tdd-Config` is skipped unparsed (host-testable); the TDD capture path needs a TDD cell |
+| SIB1 for 1 / 4-port cells | medium | 4-port MIMO cells exist; the MIB path is 2-port only (the accept decision is host-testable) |
+| SIB1 details for 5 / 3 / 1.4 MHz | low | same path as 15/20 once the PRB loop is general (parser part host-testable) |
 | Faster full scan | low | about 3000 points; UX only, not detection |
-| Extended CP cells | low | rare; not worth the path |
+| Extended CP cells | low | rare; accepted in the host-testable decision, the PHY path stays out |
 | More bands | **not ours** | the S3 radio stops at 1.84–2.69 GHz (B1, 3, 7, 30, …); bands 8/20/28 — the Italian coverage layer — need another board |
 | The "Connecting" table (20 MHz DNS/sockets, longer links, IPv6, …) | **not ours** | lab modem work, does not touch the detector |
 

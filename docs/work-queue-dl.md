@@ -1,4 +1,4 @@
-# Overnight work queue, tier 2: downlink sniff (for /goal)
+# Overnight work queue, tier 2: downlink sniff and the missing SIB1 shapes (for /goal)
 
 One item per turn, top to bottom. Each item: implement, add or extend a host test (`make -C tests test`),
 build (`idf.py -B /opt/data/build_cell_scan build` from `apps/cell_scan`, after
@@ -6,22 +6,36 @@ build (`idf.py -B /opt/data/build_cell_scan build` from `apps/cell_scan`, after
 `origin main`. Mark the item `[x]` here in the same commit. When every item below is `[x]`, the goal is
 done.
 
-Context: the passive broadcast detectors are done (docs/work-queue.md, all `[x]`). This tier is the
-**downlink of a UE**: receive-only, no SIM, no connection of our own — we follow someone else's
-handshake the way Rayhunter does, across a passive LTE downlink capture. The PHY paths already exist
-(`esp_sdr_dl_crnti_decode`, PDSCH, turbo, `dl_rar.c` / `dl_crnti.c`); they are wired only for our own UE
-today (`phy10_rach.c`). Do NOT add transmit, do NOT add a softsim, do NOT weaken a host test.
+Context: the passive broadcast detectors are done (the first queue, removed after completion). This tier has two
+parts:
+
+1. **Downlink of a UE**: receive-only, no SIM, no connection of our own — we follow someone else's
+   handshake the way Rayhunter does, across a passive LTE downlink capture. The PHY paths already exist
+   (`esp_sdr_dl_crnti_decode`, PDSCH, turbo, `dl_rar.c` / `dl_crnti.c`); they are wired only for our own
+   UE today (`phy10_rach.c`).
+2. **The SIB1/MIB shapes the scanner refuses today** (15/20 MHz cells, TDD cells, 4-port cells, the
+   1.4/3/5 MHz widths, extended CP): the decode side is PHY code, but the *parsing and the decision* are
+   plain C and host-testable with golden vectors from the ASN.1 (`tests/vectors/rrc_8_6_0.asn`,
+   `scripts/gen_sib_vectors.py`). Everything host-testable goes in and is tested in CI
+   (`.github/workflows/tests.yml`). Only what needs a real capture/board to be *believed* is left out.
+
+Do NOT add transmit, do NOT add a softsim, do NOT weaken a host test.
 
 Hard rule: a rule that decides a verdict from captured bits lives in `scan_verdict.c` (host-buildable,
 host-tested with golden vectors, never ESP-IDF); the ESP code only feeds it. If an item turns out to
 need a board or a lab bench to be believed, leave it `[ ]` with a note and stop.
 
+## 1. Downlink sniff
+
 - [ ] **RNTI chase**: from a captured cell, list the RNTIs it addresses. An RA-RNTI is known
-      (`1 + t_id + 10*f_id`, t_id 0..9, f_id 0..5), predicted from the PRACH resources in SIB2; a
-      RAR addressed to it carries the T-CRNTI and a grant. Then RRCConnectionSetup (in clear) carries
-      the C-RNTI. Implement `scan_rnti_ra_rnti(t_id, f_id)` and the T-CRNTI / C-RNTI extraction from a
-      decoded RAR / RRC payload as host-testable pure functions + golden vectors; no brute force scan
-      of all 65536 RNTIs on the air. Log what is found (console line, JSON).
+      (`1 + t_id + 10*f_id`, t_id 0..9, f_id 0..5; FDD: f_id 0), predicted from the PRACH resources in
+      SIB2; a RAR (MAC PDU, 36.321 6.2.2) addressed to it carries the T-CRNTI and a grant. The UE then
+      answers on the UL-CCCH and RRCConnectionSetup (DL-CCCH, in clear) is decoded with that T-CRNTI:
+      after contention resolution the UE's C-RNTI **is** that T-CRNTI (36.321 5.1.5) — the setup payload
+      has no RNTI field of its own, the PDCCH address is the RNTI. Implement `scan_rnti_ra_rnti(t_id,
+      f_id)`, the T-CRNTI from a RAR PDU, and the T-CRNTI -> C-RNTI step as host-testable pure
+      functions + golden vectors; no brute force scan of all 65536 RNTIs on the air. Log what is found
+      (console line, JSON).
 - [ ] **DL chain for a foreign UE**: PDCCH -> DCI -> PDSCH -> CRC -> MAC -> RLC -> RRC for a C-RNTI that
       is NOT ours. Reuse `esp_sdr_dl_crnti_decode`; add the RLC/PDCP demux that turns the decoded TB
       into an RRC message (host-testable framing: RLC UM/AM header parse, segmentation, reassembly).
@@ -42,8 +56,43 @@ need a board or a lab bench to be believed, leave it `[ ]` with a note and stop.
       ("clean", "downgrade", "cipher stripped", "identity asked", "redirect") instead of log lines —
       `scan_verdict.c`, host-tested, the LED colours and the scan summary line driven by it.
 
-Blocked for now (do not start unprompted): 15/20 MHz SIB1 (100-PRB SI path), TDD cells, 4-port cells,
-softsim bench. Those need a board or a lab bench.
+## 2. The SIB1 / MIB shapes still refused today
+
+Host-testable parts, on golden vectors from the ASN.1 in `tests/vectors/rrc_8_6_0.asn` (generate with
+`scripts/gen_sib_vectors.py`). The capture side (`esp_sdr_si_from_capture`, `pdsch_decode`) stays the
+PHY's job; the parser must accept the shape and the scanner must not skip the cell.
+
+- [ ] **15 / 20 MHz cells**: `scan.c` reads SIB1 only for `nprb == 50 && ports == 2`; a 100-PRB
+      (20 MHz) or 75-PRB (15 MHz) cell shows `details: 10 MHz cells only for now` (`payload[128]` is
+      sized for a 10 MHz SIB1). The SIB1 ASN.1 layout is the same; the payload is larger. Add golden
+      SIB1 vectors encoded for the wider bandwidth (the width comes from the MIB; the vector differs in
+      its schedulingInfoList/SI size) and make `sib1_cell()` + `scan_sib1_*` accept a 100-PRB-sized
+      payload (buffer sizing in `scan.c`: ~300 bytes) with a host test. The capture path is the PHY's
+      (separate, bench-verifiable).
+- [ ] **TDD cells**: `sib1.c` sets `out->tdd` from the SIB1 optional bit and then skips the 7-bit
+      `tdd-Config` without decoding it. Parse it (subframeAssignment 0..6, specialSubframePatterns
+      0..9) into `sib1_info`, flag the TDD layout with the config, golden TDD SIB1 vector + host test.
+      The scan line already names TDD cells ("TDD: not supported") — keep that until the PHY path
+      exists, but stop skipping the parse.
+- [ ] **4-port cells**: the MIB `antennaPorts` is 1, 2 or 4; `read_mib()` keeps a MIB only when
+      `mib.nprb == 50 && mib.ports == 2` for details and `scan.c` shows `details: 2-port cells only for
+      now`. The host-testable part: `scan_mib_accept(nprb, ports)` (which widths/ports the scanner can
+      get details for) so a 4-port cell is *named* with the right reason (not "no SIB1 (weak?)"), plus
+      a host test.
+- [ ] **1.4 / 3 / 5 MHz cells**: the MIB `nprb` can be 6, 15, 25 too; the scan skips them with
+      `details: 10 MHz cells only for now`. Host-testable part: `scan_mib_accept()` above and the
+      SIB1 parser on a 1.4 MHz-sized payload (same ASN.1, smaller SI window); golden vector + test.
+- [ ] **Extended CP cells**: `layout == CS_FDD_EXT` is named but nothing more; the SIB1 parse does not
+      depend on the CP length. Host-testable part: accept the extended-CP cell in the same decision
+      function (not "no SIB1 (weak?)"), host test.
+
+## Not host-testable (needs a board or a lab bench — do not start unprompted)
+
+- SoftSIM attach (`lte_sockets`, lab build): needs a SIM/softsim and a bench cell.
+- The capture side of 15/20 MHz and TDD (PHY `pdsch_decode`/`esp_sdr_si_from_capture` on a real
+  wide/TDD cell): needs a wide or TDD cell, or a public LTE capture dump (srsRAN sample captures)
+  wired into an optional test.
+- Anything needing a licensed band in the air: lab only, cabled and shielded.
 
 ## Verification (the goal contract)
 
