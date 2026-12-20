@@ -51,7 +51,8 @@ not supported; extended-CP cells (rare) may be missed. Every cell also gets one 
 Soft priority hints: ` | legacy prio 0` (a legacy priority of 0) and ` | lte prio 0 with legacy` (LTE
 priority 0 while a legacy one is present > 0) — JSON `legacy_prio_zero` / `lte_prio_zero`. Cell identity:
 ` | band mismatch (SIB1 N)` (the SIB1 band does not match the frequency's band) and ` | pci out of range`
-(a PCI outside 0..503) — JSON `band_mismatch` / `pci_out_of_range`.
+(a PCI outside 0..503) — JSON `band_mismatch` / `pci_out_of_range`. When SIB2 decodes, ` | ra-rnti 5,10`
+and JSON `ra_rnti` list the RA-RNTIs the cell's `prach-ConfigIndex` answers (the RNTI chase start).
 
 The scan closes with `verdict: N cells, none X, legacy only Y, prefers legacy Z, flagged W`; the SuperMini's
 WS2812 RGB LED on GPIO48 (`VERDICT_LED_GPIO`, `-1` off) mirrors it: a fast rainbow at startup, red prefers

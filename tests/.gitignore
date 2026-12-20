@@ -10,3 +10,4 @@ priority_hint_test
 identity_check_test
 verdict_led_test
 mib_combine_test
+rnti_chase_test

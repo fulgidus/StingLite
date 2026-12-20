@@ -42,6 +42,9 @@ struct cell {
 	bool lte_prio_set, legacy_prio_set;
 	/* SIBs of the schedule whose payload decoded during the SI window sweep (bit = SIB number). */
 	uint64_t sib_seen_mask;
+	/* SIB2's prach-ConfigIndex (0..15, -1 not decoded): the PRACH subframes of the cell, from which the
+	 * RA-RNTIs it will answer follow (scan_rnti_ra_list). */
+	int prach_index;
 };
 
 #define SCAN_CELLS_MAX 32

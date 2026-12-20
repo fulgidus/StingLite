@@ -27,15 +27,17 @@ need a board or a lab bench to be believed, leave it `[ ]` with a note and stop.
 
 ## 1. Downlink sniff
 
-- [ ] **RNTI chase**: from a captured cell, list the RNTIs it addresses. An RA-RNTI is known
+- [x] **RNTI chase**: from a captured cell, list the RNTIs it addresses. An RA-RNTI is known
       (`1 + t_id + 10*f_id`, t_id 0..9, f_id 0..5; FDD: f_id 0), predicted from the PRACH resources in
       SIB2; a RAR (MAC PDU, 36.321 6.2.2) addressed to it carries the T-CRNTI and a grant. The UE then
       answers on the UL-CCCH and RRCConnectionSetup (DL-CCCH, in clear) is decoded with that T-CRNTI:
       after contention resolution the UE's C-RNTI **is** that T-CRNTI (36.321 5.1.5) — the setup payload
-      has no RNTI field of its own, the PDCCH address is the RNTI. Implement `scan_rnti_ra_rnti(t_id,
-      f_id)`, the T-CRNTI from a RAR PDU, and the T-CRNTI -> C-RNTI step as host-testable pure
-      functions + golden vectors; no brute force scan of all 65536 RNTIs on the air. Log what is found
-      (console line, JSON).
+      has no RNTI field of its own, the PDCCH address is the RNTI. Implemented: `scan_rnti_ra_rnti(t_id,
+      f_id)`, `scan_rnti_rar_tcrnti(pdu, len, rapid)` from a RAR MAC PDU, `scan_rnti_ra_list(prach_index,
+      sfn_parity, ...)` from SIB2's prach-ConfigIndex (FDD format 0, cross-checked against
+      `esp_sdr_prach_format0_opportunity`), all host-tested on RAR golden vectors
+      (`tests/rnti_chase_test.c`). SIB2 is decoded in `read_other_sibs()` (`c->prach_index`); the scan
+      line prints ` | ra-rnti 5,10` and JSON `"ra_rnti":[...]`. No brute force over 65536 RNTIs.
 - [ ] **DL chain for a foreign UE**: PDCCH -> DCI -> PDSCH -> CRC -> MAC -> RLC -> RRC for a C-RNTI that
       is NOT ours. Reuse `esp_sdr_dl_crnti_decode`; add the RLC/PDCP demux that turns the decoded TB
       into an RRC message (host-testable framing: RLC UM/AM header parse, segmentation, reassembly).

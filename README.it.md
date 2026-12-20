@@ -55,7 +55,9 @@ avvisi soft sulle priorità completano il quadro: una priorità legacy (SIB6/7) 
 `"legacy_prio_zero":true`) e una priorità LTE a 0 con una legacy presente > 0 (` | lte prio 0 with
 legacy`, `"lte_prio_zero":true`). Viene controllata anche l'identità della cella: il
 `freqBandIndicator` del SIB1 contro la banda della frequenza sintonizzata (` | band mismatch (SIB1 N)`,
-`"band_mismatch":true`) e un PCI fuori da 0..503 (` | pci out of range`, `"pci_out_of_range":true`).
+`"band_mismatch":true`) e un PCI fuori da 0..503 (` | pci out of range`, `"pci_out_of_range":true`). Quando
+il SIB2 decodifica, gli RA-RNTI della cella seguono dal suo `prach-ConfigIndex` (` | ra-rnti 5,10`,
+`"ra_rnti":[...]`) — l'inizio dell'RNTI chase del random access di una UE altrui.
 
 La scansione chiude con una riga di riepilogo, `verdict: N cells, none X, legacy only Y, prefers legacy Z,
 flagged W`, e il LED RGB WS2812 della SuperMini (GPIO48; `VERDICT_LED_GPIO`, `-1` lo spegne) mostra la

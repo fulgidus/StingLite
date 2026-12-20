@@ -111,4 +111,24 @@ struct scan_mib_vote {
  * enough to confirm a weak cell). Host-buildable. */
 bool scan_mib_combine(const struct scan_mib_vote *v, int n, int min_agree, struct scan_mib_vote *out);
 
+/* RNTI chase (36.321 5.1.4 / 5.1.5): the RNTIs a UE uses when it does random access on a cell.
+ *   RA-RNTI = 1 + t_id + 10 * f_id (t_id the first subframe of the preamble, 0..9; f_id its frequency
+ *   offset, 0..5; on FDD there is one PRACH resource so f_id = 0).
+ *   The RAR for that RA-RNTI is a MAC PDU (36.321 6.2.2): a one-byte subheader E|T|RAPID (T=1: RAR entry,
+ *   T=0: backoff indicator), a 6-byte RAR payload (R|TA, UL grant, T-CRNTI).
+ *   When RRCConnectionSetup (DL-CCCH, in clear) comes back addressed to the T-CRNTI, the contention is
+ *   resolved and the T-CRNTI becomes the UE's C-RNTI — the setup payload carries no RNTI, the PDCCH
+ *   address is the RNTI.
+ * Host-buildable, pure functions; the encoded RAR bytes are the golden vectors. */
+uint16_t scan_rnti_ra_rnti(unsigned t_id, unsigned f_id);
+
+/* The T-CRNTI of the first RAR entry in a RAR MAC PDU whose RAPID matches `rapid`, 0 when the PDU is
+ * malformed or carries no such entry. */
+uint16_t scan_rnti_rar_tcrnti(const uint8_t *pdu, size_t len, unsigned rapid);
+
+/* The RNTIs a cell's PRACH configuration (SIB2 `prach-ConfigIndex`, 36.211 table 5.7.1-2, FDD format 0)
+ * produces: the t_id of each subframe with a PRACH opportunity at SFN parity even (parity 0) or odd
+ * (parity 1), as RA-RNTIs (1 + t_id; f_id is 0 on FDD). Returns how many entries were written (<= cap). */
+unsigned scan_rnti_ra_list(unsigned prach_index, unsigned sfn_parity, uint16_t *out, unsigned cap);
+
 #endif

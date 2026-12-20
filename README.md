@@ -305,7 +305,8 @@ the picture: a legacy (SIB6/7) priority of 0 (` | legacy prio 0`, `"legacy_prio_
 priority of 0 while a legacy one is present > 0 (` | lte prio 0 with legacy`, `"lte_prio_zero":true`).
 The cell identity is checked too: SIB1's `freqBandIndicator` against the band of the tuned frequency
 (` | band mismatch (SIB1 N)`, `"band_mismatch":true`) and a PCI outside 0..503 (` | pci out of range`,
-`"pci_out_of_range":true`).
+`"pci_out_of_range":true`). When SIB2 decodes, the cell's RA-RNTIs follow from its `prach-ConfigIndex`
+(` | ra-rnti 5,10`, `"ra_rnti":[...]`) — the start of the RNTI chase for a foreign UE's random access.
 
 The scan ends with a summary line, `verdict: N cells, none X, legacy only Y, prefers legacy Z, flagged W`,
 and the SuperMini's onboard WS2812 RGB LED (GPIO48; `VERDICT_LED_GPIO`, `-1` disables it) shows the same

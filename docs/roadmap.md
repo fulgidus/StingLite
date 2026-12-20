@@ -56,8 +56,10 @@ Passive, nothing beyond what the scanner already hears.
 The stiff part of Rayhunter, and the base for null cipher, redirect and IMSI request. No softsim: we
 follow someone else's handshake.
 
-- [ ] **RNTI chase**: RA-RNTI (known) -> RAR (T-CRNTI + grant) -> RRCConnectionSetup (C-RNTI in clear) ->
-      follow that UE's DL-DCCH. No brute force.
+- [x] **RNTI chase**: RA-RNTI (known) -> RAR (T-CRNTI + grant) -> RRCConnectionSetup (C-RNTI in clear) ->
+      follow that UE's DL-DCCH. No brute force. The pure steps (`scan_rnti_ra_rnti`,
+      `scan_rnti_rar_tcrnti`, `scan_rnti_ra_list` from SIB2) are host-tested; the scan prints the cell's
+      RA-RNTIs (` | ra-rnti`, JSON `ra_rnti`).
 - [ ] **DL chain for a foreign UE**: PDCCH -> DCI -> PDSCH -> CRC -> MAC -> RLC -> RRC. The PHY paths
       exist (`esp_sdr_dl_crnti_decode`, PDSCH, turbo); today they are wired for our own UE only.
 - [ ] **Null cipher** (Rayhunter `null_cipher`, `nas_null_cipher`): `SecurityModeCommand` and

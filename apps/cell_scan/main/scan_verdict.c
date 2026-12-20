@@ -117,3 +117,57 @@ bool scan_mib_combine(const struct scan_mib_vote *v, int n, int min_agree, struc
 	}
 	return false;
 }
+
+/* RNTI chase: the RNTIs a UE uses in random access (36.321 5.1.4/5.1.5), host-buildable. */
+
+uint16_t scan_rnti_ra_rnti(unsigned t_id, unsigned f_id)
+{
+	if (t_id > 9 || f_id > 5) return 0;
+	return (uint16_t)(1U + t_id + 10U * f_id);
+}
+
+/* RAR MAC PDU (36.321 6.2.2): subheaders back to back (E = more, T = 1 RAR entry / 0 backoff indicator,
+ * RAPID = 6 bits), then the 6-byte payload of each RAR entry in order: TA (11 bits across payload[0] and
+ * payload[1]), UL grant (20 bits), T-CRNTI (16 bits) = payload[4] << 8 | payload[5].
+ * Same layout as esp_sdr_rar_parse (components/lte_phy/mac_pdu.c); the copy here is standalone so
+ * scan_verdict.c builds on the PC without the PHY. */
+uint16_t scan_rnti_rar_tcrnti(const uint8_t *pdu, size_t len, unsigned rapid)
+{
+	if (!pdu || len < 2) return 0;
+	size_t nhead = 0, nrar = 0;
+	for (;;) {
+		if (nhead >= len) return 0;
+		const uint8_t h = pdu[nhead++];
+		if (h & 0x40U) nrar++;
+		if (!(h & 0x80U)) break;
+	}
+	if (nrar == 0 || len - nhead < 6 * nrar) return 0;
+	const uint8_t *pay = pdu + nhead;
+	for (size_t i = 0; i < nhead; i++) {
+		const uint8_t h = pdu[i];
+		if (!(h & 0x40U)) continue; /* backoff indicator header: no payload */
+		const unsigned rap = h & 0x3fU;
+		if (rap == rapid || rapid == 0x3fU) return (uint16_t)((uint16_t)pay[4] << 8 | pay[5]);
+		pay += 6;
+	}
+	return 0;
+}
+
+/* FDD format 0 PRACH subframes per configuration index (36.211 table 5.7.1-2), bit i = subframe i; the
+ * same table as esp_sdr_prach_format0_opportunity (components/lte_phy/system_info.c). */
+static const uint16_t prach_subframes[16] = {
+	0x002, 0x010, 0x080, 0x002, 0x010, 0x080, 0x042, 0x084,
+	0x108, 0x092, 0x124, 0x248, 0x155, 0x2aa, 0x3ff, 0x200,
+};
+
+unsigned scan_rnti_ra_list(unsigned prach_index, unsigned sfn_parity, uint16_t *out, unsigned cap)
+{
+	if (prach_index >= 16 || ((sfn_parity & 1U) && (prach_index < 3 || prach_index == 15))) return 0;
+	unsigned n = 0;
+	for (unsigned sf = 0; sf < 10; sf++) {
+		if (!((prach_subframes[prach_index] >> sf) & 1U)) continue;
+		if (n < cap && out) out[n] = scan_rnti_ra_rnti(sf, 0);
+		n++;
+	}
+	return n < cap ? n : cap;
+}

@@ -101,7 +101,7 @@ static int burst_cells(const struct esp_sdr_rx_burst *b, uint64_t t0, int shifts
 		struct cell c = {.pci = id.pci, .sf = id.sss.sf, .layout = id.sss.layout, .sss = id.sss.metric,
 				 .signal_db = 10.0f * log10f(pss_power / 262144.0f + 1e-12f),
 				 .snr_db = 10.0f * log10f(m / (1.0f - m)), .cfo_hz = id.pss.cfo_hz,
-				 .t_pss = t0 + (uint64_t)raw * cyc_per_raw, .weak = sure == 1};
+				 .t_pss = t0 + (uint64_t)raw * cyc_per_raw, .weak = sure == 1, .prach_index = -1};
 		int i = 0;
 		while (i < n && found[i].pci != c.pci) i++;
 		if (i < n && found[i].sss >= c.sss) continue;
@@ -256,6 +256,10 @@ static void read_other_sibs(struct cell *c, uint64_t frame_start, struct esp_sdr
 		uint8_t payload[96];
 		const int len = esp_sdr_si_from_capture(b->words, (int)b->count, start, (int)(i % 10), payload, sizeof(payload));
 		if (len <= 0) continue;
+		/* SIB2 (first SI message): prach-ConfigIndex -> the RA-RNTIs the cell will answer (RNTI chase). */
+		struct esp_sdr_sib2_rach rach;
+		if (c->prach_index < 0 && esp_sdr_sib2_parse(payload, (size_t)len, &rach) == 0)
+			c->prach_index = rach.prach_index;
 		struct esp_sdr_sib_priority p;
 		if ((mask & (1ULL << 3)) && esp_sdr_sib3_parse(payload, (size_t)len, &p) == 0 && p.present) {
 			c->lte_prio = p.priority;
@@ -542,6 +546,21 @@ void scan_print(const struct cell *c, int n)
 				snprintf(details + at, sizeof(details) - at, " | pci out of range");
 			}
 		}
+		/* the RA-RNTIs the cell's PRACH configuration answers (SIB2 prach-ConfigIndex, FDD format 0):
+		 * the RNTI chase starts here — an RA-RNTI the scanner heard on the PDCCH is one of these. */
+		if (c->prach_index >= 0) {
+			uint16_t ra[10], ra_odd[10];
+			const unsigned n_e = scan_rnti_ra_list((unsigned)c->prach_index, 0, ra, 10);
+			const unsigned n_o = scan_rnti_ra_list((unsigned)c->prach_index, 1, ra_odd, 10);
+			if (n_e || n_o) {
+				size_t at = strlen(details);
+				at += (size_t)snprintf(details + at, sizeof(details) - at, " | ra-rnti");
+				for (unsigned k = 0; k < n_e && at < sizeof(details) - 8; k++)
+					at += (size_t)snprintf(details + at, sizeof(details) - at, "%s%u", k ? "," : " ", ra[k]);
+				for (unsigned k = 0; k < n_o && at < sizeof(details) - 8; k++)
+					at += (size_t)snprintf(details + at, sizeof(details) - at, "%s%u", k ? "," : " ", ra_odd[k]);
+			}
+		}
 		char width[24] = "-";
 		if (c->nprb) snprintf(width, sizeof(width), "%g MHz", c->nprb == 6 ? 1.4 : c->nprb / 5.0);
 		P("%6ld.%ld %4d  %3d  %-4s  %-7s %5s  %21.1f  %8.1f  %s\n", (long)(c->khz / 1000),
@@ -576,6 +595,16 @@ void scan_print(const struct cell *c, int n)
 			const unsigned ida = scan_cell_identity_anomalies(x->khz, (unsigned)x->si.band, x->pci);
 			if (ida & SCAN_ID_ANOM_BAND) P(",\"band_mismatch\":true");
 			if (ida & SCAN_ID_ANOM_PCI) P(",\"pci_out_of_range\":true");
+		}
+		if (x->prach_index >= 0) {
+			uint16_t ra[10], ra_odd[10];
+			unsigned n_e = scan_rnti_ra_list((unsigned)x->prach_index, 0, ra, 10);
+			unsigned n_o = scan_rnti_ra_list((unsigned)x->prach_index, 1, ra_odd, 10);
+			if (n_e + n_o > 16) n_e = 16 - n_o;
+			P(",\"ra_rnti\":[");
+			for (unsigned k = 0; k < n_e; k++) P("%s%u", k ? "," : "", ra[k]);
+			for (unsigned k = 0; k < n_o; k++) P("%s%u", (k || n_e) ? "," : "", ra_odd[k]);
+			P("]");
 		}
 		if (x->lte_prio_set) P(",\"lte_prio\":%u", x->lte_prio);
 		if (x->legacy_prio_set) P(",\"legacy_prio\":%u", x->legacy_prio);
