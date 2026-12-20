@@ -8,6 +8,7 @@
 #define SCAN_VERDICT_H_
 
 #include <stdbool.h>
+#include <stdint.h>
 
 enum scan_downgrade {
 	SCAN_DOWNGRADE_NONE = 0,	/* nothing to say: no priority, or legacy does not beat LTE */
@@ -39,5 +40,24 @@ enum scan_sib1_anomaly {
 	SCAN_SIB1_ANOM_BARRED_SI = 1U << 1,
 };
 unsigned scan_sib1_anomalies(unsigned n_sched, unsigned nplmn, bool barred);
+
+/* SI schedule consistency (36.331 5.2.1.2): the SI windows of the messages in schedulingInfoList are laid
+ * out back to back — message i's window starts at x = i*w (w = si-WindowLength, in subframes) inside its
+ * own period T_i (si-Periodicity, in frames * 10 ms) — and "the SI-windows of different SI messages do
+ * not overlap". Flags when some message's window starts at/after its period's end or spills past it
+ * (i*w + w > T_i), i.e. the schedule wraps onto another message / past the period boundary.
+ *   period_frames: per-entry si-Periodicity in radio frames (n_sched entries; 0 = unset).
+ *   window_ms:     the common si-WindowLength, in subframes (== ms). */
+enum scan_si_schedule_anomaly {
+	SCAN_SI_ANOM_NONE = 0,
+	SCAN_SI_ANOM_WINDOW_OVERFLOW = 1U << 0,	/* i*w + w > T_i: the SI window spills past its period */
+};
+unsigned scan_si_schedule_anomalies(unsigned n_sched, unsigned window_ms, const unsigned *period_frames);
+
+/* Announced-but-unseen SI: bits of sib_schedule_mask (bit = SIB number, 3..7) whose SIB was announced in
+ * the schedule but did not decode in the SI window sweep (seen_mask has the bits that did). Only the
+ * SIBs we can decode (3, 5, 6, 7) count; other announced types (4, 8, 9, ...) are not ours to check.
+ * Returns the mask of SIB numbers announced-but-unseen (0: nothing to say). */
+uint64_t scan_si_unseen(uint64_t announced_mask, uint64_t seen_mask);
 
 #endif

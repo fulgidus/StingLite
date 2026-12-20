@@ -83,6 +83,20 @@ SIB1_TWO_PLMN = dict(SIB1, cellAccessRelatedInfo=dict(
 SIB1_BARRED = dict(SIB1, cellAccessRelatedInfo=dict(
     SIB1['cellAccessRelatedInfo'], **{'cellBarred': 'barred'}))
 
+# SI schedule vectors of tests/si_schedule_test.c: five SI messages with a 20 ms window spill past
+# their 80 ms period; four fit exactly; two with a 10 ms window are well inside.
+def _with_window(win: str, entries: int) -> dict:
+    return dict(SIB1, **{'si-WindowLength': win},
+                schedulingInfoList=[{'si-Periodicity': 'rf8', 'sib-MappingInfo': ['sibType3']}
+                                    for _ in range(entries)])
+
+
+SIB1_SI_FIVE = _with_window('ms20', 5)
+SIB1_SI_FOUR = _with_window('ms20', 4)
+SIB1_SI_TWO = dict(SIB1, **{'si-WindowLength': 'ms10'}, schedulingInfoList=[
+    {'si-Periodicity': 'rf8', 'sib-MappingInfo': ['sibType3']},
+    {'si-Periodicity': 'rf8', 'sib-MappingInfo': ['sibType5']}])
+
 
 if __name__ == '__main__':
     for kind, value, prio in CASES:
@@ -91,3 +105,6 @@ if __name__ == '__main__':
     print('sib1_two_si', sib1_wrapped(SIB1_TWO_SI))
     print('sib1_two_plmn', sib1_wrapped(SIB1_TWO_PLMN))
     print('sib1_barred', sib1_wrapped(SIB1_BARRED))
+    print('sib1_si_five', sib1_wrapped(SIB1_SI_FIVE))
+    print('sib1_si_four', sib1_wrapped(SIB1_SI_FOUR))
+    print('sib1_si_two', sib1_wrapped(SIB1_SI_TWO))

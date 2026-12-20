@@ -44,7 +44,9 @@ Viene anche segnalato un SIB1 con una sola voce in `schedulingInfoList` (l'euris
 Rayhunter: una cella vera di solito annuncia più messaggi SI): ` | sib1 incomplete` sulla riga della scan e
 `"sib1_incomplete":true` nel JSON. Altre due anomalie del SIB1: più di una PLMN nello stesso SIB1
 (` | multi-plmn`, `"sib1_multi_plmn":true`) e una cella barrata che schedula comunque SI (` | barred with
-SI`, `"sib1_barred_si":true`).
+SI`, `"sib1_barred_si":true`). Viene anche controllato lo schedule SI: una finestra che sborda oltre il suo
+periodo (` | si window overlaps`, `"si_window_overlap":true`) e un SIB annunciato in SIB1 ma mai
+decodificato nella scansione della SI window (` | announced SIB unseen`, `"si_unseen":true`).
 
 Il decoder segue lo stile di `lte_phy` di upstream: le funzioni `esp_sdr_sib3_parse` / `sib5` / `sib6` / `sib7`
 in `components/lte_phy/system_info.c`, la lettura nella finestra SI in `components/phy10/phy10_si.c`, la lettura

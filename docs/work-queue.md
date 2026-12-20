@@ -18,9 +18,11 @@ earlier run, finish and commit that first.
 - [x] **SIB1 anomalies**: multiple PLMNs in a single-SIB1 cell (more than 1 entry in plmn list);
       `barred` set while full SI is broadcast. `scan_sib1_anomalies()` in `scan_verdict.c`; host
       test per rule with golden SIB1 vectors (`tests/sib1_anomaly_test.c`).
-- [ ] **SI schedule oddities**: announced SIB types vs `si_period_frames`/`si_window_ms` ranges;
-      a SIB announced but never decoded across the window (needs `read_other_sibs` to record which
-      types were seen). Host-testable on the sib1 parser + a fake schedule.
+- [x] **SI schedule oddities**: announced SIB types vs `si_period_frames`/`si_window_ms` ranges
+      (`scan_si_schedule_anomalies()`: `i*w + w > T_i` -> ` | si window overlaps`); a SIB announced
+      but never decoded across the window (`read_other_sibs` records `sib_seen_mask`,
+      `scan_si_unseen()` -> ` | announced SIB unseen`). Host test on golden SIB1 vectors
+      (`tests/si_schedule_test.c`).
 - [ ] **Legacy-priority garbage**: SIB6/7 with priority 0, or LTE priority set with legacy unset and
       vice versa, reported as a soft anomaly (not the downgrade verdict).
 - [ ] **Cell identity checks**: SIB1 band vs EARFCN (scan_band of `c->khz` should match `si.band`),

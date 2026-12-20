@@ -18,6 +18,7 @@ struct sib1_info {
 	/* one bit per sib-Type announced in SIB1's schedulingInfoList (sib-Type value, 3 SIB3 ... 7 SIB7) */
 	uint64_t sib_schedule_mask;
 	unsigned n_sched;		/* number of schedulingInfoList entries (SI messages) */
+	unsigned sched_period_frames[32]; /* si-Periodicity of each entry, radio frames (0: unset) */
 	unsigned si_period_frames;	/* first schedulingInfoList si-Periodicity, in radio frames */
 	unsigned si_window_ms;		/* si-WindowLength, ms */
 };
@@ -39,6 +40,8 @@ struct cell {
 	 * highest legacy 3G/2G neighbour priority, set only when the corresponding SIB decoded. */
 	unsigned lte_prio, legacy_prio;
 	bool lte_prio_set, legacy_prio_set;
+	/* SIBs of the schedule whose payload decoded during the SI window sweep (bit = SIB number). */
+	uint64_t sib_seen_mask;
 };
 
 #define SCAN_CELLS_MAX 32

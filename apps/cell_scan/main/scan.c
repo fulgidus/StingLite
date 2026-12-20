@@ -239,18 +239,22 @@ static void read_other_sibs(struct cell *c, uint64_t frame_start, struct esp_sdr
 		if ((mask & (1ULL << 3)) && esp_sdr_sib3_parse(payload, (size_t)len, &p) == 0 && p.present) {
 			c->lte_prio = p.priority;
 			c->lte_prio_set = true;
+			c->sib_seen_mask |= 1ULL << 3;
 		}
 		if ((mask & (1ULL << 5)) && esp_sdr_sib5_parse(payload, (size_t)len, &p) == 0 && p.present) {
 			c->lte_prio = p.priority;
 			c->lte_prio_set = true;
+			c->sib_seen_mask |= 1ULL << 5;
 		}
 		if ((mask & (1ULL << 6)) && esp_sdr_sib6_parse(payload, (size_t)len, &p) == 0 && p.present) {
 			c->legacy_prio = p.priority;
 			c->legacy_prio_set = true;
+			c->sib_seen_mask |= 1ULL << 6;
 		}
 		if ((mask & (1ULL << 7)) && esp_sdr_sib7_parse(payload, (size_t)len, &p) == 0 && p.present) {
 			c->legacy_prio = p.priority;
 			c->legacy_prio_set = true;
+			c->sib_seen_mask |= 1ULL << 7;
 		}
 	}
 }
@@ -477,6 +481,21 @@ void scan_print(const struct cell *c, int n)
 			size_t at = strlen(details);
 			snprintf(details + at, sizeof(details) - at, " | barred with SI");
 		}
+		/* SI schedule consistency (scan_verdict.c): a window spilling past its period, and a SIB
+		 * announced in the schedule that never decoded in the SI window sweep. */
+		if (c->sib1) {
+			const unsigned si_anom = scan_si_schedule_anomalies(
+				c->si.n_sched, c->si.si_window_ms, c->si.sched_period_frames);
+			if (si_anom & SCAN_SI_ANOM_WINDOW_OVERFLOW) {
+				size_t at = strlen(details);
+				snprintf(details + at, sizeof(details) - at, " | si window overlaps");
+			}
+			const uint64_t unseen = scan_si_unseen(c->si.sib_schedule_mask, c->sib_seen_mask);
+			if (unseen) {
+				size_t at = strlen(details);
+				snprintf(details + at, sizeof(details) - at, " | announced SIB unseen");
+			}
+		}
 		char width[24] = "-";
 		if (c->nprb) snprintf(width, sizeof(width), "%g MHz", c->nprb == 6 ? 1.4 : c->nprb / 5.0);
 		P("%6ld.%ld %4d  %3d  %-4s  %-7s %5s  %21.1f  %8.1f  %s\n", (long)(c->khz / 1000),
@@ -504,6 +523,10 @@ void scan_print(const struct cell *c, int n)
 			const unsigned a = scan_sib1_anomalies(x->si.n_sched, (unsigned)x->si.nplmn, x->si.barred);
 			if (a & SCAN_SIB1_ANOM_MULTI_PLMN) P(",\"sib1_multi_plmn\":true");
 			if (a & SCAN_SIB1_ANOM_BARRED_SI) P(",\"sib1_barred_si\":true");
+			if (scan_si_schedule_anomalies(x->si.n_sched, x->si.si_window_ms, x->si.sched_period_frames) &
+			    SCAN_SI_ANOM_WINDOW_OVERFLOW) P(",\"si_window_overlap\":true");
+			if (scan_si_unseen(x->si.sib_schedule_mask, x->sib_seen_mask) != 0)
+				P(",\"si_unseen\":true");
 		}
 		if (x->lte_prio_set) P(",\"lte_prio\":%u", x->lte_prio);
 		if (x->legacy_prio_set) P(",\"legacy_prio\":%u", x->legacy_prio);

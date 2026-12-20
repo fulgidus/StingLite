@@ -5,3 +5,4 @@ sib1_app_golden
 scan_verdict_test
 sib1_incomplete_test
 sib1_anomaly_test
+si_schedule_test

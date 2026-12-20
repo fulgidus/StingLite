@@ -62,6 +62,7 @@ int sib1_cell(const uint8_t *b, int size, struct sib1_info *out)
 	for (int k = 0; k < n_sched && !bad; k++) {
 		const unsigned period = bits(b, size, &pos, 3, &bad); /* si-Periodicity */
 		if (k == 0 && period <= 6) out->si_period_frames = 8U << period;
+		if (k < 32 && period <= 6) out->sched_period_frames[k] = 8U << period;
 		const int n_sibs = (int)bits(b, size, &pos, 5, &bad);
 		for (int j = 0; j < n_sibs && !bad; j++) {
 			const bool ext = bits(b, size, &pos, 1, &bad) != 0;

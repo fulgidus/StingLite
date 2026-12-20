@@ -42,10 +42,12 @@ neighbour is given a higher priority than the best LTE one, `legacy only` when o
 advertised, `none` otherwise). A SIB1 with a single entry in `schedulingInfoList` adds ` | sib1 incomplete`:
 an informational hint (Rayhunter's `incomplete_sib`), not a standard violation — 36.331 allows one entry.
 Two more SIB1 hints: ` | multi-plmn` (more than one PLMN in the same SIB1) and ` | barred with SI` (a barred
-cell that still schedules SI). Other widths say `details: 10 MHz cells only for now`. TDD cells are listed as
+cell that still schedules SI). The SI schedule is checked too: ` | si window overlaps` (a window that
+spills past its period) and ` | announced SIB unseen` (a SIB announced in SIB1 but not decoded during the
+SI window sweep). Other widths say `details: 10 MHz cells only for now`. TDD cells are listed as
 not supported; extended-CP cells (rare) may be missed. Every cell also gets one `JSON` line, with
 `lte_prio`, `legacy_prio` and `downgrade` when the priorities were decoded; `sib1_incomplete`,
-`sib1_multi_plmn` and `sib1_barred_si` when the hints apply.
+`sib1_multi_plmn`, `sib1_barred_si`, `si_window_overlap` and `si_unseen` when the hints apply.
 A very strong cell (for example one cabled to the board) also reaches the radio 16, 32 or 48 MHz away from its
 frequency, because the 16 MS/s capture folds them onto each other. The scanner re-checks every cell it finds with a
 40 MS/s capture, where such copies land elsewhere, and lists only the real one.

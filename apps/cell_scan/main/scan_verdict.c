@@ -31,3 +31,23 @@ unsigned scan_sib1_anomalies(unsigned n_sched, unsigned nplmn, bool barred)
 	if (barred && n_sched > 0) a |= SCAN_SIB1_ANOM_BARRED_SI;
 	return a;
 }
+
+unsigned scan_si_schedule_anomalies(unsigned n_sched, unsigned window_ms, const unsigned *period_frames)
+{
+	if (!window_ms || !period_frames) return SCAN_SI_ANOM_NONE;
+	unsigned flags = SCAN_SI_ANOM_NONE;
+	for (unsigned i = 0; i < n_sched; i++) {
+		const unsigned t = period_frames[i] * 10U; /* radio frames -> subframes */
+		if (!t) continue; /* entry without a period: nothing to compare */
+		const unsigned x = i * window_ms; /* this message's window starts at x (subframes) */
+		if (x + window_ms > t) flags |= SCAN_SI_ANOM_WINDOW_OVERFLOW;
+	}
+	return flags;
+}
+
+uint64_t scan_si_unseen(uint64_t announced_mask, uint64_t seen_mask)
+{
+	/* Only the SIB numbers the scanner decodes: SIB3, SIB5, SIB6, SIB7 (bits 3, 5, 6, 7). */
+	static const uint64_t ours = (1ULL << 3) | (1ULL << 5) | (1ULL << 6) | (1ULL << 7);
+	return announced_mask & ours & ~seen_mask;
+}

@@ -24,6 +24,10 @@ Marks: `[x]` done, `[ ]` to do, `[~]` needs a lab bench.
 - [x] **SIB1 anomalies**: more than one PLMN in the PLMN-IdentityList (` | multi-plmn`,
       `"sib1_multi_plmn":true`) and `barred` while still scheduling SI (` | barred with SI`,
       `"sib1_barred_si":true`) — `scan_sib1_anomalies()` + `tests/sib1_anomaly_test.c`.
+- [x] **SI schedule oddities**: an SI window spilling past its period (`i*w + w > T_i`:
+      ` | si window overlaps`, `"si_window_overlap":true`), and an announced SIB (3/5/6/7) that never
+      decoded in the SI window sweep (` | announced SIB unseen`, `"si_unseen":true`) —
+      `scan_si_schedule_anomalies()`, `scan_si_unseen()` + `tests/si_schedule_test.c`.
 
 ## Now: more detectors from the broadcast alone (no connection, no SIM)
 
@@ -31,8 +35,6 @@ Passive, nothing beyond what the scanner already hears.
 
 - [ ] **TAC anomaly**: a TAC that belongs to another area (needs a known TAC list/expected area; no
       offline data today — flag only when a cell's TAC is 0 or the all-ones special value).
-- [ ] **SI schedule oddities**: `si-Periodicity`/`si-WindowLength` inconsistent with the announced SIB
-      types; a SIB announced but never sent.
 - [ ] **Legacy-priority garbage**: SIB6/7 priorities that are 0 or duplicated; an LTE cell advertising
       GSM/UTRA carriers when there is no 2G around.
 - [ ] **Cell identity checks**: a PCI outside the expected range for the band; EARFCN/band mismatch in

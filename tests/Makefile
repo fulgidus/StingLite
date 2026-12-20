@@ -6,7 +6,7 @@ LTE_PHY := ../components/lte_phy/system_info.c
 SCAN_VERDICT := ../apps/cell_scan/main/scan_verdict.c
 SIB1_APP := ../apps/cell_scan/main/sib1.c
 
-TESTS := sib_golden sib1_golden sib1_app_golden scan_verdict_test sib1_incomplete_test sib1_anomaly_test
+TESTS := sib_golden sib1_golden sib1_app_golden scan_verdict_test sib1_incomplete_test sib1_anomaly_test si_schedule_test
 
 all: $(TESTS)
 
@@ -28,6 +28,9 @@ sib1_incomplete_test: sib1_incomplete_test.c $(SIB1_APP) $(SCAN_VERDICT)
 sib1_anomaly_test: sib1_anomaly_test.c $(SIB1_APP) $(SCAN_VERDICT)
 	$(CC) $(CFLAGS) -I ../apps/cell_scan/main $^ -o $@
 
+si_schedule_test: si_schedule_test.c $(SIB1_APP) $(SCAN_VERDICT)
+	$(CC) $(CFLAGS) -I ../apps/cell_scan/main $^ -o $@
+
 test: $(TESTS)
 	./sib1_golden
 	./sib_golden
@@ -35,6 +38,7 @@ test: $(TESTS)
 	./scan_verdict_test
 	./sib1_incomplete_test
 	./sib1_anomaly_test
+	./si_schedule_test
 
 clean:
 	rm -f $(TESTS)
