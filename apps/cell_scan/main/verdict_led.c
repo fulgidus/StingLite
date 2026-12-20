@@ -5,17 +5,60 @@
 #include "scan_verdict.h"
 #include "verdict_led.h"
 
-uint32_t verdict_led_rgb(bool any_cell, bool flagged, bool pref_legacy)
+uint32_t verdict_led_rgb(bool any_cell, bool flagged, bool pref_legacy, enum verdict_handshake hs)
 {
-	if (!any_cell) return 0;
-	if (pref_legacy) return 0xff0000;  /* red: legacy priority beats LTE */
-	if (flagged) return 0xffa000;      /* amber: soft hints (SIB1/SI/priority/identity) */
-	return 0x00ff00;                   /* green: cells heard, nothing odd */
+	if (hs == VERDICT_HS_NULL_CIPHER) return VERDICT_LED_RED;
+	if (!any_cell) return VERDICT_LED_OFF;
+	if (pref_legacy) return VERDICT_LED_RED;     /* legacy priority beats LTE */
+	if (flagged) return VERDICT_LED_AMBER;       /* soft hints (SIB1/SI/priority/identity) */
+	if (hs == VERDICT_HS_CLEAN) return VERDICT_LED_BLUE;
+	return VERDICT_LED_GREEN;                    /* cells heard, nothing odd */
+}
+
+/* The startup rainbow: hue from 0 to 360 degrees over VERDICT_STEP_STARTUP steps (a fast sweep, red ->
+ * yellow -> green -> cyan -> blue -> magenta, once). 12 steps of 30 degrees at value 0x40: each step a
+ * distinct colour (hue_rgb is exact at the 60-degree corners). */
+static uint32_t hue_rgb(unsigned deg)
+{
+	const unsigned h = deg % 360, f60 = h / 60, s60 = h % 60;
+	const unsigned v = 0x40, up = v * s60 / 60, dn = v * (60 - s60) / 60;
+	switch (f60) {
+	case 0: return v << 16 | up << 8;              /* R=V, G=up, B=0 */
+	case 1: return dn << 16 | v << 8;              /* R=dn, G=V, B=0 */
+	case 2: return v << 8 | up;                    /* R=0, G=V, B=up */
+	case 3: return dn << 8 | v;                    /* R=0, G=dn, B=V */
+	case 4: return up << 16 | v;                   /* R=up, G=0, B=V */
+	default: return v << 16 | dn;                  /* R=V, G=0, B=dn */
+	}
+}
+
+struct verdict_step verdict_led_rainbow(int i)
+{
+	struct verdict_step s = { hue_rgb((unsigned)i * (360U / VERDICT_STEP_STARTUP)), VERDICT_STEP_MS };
+	return s;
+}
+
+int verdict_led_plan(bool any_cell, bool flagged, bool pref_legacy, enum verdict_handshake hs,
+		     struct verdict_step out[2])
+{
+	const uint32_t v = verdict_led_rgb(any_cell, flagged, pref_legacy, hs);
+	out[0].rgb = v;
+	out[0].ms = 0; /* steady: until the next scan */
+	if (hs == VERDICT_HS_CLEAN) {
+		out[0].rgb = VERDICT_LED_BLUE;
+		out[0].ms = VERDICT_STEP_BLUE_SECONDS * 1000;
+		out[1].rgb = v;
+		out[1].ms = 0;
+		return 2;
+	}
+	return 1;
 }
 
 #if defined(ESP_PLATFORM)
 #include "driver/rmt_tx.h"
 #include "esp_err.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "soc/gpio_num.h"
 
 #define LED_GPIO CONFIG_VERDICT_LED_GPIO
@@ -66,8 +109,33 @@ void verdict_led_show(uint32_t rgb)
 	if (rmt_transmit(g_chan, g_enc, sym, sizeof(sym), &tc) == ESP_OK)
 		rmt_tx_wait_all_done(g_chan, 100);
 }
+
+void verdict_led_startup(void)
+{
+	for (int i = 0; i < VERDICT_STEP_STARTUP; i++) {
+		const struct verdict_step s = verdict_led_rainbow(i);
+		verdict_led_show(s.rgb);
+		vTaskDelay(pdMS_TO_TICKS(s.ms));
+	}
+	verdict_led_show(VERDICT_LED_OFF);
+}
+
+void verdict_led_run(bool any_cell, bool flagged, bool pref_legacy, enum verdict_handshake hs)
+{
+	struct verdict_step steps[2];
+	const int n = verdict_led_plan(any_cell, flagged, pref_legacy, hs, steps);
+	for (int i = 0; i < n; i++) {
+		verdict_led_show(steps[i].rgb);
+		if (steps[i].ms) vTaskDelay(pdMS_TO_TICKS(steps[i].ms));
+	}
+}
 #else
 int verdict_led_init(void) { return 0; }
 void verdict_led_show(uint32_t rgb) { (void)rgb; }
+void verdict_led_startup(void) {}
+void verdict_led_run(bool any_cell, bool flagged, bool pref_legacy, enum verdict_handshake hs)
+{
+	(void)any_cell; (void)flagged; (void)pref_legacy; (void)hs;
+}
 #endif
 #endif

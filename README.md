@@ -309,8 +309,10 @@ The cell identity is checked too: SIB1's `freqBandIndicator` against the band of
 
 The scan ends with a summary line, `verdict: N cells, none X, legacy only Y, prefers legacy Z, flagged W`,
 and the SuperMini's onboard WS2812 RGB LED (GPIO48; `VERDICT_LED_GPIO`, `-1` disables it) shows the same
-at a glance: red for prefers legacy, amber for any soft hint, green for a clean scan, off when no cell
-was heard. A plain red LED sits on the same GPIO on many boards and lights with the RGB data.
+at a glance: a fast rainbow sweep at startup, then red for prefers legacy (or a handshake captured with a
+stripped cipher), amber for any soft hint or legacy-only, green for a clean scan, blue for five seconds
+when a clean handshake was captured, off when no cell was heard. A plain red LED sits on the same GPIO on
+many boards and lights with the RGB data.
 
 The decoder is the upstream `lte_phy` style: the `esp_sdr_sib3_parse` / `sib5` / `sib6` / `sib7` functions in
 `components/lte_phy/system_info.c`, the SI-window read in `components/phy10/phy10_si.c`, the scanner read in

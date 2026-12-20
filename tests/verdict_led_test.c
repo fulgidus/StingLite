@@ -1,6 +1,7 @@
 /* The verdict surface (verdict_led.c, scan_verdict.c): the LED colour for a scan result
- * (verdict_led_rgb) and the "flagged" rule (scan_cell_flagged). Host-side, no ESP-IDF and no radio:
- * verdict_led.c compiles the colour decision only (its ESP_PLATFORM block is off on the PC).
+ * (verdict_led_rgb), the "flagged" rule (scan_cell_flagged) and the LED animation steps
+ * (verdict_led_rainbow, verdict_led_plan). Host-side, no ESP-IDF and no radio: verdict_led.c
+ * compiles the decisions only (its ESP_PLATFORM block is off on the PC).
  *
  * Build and run (from the repo root, no ESP-IDF and no radio):
  *   cc -std=c11 -O0 -Wall -Wextra -I tests -I apps/cell_scan/main \
@@ -19,18 +20,24 @@ int main(void)
 	int fail = 0;
 	const struct {
 		bool any, flag, pref;
+		enum verdict_handshake hs;
 		uint32_t want;
 		const char *what;
 	} cases[] = {
-		{ false, false, false, 0x000000, "no cells -> off" },
-		{ true, false, false, 0x00ff00, "clean scan -> green" },
-		{ true, true, false, 0xffa000, "a soft hint -> amber" },
-		{ true, true, true, 0xff0000, "prefers legacy beats the hint -> red" },
-		{ true, false, true, 0xff0000, "prefers legacy -> red" },
-		{ false, true, true, 0x000000, "no cells -> off even with a stale flag" },
+		{ false, false, false, VERDICT_HS_NONE, 0x000000, "no cells -> off" },
+		{ true, false, false, VERDICT_HS_NONE, 0x00ff00, "clean scan -> green" },
+		{ true, true, false, VERDICT_HS_NONE, 0xffa000, "a soft hint -> amber" },
+		{ true, true, true, VERDICT_HS_NONE, 0xff0000, "prefers legacy beats the hint -> red" },
+		{ true, false, true, VERDICT_HS_NONE, 0xff0000, "prefers legacy -> red" },
+		{ false, true, true, VERDICT_HS_NONE, 0x000000, "no cells -> off even with a stale flag" },
+		{ true, false, false, VERDICT_HS_CLEAN, 0x0000ff, "clean handshake -> blue" },
+		{ true, true, false, VERDICT_HS_CLEAN, 0xffa000, "a soft hint (amber) outranks the blue" },
+		{ true, false, true, VERDICT_HS_CLEAN, 0xff0000, "prefers legacy stays red over blue" },
+		{ true, false, false, VERDICT_HS_NULL_CIPHER, 0xff0000, "null cipher -> red" },
+		{ false, false, false, VERDICT_HS_NULL_CIPHER, 0xff0000, "null cipher -> red even with no cells" },
 	};
 	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
-		const uint32_t got = verdict_led_rgb(cases[i].any, cases[i].flag, cases[i].pref);
+		const uint32_t got = verdict_led_rgb(cases[i].any, cases[i].flag, cases[i].pref, cases[i].hs);
 		const bool ok = got == cases[i].want;
 		printf("%-44s %06x want %06x -> %s\n", cases[i].what, got, cases[i].want, ok ? "ok" : "FAIL");
 		if (!ok) fail++;
@@ -45,6 +52,54 @@ int main(void)
 	    !scan_cell_flagged(false, 0, 1, false, 0, 0) || !scan_cell_flagged(false, 0, 0, true, 0, 0) ||
 	    !scan_cell_flagged(false, 0, 0, false, 1, 0) || !scan_cell_flagged(false, 0, 0, false, 0, 1)) {
 		printf("FAIL: each single hint must flag\n");
+		fail++;
+	}
+
+	/* startup: a fast rainbow sweep, VERDICT_STEP_STARTUP steps, every step a distinct colour */
+	uint32_t seen[VERDICT_STEP_STARTUP];
+	for (int i = 0; i < VERDICT_STEP_STARTUP; i++) {
+		const struct verdict_step s = verdict_led_rainbow(i);
+		if (s.ms != VERDICT_STEP_MS) {
+			printf("FAIL: rainbow step %d ms %u\n", i, s.ms);
+			fail++;
+		}
+		if (s.rgb == VERDICT_LED_OFF) {
+			printf("FAIL: rainbow step %d is off\n", i);
+			fail++;
+		}
+		for (int j = 0; j < i; j++)
+			if (seen[j] == s.rgb) {
+				printf("FAIL: rainbow step %d repeats %d\n", i, j);
+				fail++;
+				break;
+			}
+		seen[i] = s.rgb;
+	}
+
+	/* plan: a clean scan is one steady step; a clean handshake adds the 5 s blue pulse then returns */
+	struct verdict_step p[2];
+	if (verdict_led_plan(true, false, false, VERDICT_HS_NONE, p) != 1 || p[0].rgb != VERDICT_LED_GREEN ||
+	    p[0].ms != 0) {
+		printf("FAIL: clean scan -> one steady green step\n");
+		fail++;
+	}
+	if (verdict_led_plan(false, false, false, VERDICT_HS_NONE, p) != 1 || p[0].rgb != VERDICT_LED_OFF) {
+		printf("FAIL: no cells -> one steady off step\n");
+		fail++;
+	}
+	if (verdict_led_plan(true, false, false, VERDICT_HS_CLEAN, p) != 2 ||
+	    p[0].rgb != VERDICT_LED_BLUE || p[0].ms != VERDICT_STEP_BLUE_SECONDS * 1000 ||
+	    p[1].rgb != VERDICT_LED_BLUE || p[1].ms != 0) {
+		printf("FAIL: clean handshake -> 5 s blue then back to the verdict\n");
+		fail++;
+	}
+	if (verdict_led_plan(true, false, true, VERDICT_HS_CLEAN, p) != 2 ||
+	    p[0].rgb != VERDICT_LED_BLUE || p[1].rgb != VERDICT_LED_RED) {
+		printf("FAIL: prefers legacy + clean handshake -> blue pulse then red\n");
+		fail++;
+	}
+	if (verdict_led_plan(true, false, false, VERDICT_HS_NULL_CIPHER, p) != 1 || p[0].rgb != VERDICT_LED_RED) {
+		printf("FAIL: null cipher -> one steady red step\n");
 		fail++;
 	}
 

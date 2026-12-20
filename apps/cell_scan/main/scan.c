@@ -612,7 +612,7 @@ void scan_print(const struct cell *c, int n)
 	}
 	P("verdict: %d cells, none %d, legacy only %d, prefers legacy %d, flagged %d\n", n, n_none, n_legacy,
 	  n_pref, n_flag);
-	verdict_led_show(verdict_led_rgb(n > 0, n_flag > 0, n_pref > 0));
+	verdict_led_run(n > 0, n_flag > 0, n_pref > 0, VERDICT_HS_NONE);
 }
 
 void scan_selftest(void)
