@@ -40,7 +40,9 @@ earlier run, finish and commit that first.
       and `scan_mib_combine()` accepts only when at least two frames agree on the cell identity
       (nprb, ports, phich_res, phich_ext; the SFN comes from the agreeing frame).
       Host test `tests/mib_combine_test.c`.
-- [ ] **Docs**: after the above, reconcile `docs/roadmap.md` marks (move what landed to Done).
+- [x] **Docs**: after the above, reconcile `docs/roadmap.md` marks (moved what landed to Done: incomplete
+      SIB1, SIB1 anomalies, SI schedule, priority hints, identity checks, verdict surface, weak-cell MIB;
+      the ranking table marks the weak-cell row done and keeps 15/20 MHz as first).
 
 Blocked for now: 15/20 MHz SIB1 (needs the 100-PRB SI path — big), TDD cells, 4-port cells,
 sniffing a foreign UE (separate design), softsim bench. Do not start those unprompted.

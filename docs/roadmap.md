@@ -28,13 +28,6 @@ Marks: `[x]` done, `[ ]` to do, `[~]` needs a lab bench.
       ` | si window overlaps`, `"si_window_overlap":true`), and an announced SIB (3/5/6/7) that never
       decoded in the SI window sweep (` | announced SIB unseen`, `"si_unseen":true`) —
       `scan_si_schedule_anomalies()`, `scan_si_unseen()` + `tests/si_schedule_test.c`.
-
-## Now: more detectors from the broadcast alone (no connection, no SIM)
-
-Passive, nothing beyond what the scanner already hears.
-
-- [ ] **TAC anomaly**: a TAC that belongs to another area (needs a known TAC list/expected area; no
-      offline data today — flag only when a cell's TAC is 0 or the all-ones special value).
 - [x] **Legacy-priority garbage** (soft priority hints, never the verdict): legacy (SIB6/7) priority
       decoded as 0 (` | legacy prio 0`, `"legacy_prio_zero":true`) and LTE priority 0 while a legacy
       one is present > 0 (` | lte prio 0 with legacy`, `"lte_prio_zero":true`) —
@@ -47,9 +40,16 @@ Passive, nothing beyond what the scanner already hears.
 - [x] **Verdict surface**: the `verdict:` summary line and the SuperMini's onboard WS2812 RGB LED
       (GPIO48, Kconfig `VERDICT_LED_GPIO`) — red prefers legacy, amber a soft hint, green clean, off
       no cells — so a supermini in a pocket tells without a serial console.
-- [x] **Weak cells: MIB over several frames** (the item below): a strong cell (sure CRS sync) is taken
-      on one frame; otherwise `scan_mib_combine()` accepts a MIB only when two frames agree on the cell
-      identity (nprb, ports, phich_res, phich_ext) — `tests/mib_combine_test.c`.
+- [x] **Weak cells: MIB over several frames**: a strong cell (sure CRS sync) is taken on one frame;
+      otherwise `scan_mib_combine()` accepts a MIB only when two frames agree on the cell identity
+      (nprb, ports, phich_res, phich_ext) — `tests/mib_combine_test.c`.
+
+## Now: more detectors from the broadcast alone (no connection, no SIM)
+
+Passive, nothing beyond what the scanner already hears.
+
+- [ ] **TAC anomaly**: a TAC that belongs to another area (needs a known TAC list/expected area; no
+      offline data today — flag only when a cell's TAC is 0 or the all-ones special value).
 
 ## Next: sniff the downlink of a UE (still no connection of our own)
 
