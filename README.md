@@ -336,7 +336,7 @@ Golden-vector host tests (no radio or ESP-IDF; `make -C tests test`) feed the pa
 - **The scanner** received cells in bands 1, 3 and 7 so far. The radio also tunes to 1840-1880, 1930-2020,
   2110-2200, 2350-2360 and 2620-2690 MHz (all or part of bands 2, 4, 23, 25, 30, 66, 70): untested. It names TDD
   cells but reads no more of them, may miss extended-CP cells (rare); operator and area details come from 10 MHz
-  cells with 2 ports; weak cells may show without details.
+  cells with 2 ports; a weak cell's MIB is read over several frames and confirmed when two agree.
 - **Links are short:** a link ends after about one minute (or 20 uplink packets); the library then connects
   again by itself. Apps must expect lost packets and reconnects.
 - **Small packets:** MTU 80 bytes: keep UDP payloads to 52 bytes.

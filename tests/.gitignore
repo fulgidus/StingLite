@@ -9,3 +9,4 @@ si_schedule_test
 priority_hint_test
 identity_check_test
 verdict_led_test
+mib_combine_test

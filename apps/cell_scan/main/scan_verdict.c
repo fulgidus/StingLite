@@ -91,3 +91,29 @@ bool scan_cell_flagged(bool sib1_incomplete, unsigned sib1_anom, unsigned si_ano
 {
 	return sib1_incomplete || sib1_anom || si_anom || si_unseen || prio_hints || id_anom;
 }
+
+static bool mib_vote_valid(const struct scan_mib_vote *v)
+{
+	return v->nprb > 0 && (v->ports == 1 || v->ports == 2 || v->ports == 4);
+}
+
+bool scan_mib_combine(const struct scan_mib_vote *v, int n, int min_agree, struct scan_mib_vote *out)
+{
+	if (min_agree <= 0) min_agree = 2;
+	for (int i = 0; i < n; i++) {
+		if (!mib_vote_valid(&v[i])) continue;
+		int agree = 0, last = i;
+		for (int j = i; j < n; j++) {
+			if (mib_vote_valid(&v[j]) && v[j].nprb == v[i].nprb && v[j].ports == v[i].ports &&
+			    v[j].phich_res == v[i].phich_res && v[j].phich_ext == v[i].phich_ext) {
+				agree++;
+				last = j;
+			}
+		}
+		if (agree >= min_agree) {
+			if (out) *out = v[last];
+			return true;
+		}
+	}
+	return false;
+}

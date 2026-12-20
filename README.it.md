@@ -40,6 +40,10 @@ Il tag tra parentesi è il verdetto: `prefers legacy` quando la priorità legacy
 `none` altrimenti. La regola è una funzione sola, `scan_verdict.c`, testata sull'host.
 Ogni cella ha anche una riga JSON con `"lte_prio"`, `"legacy_prio"` e `"downgrade"`.
 
+Una cella forte (sync CRS sicuro) prende il MIB al primo frame; una debole (`no MIB (weak?)`) lo legge su
+più frame e lo conferma solo quando due frame concordano sull'identità della cella (larghezza, porte,
+PHICH; l'SFN è quello del frame che chiude l'accordo) — `scan_mib_combine()`, testato sull'host.
+
 Viene anche segnalato un SIB1 con una sola voce in `schedulingInfoList` (l'euristica `incomplete_sib` di
 Rayhunter: una cella vera di solito annuncia più messaggi SI): ` | sib1 incomplete` sulla riga della scan e
 `"sib1_incomplete":true` nel JSON. Altre due anomalie del SIB1: più di una PLMN nello stesso SIB1

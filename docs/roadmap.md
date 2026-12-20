@@ -47,6 +47,9 @@ Passive, nothing beyond what the scanner already hears.
 - [x] **Verdict surface**: the `verdict:` summary line and the SuperMini's onboard WS2812 RGB LED
       (GPIO48, Kconfig `VERDICT_LED_GPIO`) — red prefers legacy, amber a soft hint, green clean, off
       no cells — so a supermini in a pocket tells without a serial console.
+- [x] **Weak cells: MIB over several frames** (the item below): a strong cell (sure CRS sync) is taken
+      on one frame; otherwise `scan_mib_combine()` accepts a MIB only when two frames agree on the cell
+      identity (nprb, ports, phich_res, phich_ext) — `tests/mib_combine_test.c`.
 
 ## Next: sniff the downlink of a UE (still no connection of our own)
 
@@ -88,7 +91,7 @@ Not ours to drive, but a few items are on the path to a working detector. Ranked
 | Upstream item | Do we need it | Why |
 |---|---|---|
 | SIB1 details for 15 / 20 MHz cells | **yes, first** | Italian cells are 10/15/20 MHz: without SIB1 on 15/20 the detector sees no priorities there. Today `scan.c` reads SIB1 only for `nprb == 50 && ports == 2`; `esp_sdr_si_from_capture` is 50-PRB hard-wired (`NCRS`), `lte20` has no SIB parser |
-| Weak cells: MIB over several frames | **yes** | low SNR (trains, indoors) gives `no MIB (weak?)`; multi-frame MIB recovers cells exactly where it matters |
+| Weak cells: MIB over several frames | **done** | low SNR (trains, indoors) gave `no MIB (weak?)`; two agreeing frames now confirm the MIB (`scan_mib_combine()`) |
 | TDD cells (B38/41 in Italy) | medium | TDD is only named today; no MIB/SIB1, so no detection on TDD cells |
 | SIB1 for 1 / 4-port cells | medium | 4-port MIMO cells exist; the MIB path is 2-port only |
 | SIB1 details for 5 / 3 / 1.4 MHz | low | same path as 15/20 once the PRB loop is general |

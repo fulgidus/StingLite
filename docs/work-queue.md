@@ -35,9 +35,11 @@ earlier run, finish and commit that first.
       flagged) and the pocket LED: WS2812 RGB on the SuperMini's GPIO48 (Kconfig `VERDICT_LED_GPIO`,
       -1 off) — red prefers legacy, amber a soft hint, green clean, off no cells;
       `verdict_led_rgb()` + `scan_cell_flagged()` host-tested (`tests/verdict_led_test.c`).
-- [ ] **Weak cells: MIB over several frames**: when `no MIB (weak?)`, retry the MIB over N frames and
-      combine; keep the one-frame path as is for strong cells. Host-testable part: the combining
-      decision function.
+- [x] **Weak cells: MIB over several frames**: `read_mib()` takes a decode at once when the CRS sync
+      is sure (strong cells, the one-frame path unchanged); otherwise it collects the attempts' decodes
+      and `scan_mib_combine()` accepts only when at least two frames agree on the cell identity
+      (nprb, ports, phich_res, phich_ext; the SFN comes from the agreeing frame).
+      Host test `tests/mib_combine_test.c`.
 - [ ] **Docs**: after the above, reconcile `docs/roadmap.md` marks (move what landed to Done).
 
 Blocked for now: 15/20 MHz SIB1 (needs the 100-PRB SI path — big), TDD cells, 4-port cells,

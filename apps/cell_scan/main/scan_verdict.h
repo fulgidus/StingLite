@@ -97,4 +97,18 @@ int scan_band_of_khz(int32_t khz);
 bool scan_cell_flagged(bool sib1_incomplete, unsigned sib1_anom, unsigned si_anom, bool si_unseen,
 		       unsigned prio_hints, unsigned id_anom);
 
+/* A MIB candidate decoded from one frame of a cell (36.331 MIB: bandwidth, PHICH config, SFN, antenna
+ * ports). nprb <= 0 or ports not in {1,2,4} is a failed attempt. */
+struct scan_mib_vote {
+	int nprb, ports, phich_res, phich_ext, sfn;
+};
+
+/* Combine the MIB decodes of several frames of one cell (a weak cell's single-frame decode fails or
+ * returns a bad candidate): an attempt set is accepted when at least `min_agree` (>= 2) attempts agree on
+ * the same cell identity (nprb, ports, phich_res, phich_ext — the SFN differs per frame), and *out gets
+ * that identity with the SFN of the agreeing attempt. Returns true when accepted; false when the
+ * attempts disagree (no majority) or none is valid. `min_agree` <= 0 means 2 (a single attempt is never
+ * enough to confirm a weak cell). Host-buildable. */
+bool scan_mib_combine(const struct scan_mib_vote *v, int n, int min_agree, struct scan_mib_vote *out);
+
 #endif

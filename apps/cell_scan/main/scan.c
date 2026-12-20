@@ -164,9 +164,16 @@ static uint64_t next_sf(uint64_t frame_start, unsigned period, unsigned phase)
 }
 
 /* Subframe 0 of the cell: the MIB, and the offset left (*cfo) when the CRS sync is sure of it (*precise: 50 PRB of
- * CRS, coherence >= 0.8 as phy10's read_mib; else the PSS's estimate stands). 1, 0 (none), or -errno. */
+ * CRS, coherence >= 0.8 as phy10's read_mib; else the PSS's estimate stands). 1, 0 (none), or -errno.
+ * A cell whose first frame decodes with the sure sync is taken at once (strong cells, the one-frame path);
+ * otherwise the tries' decodes are combined (scan_mib_combine): at least two frames must agree on the cell
+ * identity (nprb, ports, phich_res, phich_ext), not the SFN which differs per frame. */
 static int read_mib(struct cell *c, uint64_t *frame_start, struct esp_sdr_rx_burst *b, float *cfo, bool *precise)
 {
+	struct scan_mib_vote votes[6];
+	uint64_t vote_at[6];
+	float vote_cfo[6];
+	int nvote = 0;
 	for (int attempt = 0; attempt < 6; attempt++) {
 		int start, fst, sf;
 		float coh;
@@ -183,14 +190,38 @@ static int read_mib(struct cell *c, uint64_t *frame_start, struct esp_sdr_rx_bur
 			P("diag   MIB try %d: sync %s (sf %d coherence %.2f, start %d vs %d), cfo %+.0f Hz, decode %d\n", attempt,
 			  *precise ? "precise" : "not used", sf, coh, fst, start, esp_sdr_dl_get_cfo(), mrc);
 		if (mrc != 1) continue;
-		*frame_start = at;
-		*cfo = esp_sdr_dl_get_cfo();
-		c->nprb = mib.nprb;
-		c->ports = mib.ports;
-		c->sfn = mib.sfn;
-		if (mib.nprb == 50 && mib.ports == 2 && esp_sdr_cell_regs_build(c->pci, mib.phich_res, mib.phich_ext) != 0)
-			return -EINVAL;
-		return 1;
+		if (*precise) { /* the strong-cell fast path: the sure CRS sync confirmed this frame */
+			*frame_start = at;
+			*cfo = esp_sdr_dl_get_cfo();
+			c->nprb = mib.nprb;
+			c->ports = mib.ports;
+			c->sfn = mib.sfn;
+			if (mib.nprb == 50 && mib.ports == 2 && esp_sdr_cell_regs_build(c->pci, mib.phich_res, mib.phich_ext) != 0)
+				return -EINVAL;
+			return 1;
+		}
+		/* a weak cell: keep the decode as a vote and look for a second frame that agrees */
+		votes[nvote].nprb = mib.nprb;
+		votes[nvote].ports = mib.ports;
+		votes[nvote].phich_res = mib.phich_res;
+		votes[nvote].phich_ext = mib.phich_ext;
+		votes[nvote].sfn = mib.sfn;
+		vote_at[nvote] = at;
+		vote_cfo[nvote] = esp_sdr_dl_get_cfo();
+		nvote++;
+		struct scan_mib_vote out;
+		if (scan_mib_combine(votes, nvote, 2, &out)) {
+			int k = nvote - 1; /* the attempt that completed the agreement */
+			*frame_start = vote_at[k];
+			*cfo = vote_cfo[k];
+			c->nprb = out.nprb;
+			c->ports = out.ports;
+			c->sfn = out.sfn;
+			if (out.nprb == 50 && out.ports == 2 &&
+			    esp_sdr_cell_regs_build(c->pci, out.phich_res, out.phich_ext) != 0)
+				return -EINVAL;
+			return 1;
+		}
 	}
 	return 0;
 }
