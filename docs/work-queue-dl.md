@@ -38,10 +38,12 @@ need a board or a lab bench to be believed, leave it `[ ]` with a note and stop.
       `esp_sdr_prach_format0_opportunity`), all host-tested on RAR golden vectors
       (`tests/rnti_chase_test.c`). SIB2 is decoded in `read_other_sibs()` (`c->prach_index`); the scan
       line prints ` | ra-rnti 5,10` and JSON `"ra_rnti":[...]`. No brute force over 65536 RNTIs.
-- [ ] **DL chain for a foreign UE**: PDCCH -> DCI -> PDSCH -> CRC -> MAC -> RLC -> RRC for a C-RNTI that
-      is NOT ours. Reuse `esp_sdr_dl_crnti_decode`; add the RLC/PDCP demux that turns the decoded TB
-      into an RRC message (host-testable framing: RLC UM/AM header parse, segmentation, reassembly).
-      Keep the existing own-UE path intact.
+- [x] **DL chain for a foreign UE**: PDCCH -> DCI -> PDSCH -> CRC -> MAC -> RLC -> RRC for a C-RNTI that
+      is NOT ours. Host-testable framing added in `components/lte_ue/s3_lte_dl.c` (own-UE path intact):
+      `s3_lte_rrc_dl_ccch` (DL-CCCH: RRCConnectionSetup etc. + transaction), `s3_lte_rrc_dl_dcch_header`
+      (any DL-DCCH message type + transaction), `s3_lte_foreign_dl_mac` (MAC demux -> CCCH as RLC-less
+      RRC, or SRB1 as RLC AM with a free-running VR(R) set by the first AMD PDU -> 1-byte PDCP SRB header
+      -> RRC DL-DCCH header). Host-tested on golden RRC payloads from the ASN.1 (`tests/foreign_dl_test.c`).
 - [ ] **Null cipher** (Rayhunter `null_cipher`, `nas_null_cipher`): `SecurityModeCommand` and
       `RRCConnectionReconfiguration` carrying `EEA0` (ciphering algorithm 0 = no ciphering), sent in
       clear before security is on. A host-side ASN.1 parser for the DL-DCCH SecurityModeCommand (the

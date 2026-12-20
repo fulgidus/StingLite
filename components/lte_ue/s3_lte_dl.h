@@ -290,6 +290,53 @@ struct s3_lte_srb1_rx_result {
 int s3_lte_srb1_rx_mac(struct s3_lte_srb1_rx *rx, const uint8_t *pdu, size_t size,
 		       struct s3_lte_srb1_rx_result *result);
 
+/* Foreign UE DL chain (no own connection): the same framing, but the RLC stream is someone else's
+ * (the first AMD PDU sets VR(R) to its SN) and the RRC message is decoded by its header only, not by
+ * our own UE states.
+ *
+ * DL-CCCH-Message (36.331): c1 CHOICE of rrcConnectionReestablishment (0), ...ReestablishmentReject (1),
+ * ...Reject (2), ...Setup (3); each carries a 2-bit rrc-TransactionIdentifier. */
+enum s3_lte_rrc_dl_ccch_message {
+	S3_LTE_RRC_CCCH_REESTABLISHMENT = 0,
+	S3_LTE_RRC_CCCH_REESTABLISHMENT_REJECT = 1,
+	S3_LTE_RRC_CCCH_REJECT = 2,
+	S3_LTE_RRC_CCCH_SETUP = 3,
+};
+struct s3_lte_rrc_dl_ccch {
+	uint8_t message;	/* enum s3_lte_rrc_dl_ccch_message */
+	uint8_t transaction;	/* rrc-TransactionIdentifier */
+};
+/* Parse a DL-CCCH RRC message (the LCID 0 SDU of a CCCH transmission, e.g. RRCConnectionSetup). */
+int s3_lte_rrc_dl_ccch(const uint8_t *rrc, size_t size, struct s3_lte_rrc_dl_ccch *msg);
+
+/* Header only of any DL-DCCH message (message type + transaction), whatever the message is. */
+int s3_lte_rrc_dl_dcch_header(const uint8_t *rrc, size_t size, struct s3_lte_rrc_dl *msg);
+
+/* One foreign UE's downlink: the SRB1 RLC AM receiver (free-running) and what it produced. */
+struct s3_lte_foreign_dl {
+	struct s3_lte_rlc_am_rx srb1;
+	bool srb1_synced;	/* the first AMD PDU set VR(R) to its SN */
+	uint8_t srb1_sdu[S3_LTE_RLC_SDU_BYTES];	/* last reassembled RLC SDU (PDCP PDU) */
+	size_t srb1_sdu_size;
+	bool srb1_sdu_ready;
+};
+enum {
+	S3_LTE_FOREIGN_NONE = 0,
+	S3_LTE_FOREIGN_CCCH,	/* LCID 0: RRC DL-CCCH (RRCConnectionSetup for the T-CRNTI) */
+	S3_LTE_FOREIGN_DCCH,	/* LCID 1: RLC AM -> PDCP -> RRC DL-DCCH */
+};
+struct s3_lte_foreign_result {
+	uint8_t kind;		/* enum above */
+	struct s3_lte_rrc_dl_ccch ccch;	/* kind == CCCH */
+	struct s3_lte_rrc_dl dcch;	/* kind == DCCH (header) */
+	int rlc;		/* s3_lte_rlc_am_rx_foreign() return */
+	bool ready;		/* an RRC message decoded */
+};
+/* One MAC PDU of a foreign UE (decoded with its C-RNTI): MAC demux, the CCCH SDU as RRC DL-CCCH, or
+ * the SRB1 SDU through the sync'ed RLC AM receiver to a PDCP PDU and its RRC DL-DCCH header. */
+int s3_lte_foreign_dl_mac(struct s3_lte_foreign_dl *rx, const uint8_t *pdu, size_t size,
+			  struct s3_lte_foreign_result *result);
+
 /* Append count bits of value MSB first at bit *pos (out zeroed beforehand). */
 static inline void write_bits(uint8_t *out, size_t *pos, unsigned value, unsigned count)
 {

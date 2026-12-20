@@ -1,0 +1,104 @@
+/* Foreign UE DL chain (components/lte_ue/s3_lte_dl.c, s3_lte_foreign_dl_mac): MAC demux -> CCCH
+ * (RRC DL-CCCH, RRCConnectionSetup) or SRB1 -> RLC AM (free-running, first PDU sets VR(R)) -> PDCP ->
+ * RRC DL-DCCH header. Host-side, no ESP-IDF and no radio.
+ *
+ * Golden RRC payloads encoded with asn1tools from tests/vectors/rrc_8_6_0.asn (TS 36.331, 3GPP V8.12.0):
+ *   DL-CCCH rrcConnectionSetup (transaction 1, empty RadioResourceConfigDedicated)  -> 68 00 00
+ *   DL-DCCH securityModeCommand (transaction 0, eea0/eia2)                         -> 30 00 20
+ *   DL-DCCH rrcConnectionRelease (transaction 2, releaseCause other)               -> 2c 02
+ * The MAC PDUs wrap them as DL-SCH subheaders do (a last subheader is E=0: no length field, the SDU
+ * runs to the end): header byte R|R|E|LCID (E bit 0x20 off = last, implicit length):
+ *   CCCH: [0x00 (LCID 0, E=0), <3 bytes RRC>]
+ *   SRB1: [0x01 (LCID 1, E=0), <2-byte AMD PDU header>, <1-byte PDCP header>, <3 bytes RRC>]
+ * AMD PDU 10-bit SN 1, D/C=1, E=0: header 0x80 0x01; PDCP SRB header 0x00 (SN 0).
+ *
+ * Build and run (from the repo root, no ESP-IDF and no radio):
+ *   cc -std=c11 -O0 -Wall -Wextra -I components/lte_ue tests/foreign_dl_test.c components/lte_ue/s3_lte_dl.c \
+ *      -o /tmp/foreign_dl_test && /tmp/foreign_dl_test
+ */
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "s3_lte_dl.h"
+
+static const uint8_t RRC_SETUP[] = { 0x68, 0x00, 0x00 };
+static const uint8_t RRC_SMC[] = { 0x30, 0x00, 0x20 };
+static const uint8_t RRC_RELEASE[] = { 0x2c, 0x02 };
+
+int main(void)
+{
+	int fail = 0;
+
+	/* DL-CCCH golden: RRCConnectionSetup, transaction 1 */
+	struct s3_lte_rrc_dl_ccch ccch;
+	if (s3_lte_rrc_dl_ccch(RRC_SETUP, sizeof(RRC_SETUP), &ccch) != 0 ||
+	    ccch.message != S3_LTE_RRC_CCCH_SETUP || ccch.transaction != 1) {
+		printf("FAIL: DL-CCCH RRCConnectionSetup (message %u, txn %u)\n", ccch.message, ccch.transaction);
+		fail++;
+	}
+	if (s3_lte_rrc_dl_ccch(NULL, 0, &ccch) == 0) {
+		printf("FAIL: empty CCCH must not parse\n");
+		fail++;
+	}
+
+	/* DL-DCCH header golden: SecurityModeCommand (6, txn 0) and ConnectionRelease (5, txn 2) */
+	struct s3_lte_rrc_dl hdr;
+	if (s3_lte_rrc_dl_dcch_header(RRC_SMC, sizeof(RRC_SMC), &hdr) != 0 ||
+	    hdr.message != S3_LTE_RRC_DL_SECURITY_MODE_COMMAND || hdr.transaction != 0) {
+		printf("FAIL: DL-DCCH SecurityModeCommand header (msg %u txn %u)\n", hdr.message, hdr.transaction);
+		fail++;
+	}
+	if (s3_lte_rrc_dl_dcch_header(RRC_RELEASE, sizeof(RRC_RELEASE), &hdr) != 0 ||
+	    hdr.message != S3_LTE_RRC_DL_CONNECTION_RELEASE || hdr.transaction != 2) {
+		printf("FAIL: DL-DCCH ConnectionRelease header (msg %u txn %u)\n", hdr.message, hdr.transaction);
+		fail++;
+	}
+
+	/* MAC: a CCCH SDU (LCID 0) is the RRC DL-CCCH message itself: the RRCConnectionSetup for the
+	 * T-CRNTI of a foreign UE starting random access. */
+	struct s3_lte_foreign_dl rx;
+	memset(&rx, 0, sizeof(rx));
+	const uint8_t mac_ccch[] = { 0x00, 0x68, 0x00, 0x00 };
+	struct s3_lte_foreign_result res;
+	if (s3_lte_foreign_dl_mac(&rx, mac_ccch, sizeof(mac_ccch), &res) != 0 ||
+	    res.kind != S3_LTE_FOREIGN_CCCH || !res.ready || res.ccch.message != S3_LTE_RRC_CCCH_SETUP ||
+	    res.ccch.transaction != 1) {
+		printf("FAIL: foreign MAC CCCH -> RRCConnectionSetup\n");
+		fail++;
+	}
+
+	/* MAC: an SRB1 SDU (LCID 1) is an AMD PDU; the first one syncs VR(R) to its SN (here 1), its SDU
+	 * is a PDCP PDU whose 1-byte header comes off before the RRC DL-DCCH header. */
+	memset(&rx, 0, sizeof(rx));
+	const uint8_t mac_srb1[] = { 0x01, 0x80, 0x01, 0x00, 0x30, 0x00, 0x20 };
+	if (s3_lte_foreign_dl_mac(&rx, mac_srb1, sizeof(mac_srb1), &res) != 0 ||
+	    res.kind != S3_LTE_FOREIGN_DCCH || !res.ready ||
+	    res.dcch.message != S3_LTE_RRC_DL_SECURITY_MODE_COMMAND || res.dcch.transaction != 0) {
+		printf("FAIL: foreign MAC SRB1 -> RLC AM -> PDCP -> SecurityModeCommand\n");
+		fail++;
+	}
+
+	/* the next SRB1 PDU with SN 2 (the stream continues) delivers its RRC too */
+	const uint8_t mac_srb1_next[] = { 0x01, 0x80, 0x02, 0x00, 0x2c, 0x02 };
+	if (s3_lte_foreign_dl_mac(&rx, mac_srb1_next, sizeof(mac_srb1_next), &res) != 0 ||
+	    res.kind != S3_LTE_FOREIGN_DCCH || !res.ready ||
+	    res.dcch.message != S3_LTE_RRC_DL_CONNECTION_RELEASE || res.dcch.transaction != 2) {
+		printf("FAIL: second SRB1 PDU (SN 2) -> ConnectionRelease\n");
+		fail++;
+	}
+
+	/* a MAC PDU with only a Timing Advance CE (LCID 29, no SDU) yields nothing and does not crash */
+	memset(&rx, 0, sizeof(rx));
+	const uint8_t mac_ta[] = { 0x1d, 0x00 };
+	if (s3_lte_foreign_dl_mac(&rx, mac_ta, sizeof(mac_ta), &res) != 0 ||
+	    res.kind != S3_LTE_FOREIGN_NONE) {
+		printf("FAIL: TA only -> none\n");
+		fail++;
+	}
+
+	if (fail) printf("%d FAILED\n", fail);
+	else printf("foreign dl chain ok\n");
+	return fail ? 1 : 0;
+}

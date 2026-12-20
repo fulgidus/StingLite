@@ -840,3 +840,78 @@ void s3_lte_srb1_rx_pop(struct s3_lte_srb1_rx *rx)
 	rx->queue_used -= (uint16_t)used;
 	rx->pdus--;
 }
+
+/* Foreign UE DL chain (s3_lte_dl.h): someone else's downlink RRC, host-buildable framing only. */
+
+int s3_lte_rrc_dl_ccch(const uint8_t *rrc, size_t size, struct s3_lte_rrc_dl_ccch *msg)
+{
+	if (!rrc || !msg || size < 1) return -EINVAL;
+	struct bit_reader in = {.bytes = rrc, .bits = size * 8};
+	if (read_bits(&in, 1)) return in.truncated ? -EBADMSG : -ENOTSUP; /* messageClassExtension */
+	msg->message = (uint8_t)read_bits(&in, 2);
+	msg->transaction = (uint8_t)read_bits(&in, 2);
+	/* RRCConnectionSetup-r8: criticalExtensions c1 -> rrcConnectionSetup-r8 (index 0). */
+	if (read_bits(&in, 1) || read_bits(&in, 3) != 0) return in.truncated ? -EBADMSG : -ENOTSUP;
+	return in.truncated ? -EBADMSG : 0;
+}
+
+int s3_lte_rrc_dl_dcch_header(const uint8_t *rrc, size_t size, struct s3_lte_rrc_dl *msg)
+{
+	if (!rrc || !msg || size < 1) return -EINVAL;
+	struct bit_reader in = {.bytes = rrc, .bits = size * 8};
+	*msg = (struct s3_lte_rrc_dl){.message = S3_LTE_RRC_DL_MESSAGE_CLASS_EXTENSION};
+	if (read_bits(&in, 1)) return in.truncated ? -EBADMSG : -ENOTSUP;
+	msg->message = (uint8_t)read_bits(&in, 4);
+	msg->transaction = (uint8_t)read_bits(&in, 2);
+	return in.truncated ? -EBADMSG : 0;
+}
+
+static void foreign_deliver(void *context, const uint8_t *sdu, size_t size)
+{
+	struct s3_lte_foreign_dl *rx = context;
+	if (size > sizeof(rx->srb1_sdu)) size = sizeof(rx->srb1_sdu);
+	memcpy(rx->srb1_sdu, sdu, size);
+	rx->srb1_sdu_size = size;
+	rx->srb1_sdu_ready = true;
+}
+
+int s3_lte_foreign_dl_mac(struct s3_lte_foreign_dl *rx, const uint8_t *pdu, size_t size,
+			  struct s3_lte_foreign_result *result)
+{
+	if (!rx || !result || !pdu) return -EINVAL;
+	*result = (struct s3_lte_foreign_result){0};
+	struct s3_lte_dl_mac mac;
+	int sdus = s3_lte_dl_mac_demux(pdu, size, &mac);
+	if (sdus < 0) return sdus;
+
+	/* LCID 0: the CCCH SDU is the RRC message itself (RRCConnectionSetup answered to the T-CRNTI). */
+	for (unsigned i = 0; i < mac.sdus; i++) {
+		if (mac.sdu[i].lcid != S3_LTE_LCID_CCCH) continue;
+		result->kind = S3_LTE_FOREIGN_CCCH;
+		const int rc = s3_lte_rrc_dl_ccch(mac.sdu[i].bytes, mac.sdu[i].size, &result->ccch);
+		result->ready = rc == 0;
+		return rc == 0 ? 0 : rc;
+	}
+
+	/* LCID 1: SRB1, an RLC AM PDU; its SDU is a PDCP PDU, then the RRC DL-DCCH header. */
+	const struct s3_lte_dl_sdu *srb1 = s3_lte_dl_srb1(&mac);
+	if (!srb1 || srb1->size == 0) return sdus;
+	if (!s3_lte_rlc_is_data(srb1->bytes, srb1->size)) return sdus; /* STATUS PDU: not ours to answer */
+
+	/* Foreign stream: the first AMD PDU sets VR(R) to its SN (we don't know where the UE's SN
+	 * stream started). */
+	if (!rx->srb1_synced) {
+		struct s3_lte_rlc_amd amd;
+		if (s3_lte_rlc_amd_parse(srb1->bytes, srb1->size, &amd) != 0) return -EBADMSG;
+		rx->srb1.vr_r = amd.sn;
+		rx->srb1_synced = true;
+	}
+	rx->srb1_sdu_ready = false;
+	result->kind = S3_LTE_FOREIGN_DCCH;
+	result->rlc = s3_lte_rlc_am_rx_pdu(&rx->srb1, srb1->bytes, srb1->size, foreign_deliver, rx);
+	if (!rx->srb1_sdu_ready || rx->srb1_sdu_size < 2) return 0; /* no whole SDU yet (a segment) */
+	/* SRB PDCP header: 1 byte (SN 5 bits); before security there is no MAC-I. */
+	const int rc = s3_lte_rrc_dl_dcch_header(rx->srb1_sdu + 1, rx->srb1_sdu_size - 1, &result->dcch);
+	result->ready = rc == 0;
+	return rc == 0 ? 0 : rc;
+}

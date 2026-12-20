@@ -60,8 +60,10 @@ follow someone else's handshake.
       follow that UE's DL-DCCH. No brute force. The pure steps (`scan_rnti_ra_rnti`,
       `scan_rnti_rar_tcrnti`, `scan_rnti_ra_list` from SIB2) are host-tested; the scan prints the cell's
       RA-RNTIs (` | ra-rnti`, JSON `ra_rnti`).
-- [ ] **DL chain for a foreign UE**: PDCCH -> DCI -> PDSCH -> CRC -> MAC -> RLC -> RRC. The PHY paths
-      exist (`esp_sdr_dl_crnti_decode`, PDSCH, turbo); today they are wired for our own UE only.
+- [x] **DL chain for a foreign UE**: PDCCH -> DCI -> PDSCH -> CRC -> MAC -> RLC -> RRC. The host-testable
+      framing (DL-CCCH, DL-DCCH header, MAC -> RLC AM free-running VR(R) -> PDCP -> RRC) is in
+      `s3_lte_dl.c` and tested (`tests/foreign_dl_test.c`); the PHY paths exist
+      (`esp_sdr_dl_crnti_decode`, PDSCH, turbo) but are still wired for our own UE only.
 - [ ] **Null cipher** (Rayhunter `null_cipher`, `nas_null_cipher`): `SecurityModeCommand` and
       `RRCConnectionReconfiguration` carrying `EEA0`, sent in clear before security is on.
 - [ ] **Connection redirect** (Rayhunter `connection_redirect_2g_downgrade`): `RRCConnectionRelease`
