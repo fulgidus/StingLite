@@ -89,13 +89,14 @@ Host-testable parts, on golden vectors from the ASN.1 in `tests/vectors/rrc_8_6_
 `scripts/gen_sib_vectors.py`). The capture side (`esp_sdr_si_from_capture`, `pdsch_decode`) stays the
 PHY's job; the parser must accept the shape and the scanner must not skip the cell.
 
-- [ ] **15 / 20 MHz cells**: `scan.c` reads SIB1 only for `nprb == 50 && ports == 2`; a 100-PRB
-      (20 MHz) or 75-PRB (15 MHz) cell shows `details: 10 MHz cells only for now` (`payload[128]` is
-      sized for a 10 MHz SIB1). The SIB1 ASN.1 layout is the same; the payload is larger. Add golden
-      SIB1 vectors encoded for the wider bandwidth (the width comes from the MIB; the vector differs in
-      its schedulingInfoList/SI size) and make `sib1_cell()` + `scan_sib1_*` accept a 100-PRB-sized
-      payload (buffer sizing in `scan.c`: ~300 bytes) with a host test. The capture path is the PHY's
-      (separate, bench-verifiable).
+- [x] **15 / 20 MHz cells**: `scan.c` reads SIB1 only for `nprb == 50 && ports == 2`; a 100-PRB
+      (20 MHz) or 75-PRB (15 MHz) cell shows `details: 10 MHz cells only for now` (`payload[128]` was
+      sized for a 10 MHz SIB1). The SIB1 ASN.1 layout is the same; the payload grows with
+      `schedulingInfoList`. Done host-side: `SCAN_SIB1_MAX_BYTES` (320) in `scan.h`, the SIB1 buffer in
+      `read_sib1()` now that size; golden wide SIB1 vectors from the ASN.1 (`scripts/gen_sib_vectors.py`:
+      `sib1_wide8` 57 B, `sib1_wide32` 226 B — 32 SI messages x 9 SIB types) parsed by `sib1_cell()` and
+      checked with `scan_sib1_*` in `tests/sib1_wide_test.c`. The capture path
+      (`esp_sdr_si_from_capture`, still 50-PRB) is the PHY's and needs a wide cell.
 - [ ] **TDD cells**: `sib1.c` sets `out->tdd` from the SIB1 optional bit and then skips the 7-bit
       `tdd-Config` without decoding it. Parse it (subframeAssignment 0..6, specialSubframePatterns
       0..9) into `sib1_info`, flag the TDD layout with the config, golden TDD SIB1 vector + host test.

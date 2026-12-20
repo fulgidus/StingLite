@@ -117,6 +117,23 @@ SIB1_SI_TWO = dict(SIB1, **{'si-WindowLength': 'ms10'}, schedulingInfoList=[
     {'si-Periodicity': 'rf8', 'sib-MappingInfo': ['sibType5']}])
 
 
+# Wide SIB1 (the width comes from the MIB; the payload grows with schedulingInfoList): a 20 MHz SIB1
+# can carry up to 32 SI messages with up to 32 SIB types each. Vectors for tests/sib1_wide_test.c:
+#   8 entries x 7 SIBs (57 bytes) and the biggest shape, 32 entries x 9 SIBs (226 bytes) — both
+#   larger than the 128-byte buffer that only fit a 10 MHz SIB1.
+SIB1_WIDE_SIBS = ['sibType3', 'sibType4', 'sibType5', 'sibType6', 'sibType7', 'sibType8', 'sibType9']
+
+
+def _sib1_many(entries: int, sibs, period: str, window: str) -> dict:
+    return dict(SIB1, **{'si-WindowLength': window},
+                schedulingInfoList=[{'si-Periodicity': period, 'sib-MappingInfo': list(sibs)}
+                                    for _ in range(entries)])
+
+
+SIB1_WIDE8 = _sib1_many(8, SIB1_WIDE_SIBS, 'rf64', 'ms1')
+SIB1_WIDE32 = _sib1_many(32, SIB1_WIDE_SIBS + ['sibType10', 'sibType11'], 'rf64', 'ms1')
+
+
 if __name__ == '__main__':
     for kind, value, prio in CASES:
         print(f'("{kind}", "{encode(kind, value)}", {prio}),')
@@ -127,5 +144,7 @@ if __name__ == '__main__':
     print('sib1_si_five', sib1_wrapped(SIB1_SI_FIVE))
     print('sib1_si_four', sib1_wrapped(SIB1_SI_FOUR))
     print('sib1_si_two', sib1_wrapped(SIB1_SI_TWO))
+    print('sib1_wide8', sib1_wrapped(SIB1_WIDE8))
+    print('sib1_wide32', sib1_wrapped(SIB1_WIDE32))
     for kind, value, prio in ZERO_CASES:
         print(f'("{kind}_zero", "{encode(kind, value)}", {prio}),')

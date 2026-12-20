@@ -233,7 +233,7 @@ static void read_sib1(struct cell *c, uint64_t frame_start, struct esp_sdr_rx_bu
 	for (int attempt = 0; attempt < 8 && !c->sib1; attempt++) {
 		int start;
 		if (capture_sf(next_sf(frame_start, 20, phase), b, &start) != 0) continue;
-		uint8_t payload[128];
+		uint8_t payload[SCAN_SIB1_MAX_BYTES]; /* a wide (15/20 MHz) SIB1 is a few hundred bytes */
 		const int len = esp_sdr_si_from_capture(b->words, (int)b->count, start, 5, payload, sizeof(payload));
 		c->sib1 = len > 0 && sib1_cell(payload, len, &c->si) == 0;
 	}

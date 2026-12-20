@@ -6,7 +6,7 @@ LTE_PHY := ../components/lte_phy/system_info.c
 SCAN_VERDICT := ../apps/cell_scan/main/scan_verdict.c
 SIB1_APP := ../apps/cell_scan/main/sib1.c
 
-TESTS := sib_golden sib1_golden sib1_app_golden scan_verdict_test sib1_incomplete_test sib1_anomaly_test si_schedule_test priority_hint_test identity_check_test verdict_led_test mib_combine_test rnti_chase_test foreign_dl_test imsi_request_test
+TESTS := sib_golden sib1_golden sib1_app_golden scan_verdict_test sib1_incomplete_test sib1_anomaly_test si_schedule_test priority_hint_test identity_check_test verdict_led_test mib_combine_test rnti_chase_test foreign_dl_test imsi_request_test sib1_wide_test
 
 all: $(TESTS)
 
@@ -52,6 +52,9 @@ foreign_dl_test: foreign_dl_test.c ../components/lte_ue/s3_lte_dl.c
 imsi_request_test: imsi_request_test.c $(SCAN_VERDICT) ../components/lte_ue/s3_lte_dl.c ../components/lte_ue/s3_lte_nas.c ../components/lte_ue/s3_lte_sec.c
 	$(CC) $(CFLAGS) -I ../apps/cell_scan/main -I ../components/lte_ue $^ -o $@
 
+sib1_wide_test: sib1_wide_test.c $(SIB1_APP) $(SCAN_VERDICT)
+	$(CC) $(CFLAGS) -I ../apps/cell_scan/main $^ -o $@
+
 test: $(TESTS)
 	./sib1_golden
 	./sib_golden
@@ -67,6 +70,7 @@ test: $(TESTS)
 	./rnti_chase_test
 	./foreign_dl_test
 	./imsi_request_test
+	./sib1_wide_test
 
 clean:
 	rm -f $(TESTS)

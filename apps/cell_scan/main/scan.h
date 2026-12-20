@@ -58,6 +58,9 @@ struct cell {
 };
 
 #define SCAN_CELLS_MAX 32
+/* Largest SIB1 payload a cell can carry: 32 SI messages x 32 SIB types (22.5 km cell, a 15/20 MHz SIB1
+ * is a few hundred bytes; the 10 MHz buffer of 128 was only growing with schedulingInfoList). */
+#define SCAN_SIB1_MAX_BYTES 320
 #define SCAN_XTAL_MAX_PPB 25000 /* boards are about 10 ppm off; beyond 25 the raster point may be the wrong one */
 /* Scan [lo, hi] kHz ranges on the 100 kHz raster; the cells (by frequency) into out, their count. The PSS search
  * spans +-shifts x 4.9 kHz (CS_SHIFTS_WIDE: an unknown crystal) and narrows once a MIB gives the crystal. */

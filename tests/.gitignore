@@ -13,3 +13,4 @@ mib_combine_test
 rnti_chase_test
 foreign_dl_test
 imsi_request_test
+sib1_wide_test
