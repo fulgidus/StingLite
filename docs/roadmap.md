@@ -40,8 +40,10 @@ Passive, nothing beyond what the scanner already hears.
       one is present > 0 (` | lte prio 0 with legacy`, `"lte_prio_zero":true`) —
       `scan_priority_hints()` + `tests/priority_hint_test.c`. "LTE priority set with legacy unset and
       vice versa" is not flagged: it is the normal shape of most cells.
-- [ ] **Cell identity checks**: a PCI outside the expected range for the band; EARFCN/band mismatch in
-      SIB1.
+- [x] **Cell identity checks**: SIB1 `freqBandIndicator` vs the band the downlink frequency implies
+      (` | band mismatch (SIB1 N)`, `"band_mismatch":true`) and PCI outside 0..503 (` | pci out of
+      range`, `"pci_out_of_range":true`) — `scan_cell_identity_anomalies()`, `scan_band_of_khz()`
+      (the band table moved there) + `tests/identity_check_test.c`.
 - [ ] **Verdict surface**: red LED (and optionally OLED/buzzer) on the "something is off" flag, so a
       supermini in a pocket tells without a serial console.
 

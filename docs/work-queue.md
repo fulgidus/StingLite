@@ -27,8 +27,10 @@ earlier run, finish and commit that first.
       priority > 0 — soft hints (`scan_priority_hints()`), never the downgrade verdict; host test on
       golden SIB vectors incl. the priority-0 variants (`tests/priority_hint_test.c`). "LTE set with
       legacy unset and vice versa" deliberately not flagged (it is the normal shape of most cells).
-- [ ] **Cell identity checks**: SIB1 band vs EARFCN (scan_band of `c->khz` should match `si.band`),
-      PCI sanity (0..503). Host test on `sib1_cell` + `scan_band`.
+- [x] **Cell identity checks**: SIB1 band vs the frequency's band (`scan_band_of_khz()`, now in
+      `scan_verdict.c`; mismatch -> ` | band mismatch (SIB1 N)`, `"band_mismatch":true`) and PCI
+      sanity 0..503 (`"pci_out_of_range":true`). Host test
+      (`tests/identity_check_test.c`) on the band table edges and the rules.
 - [ ] **Verdict surface**: a `downgrade` line in the scan summary (counts per verdict) and a hook point
       for an LED on a supermini (default off, no board-specific pin in source) — do NOT wire a pin
       without a board; just expose `scan_verdict_any()` so a build can light an LED.

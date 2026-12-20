@@ -1,6 +1,22 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
-/* The 2G-downgrade verdict (scan_verdict.h). Host-buildable: no ESP-IDF dependency. */
+/* The 2G-downgrade verdict, the SIB1/SI/priority hints and the cell identity checks (scan_verdict.h).
+ * Host-buildable: no ESP-IDF dependency. */
+#include <stddef.h>
+
 #include "scan_verdict.h"
+
+int scan_band_of_khz(int32_t khz)
+{
+	/* FDD downlink bands the S3 tunes (1840-2780 MHz): band, first and last MHz x 10. Order breaks the
+	 * overlaps the way the scanner always did (the common band first: 2 before 25, 1 before 4/66). */
+	static const struct { uint8_t band; uint16_t lo, hi; } bands[] = {
+		{3, 18050, 18800}, {2, 19300, 19900}, {25, 19300, 19950}, {70, 19950, 20200}, {1, 21100, 21700},
+		{4, 21100, 21550}, {66, 21100, 22000}, {23, 21800, 22000}, {30, 23500, 23600}, {7, 26200, 26900},
+	};
+	for (size_t i = 0; i < sizeof(bands) / sizeof(bands[0]); i++)
+		if (khz >= bands[i].lo * 100 && khz <= bands[i].hi * 100) return bands[i].band;
+	return 0;
+}
 
 enum scan_downgrade scan_downgrade_verdict(bool lte_prio_set, unsigned lte_prio,
 					   bool legacy_prio_set, unsigned legacy_prio)
@@ -59,4 +75,13 @@ unsigned scan_priority_hints(bool lte_prio_set, unsigned lte_prio,
 	if (legacy_prio_set && legacy_prio == 0) h |= SCAN_PRIO_HINT_LEGACY_ZERO;
 	if (lte_prio_set && lte_prio == 0 && legacy_prio_set && legacy_prio > 0) h |= SCAN_PRIO_HINT_LTE_ZERO;
 	return h;
+}
+
+unsigned scan_cell_identity_anomalies(int32_t khz, unsigned sib1_band, int pci)
+{
+	unsigned a = SCAN_ID_ANOM_NONE;
+	const int band_of_freq = scan_band_of_khz(khz);
+	if (band_of_freq && sib1_band && (unsigned)band_of_freq != sib1_band) a |= SCAN_ID_ANOM_BAND;
+	if (pci < 0 || pci > 503) a |= SCAN_ID_ANOM_PCI;
+	return a;
 }

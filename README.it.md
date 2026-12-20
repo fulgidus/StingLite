@@ -49,7 +49,9 @@ periodo (` | si window overlaps`, `"si_window_overlap":true`) e un SIB annunciat
 decodificato nella scansione della SI window (` | announced SIB unseen`, `"si_unseen":true`). Due
 avvisi soft sulle priorità completano il quadro: una priorità legacy (SIB6/7) a 0 (` | legacy prio 0`,
 `"legacy_prio_zero":true`) e una priorità LTE a 0 con una legacy presente > 0 (` | lte prio 0 with
-legacy`, `"lte_prio_zero":true`).
+legacy`, `"lte_prio_zero":true`). Viene controllata anche l'identità della cella: il
+`freqBandIndicator` del SIB1 contro la banda della frequenza sintonizzata (` | band mismatch (SIB1 N)`,
+`"band_mismatch":true`) e un PCI fuori da 0..503 (` | pci out of range`, `"pci_out_of_range":true`).
 
 Il decoder segue lo stile di `lte_phy` di upstream: le funzioni `esp_sdr_sib3_parse` / `sib5` / `sib6` / `sib7`
 in `components/lte_phy/system_info.c`, la lettura nella finestra SI in `components/phy10/phy10_si.c`, la lettura

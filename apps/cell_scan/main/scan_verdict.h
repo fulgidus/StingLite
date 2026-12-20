@@ -76,4 +76,20 @@ enum scan_priority_hint {
 unsigned scan_priority_hints(bool lte_prio_set, unsigned lte_prio,
 			     bool legacy_prio_set, unsigned legacy_prio);
 
+/* Cell identity checks (not the downgrade verdict): the downlink frequency implies a band, and a cell's
+ * SIB1 names its own freqBandIndicator; the two must agree. PCI is 0..503 (36.331 physCellId).
+ *   SCAN_ID_ANOM_BAND:   the band of the tuned kHz (scan_band_of_khz) differs from the SIB1 band
+ *                        (both non-zero: a dummy/unknown band means nothing to compare)
+ *   SCAN_ID_ANOM_PCI:    a PCI outside 0..503
+ * Host-buildable. */
+enum scan_identity_anomaly {
+	SCAN_ID_ANOM_NONE = 0,
+	SCAN_ID_ANOM_BAND = 1U << 0,
+	SCAN_ID_ANOM_PCI = 1U << 1,
+};
+unsigned scan_cell_identity_anomalies(int32_t khz, unsigned sib1_band, int pci);
+
+/* The FDD band for a downlink frequency in kHz (the S3's table: 1840-2780 MHz), 0 if none covers it. */
+int scan_band_of_khz(int32_t khz);
+
 #endif

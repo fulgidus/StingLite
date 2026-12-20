@@ -303,6 +303,9 @@ SI`, `"sib1_barred_si":true`). The SI schedule is checked as well: a window that
 the SI window sweep (` | announced SIB unseen`, `"si_unseen":true`). Two soft priority hints complete
 the picture: a legacy (SIB6/7) priority of 0 (` | legacy prio 0`, `"legacy_prio_zero":true`) and an LTE
 priority of 0 while a legacy one is present > 0 (` | lte prio 0 with legacy`, `"lte_prio_zero":true`).
+The cell identity is checked too: SIB1's `freqBandIndicator` against the band of the tuned frequency
+(` | band mismatch (SIB1 N)`, `"band_mismatch":true`) and a PCI outside 0..503 (` | pci out of range`,
+`"pci_out_of_range":true`).
 
 The decoder is the upstream `lte_phy` style: the `esp_sdr_sib3_parse` / `sib5` / `sib6` / `sib7` functions in
 `components/lte_phy/system_info.c`, the SI-window read in `components/phy10/phy10_si.c`, the scanner read in

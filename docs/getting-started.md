@@ -49,7 +49,9 @@ not supported; extended-CP cells (rare) may be missed. Every cell also gets one 
 `lte_prio`, `legacy_prio` and `downgrade` when the priorities were decoded; `sib1_incomplete`,
 `sib1_multi_plmn`, `sib1_barred_si`, `si_window_overlap` and `si_unseen` when the hints apply.
 Soft priority hints: ` | legacy prio 0` (a legacy priority of 0) and ` | lte prio 0 with legacy` (LTE
-priority 0 while a legacy one is present > 0) — JSON `legacy_prio_zero` / `lte_prio_zero`.
+priority 0 while a legacy one is present > 0) — JSON `legacy_prio_zero` / `lte_prio_zero`. Cell identity:
+` | band mismatch (SIB1 N)` (the SIB1 band does not match the frequency's band) and ` | pci out of range`
+(a PCI outside 0..503) — JSON `band_mismatch` / `pci_out_of_range`.
 A very strong cell (for example one cabled to the board) also reaches the radio 16, 32 or 48 MHz away from its
 frequency, because the 16 MS/s capture folds them onto each other. The scanner re-checks every cell it finds with a
 40 MS/s capture, where such copies land elsewhere, and lists only the real one.

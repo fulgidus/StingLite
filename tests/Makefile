@@ -6,7 +6,7 @@ LTE_PHY := ../components/lte_phy/system_info.c
 SCAN_VERDICT := ../apps/cell_scan/main/scan_verdict.c
 SIB1_APP := ../apps/cell_scan/main/sib1.c
 
-TESTS := sib_golden sib1_golden sib1_app_golden scan_verdict_test sib1_incomplete_test sib1_anomaly_test si_schedule_test priority_hint_test
+TESTS := sib_golden sib1_golden sib1_app_golden scan_verdict_test sib1_incomplete_test sib1_anomaly_test si_schedule_test priority_hint_test identity_check_test
 
 all: $(TESTS)
 
@@ -34,6 +34,9 @@ si_schedule_test: si_schedule_test.c $(SIB1_APP) $(SCAN_VERDICT)
 priority_hint_test: priority_hint_test.c $(LTE_PHY) $(SCAN_VERDICT)
 	$(CC) $(CFLAGS) $(INC) -I ../apps/cell_scan/main $^ -o $@
 
+identity_check_test: identity_check_test.c $(SCAN_VERDICT)
+	$(CC) $(CFLAGS) -I ../apps/cell_scan/main $^ -o $@
+
 test: $(TESTS)
 	./sib1_golden
 	./sib_golden
@@ -43,6 +46,7 @@ test: $(TESTS)
 	./sib1_anomaly_test
 	./si_schedule_test
 	./priority_hint_test
+	./identity_check_test
 
 clean:
 	rm -f $(TESTS)

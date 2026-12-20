@@ -28,18 +28,7 @@ static const uint32_t pss_in_sf = 104000U;	/* the PSS's useful part 433.3 us int
 static float *g_x0, *g_x1;			/* a burst at 1 MS/s, both phases */
 static const float raster_half_hz = 50000.0f;
 
-/* FDD downlink bands the S3 tunes (1840-2780 MHz): band, first and last MHz x 10. */
-static const struct { uint8_t band; uint16_t lo, hi; } bands[] = {
-	{3, 18050, 18800}, {2, 19300, 19900}, {25, 19300, 19950}, {70, 19950, 20200}, {1, 21100, 21700},
-	{4, 21100, 21550}, {66, 21100, 22000}, {23, 21800, 22000}, {30, 23500, 23600}, {7, 26200, 26900},
-};
-
-int scan_band(int32_t khz)
-{
-	for (size_t i = 0; i < sizeof(bands) / sizeof(bands[0]); i++)
-		if (khz >= bands[i].lo * 100 && khz <= bands[i].hi * 100) return bands[i].band;
-	return 0;
-}
+int scan_band(int32_t khz) { return scan_band_of_khz(khz); } /* the band table lives in scan_verdict.c */
 
 int scan_init(void)
 {
@@ -507,6 +496,20 @@ void scan_print(const struct cell *c, int n)
 				snprintf(details + at, sizeof(details) - at, " | announced SIB unseen");
 			}
 		}
+		/* cell identity checks (scan_verdict.c): the band the SIB1 names must match the frequency's,
+		 * and PCI is 0..503. */
+		if (c->sib1) {
+			const unsigned ida = scan_cell_identity_anomalies(c->khz, (unsigned)c->si.band, c->pci);
+			if (ida & SCAN_ID_ANOM_BAND) {
+				size_t at = strlen(details);
+				snprintf(details + at, sizeof(details) - at, " | band mismatch (SIB1 %u)",
+					 (unsigned)c->si.band);
+			}
+			if (ida & SCAN_ID_ANOM_PCI) {
+				size_t at = strlen(details);
+				snprintf(details + at, sizeof(details) - at, " | pci out of range");
+			}
+		}
 		char width[24] = "-";
 		if (c->nprb) snprintf(width, sizeof(width), "%g MHz", c->nprb == 6 ? 1.4 : c->nprb / 5.0);
 		P("%6ld.%ld %4d  %3d  %-4s  %-7s %5s  %21.1f  %8.1f  %s\n", (long)(c->khz / 1000),
@@ -538,6 +541,9 @@ void scan_print(const struct cell *c, int n)
 			    SCAN_SI_ANOM_WINDOW_OVERFLOW) P(",\"si_window_overlap\":true");
 			if (scan_si_unseen(x->si.sib_schedule_mask, x->sib_seen_mask) != 0)
 				P(",\"si_unseen\":true");
+			const unsigned ida = scan_cell_identity_anomalies(x->khz, (unsigned)x->si.band, x->pci);
+			if (ida & SCAN_ID_ANOM_BAND) P(",\"band_mismatch\":true");
+			if (ida & SCAN_ID_ANOM_PCI) P(",\"pci_out_of_range\":true");
 		}
 		if (x->lte_prio_set) P(",\"lte_prio\":%u", x->lte_prio);
 		if (x->legacy_prio_set) P(",\"legacy_prio\":%u", x->legacy_prio);
