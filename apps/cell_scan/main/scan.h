@@ -51,6 +51,10 @@ struct cell {
 	/* A foreign UE's RRCConnectionRelease redirectedCarrierInfo RAT (scan_redirect_downgrade): 0 none,
 	 * 2 geran, 3 utra-fdd, 4 utra-tdd (values of s3_lte_redirect_rat). Set by the DL chain when it runs. */
 	unsigned redirect_rat;
+	/* IMSI request tracker verdict on a foreign UE's NAS (scan_imsi_verdict): 0 none, 1 info (identity
+	 * requested without auth follow-up), 2 high (identity after auth, after disconnect, or disconnect
+	 * after identity without auth). Set by the DL chain when it runs. */
+	unsigned imsi_verdict;
 };
 
 #define SCAN_CELLS_MAX 32

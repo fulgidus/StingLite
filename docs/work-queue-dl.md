@@ -65,9 +65,16 @@ need a board or a lab bench to be believed, leave it `[ ]` with a note and stop.
       utra-TDD, no redirect) in `tests/foreign_dl_test.c`. Per-cell `redirect_rat` in `scan.h`; scan
       line ` | redirect geran` and JSON `"redirect":"geran"`. The ARFCN is not decoded yet and the
       capture side that fills the flag is the PHY's (own-UE only today).
-- [ ] **IMSI request** (Rayhunter `imsi_requested`): NAS `IdentityRequest` (type "imsi") outside a
-      valid attach sequence. Host state machine (attach sequence tracker) + NAS parser; a verdict
-      `imsi request`.
+- [x] **IMSI request** (Rayhunter `imsi_requested`): NAS `IdentityRequest` (type "imsi") outside a
+      valid attach sequence. NAS parser: `s3_lte_nas_parse` now exposes `identity_type` (TS 24.301
+      9.9.3.4: 1 IMSI, 2 IMEI, 3 IMEISV). State machine in `scan_verdict.c`: `scan_imsi_tracker` /
+      `scan_imsi_on()` (HIGH: identity after auth, identity after a disconnect, disconnect after
+      identity without auth; INFO: no auth within SCAN_IMSI_TIMEOUT = 50 messages — Rayhunter's
+      chain), `scan_imsi_is_imsi_type()` (IMSI/IMEI only; IMEISV routine),
+      `scan_imsi_event_for_nas()` (EMM type byte -> event). Host-tested (`tests/imsi_request_test.c`)
+      on a golden DL-DCCH dlInformationTransfer carrying `07 55 01` and a hand-built 24.301
+      Authentication Request. Per-cell `imsi_verdict`; scan line ` | imsi request`, JSON
+      `"imsi_request":"high"` / `"info"`. The capture side is the PHY's (own-UE only today).
 - [ ] **Detection engine**: the small state machine that turns the above into one verdict per cell
       ("clean", "downgrade", "cipher stripped", "identity asked", "redirect") instead of log lines —
       `scan_verdict.c`, host-tested, the LED colours and the scan summary line driven by it.

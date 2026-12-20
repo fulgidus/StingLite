@@ -55,7 +55,8 @@ priority 0 while a legacy one is present > 0) — JSON `legacy_prio_zero` / `lte
 and JSON `ra_rnti` list the RA-RNTIs the cell's `prach-ConfigIndex` answers (the RNTI chase start).
 ` | null cipher` / `"null_cipher":true` is a SecurityModeCommand or securityConfigHO asking EEA0 (no
 ciphering). ` | redirect geran` / `"redirect":"geran"` is an RRCConnectionRelease redirecting the UE to
-GERAN/UTRA.
+GERAN/UTRA. ` | imsi request` / `"imsi_request":"high"` is a NAS Identity Request for IMSI/IMEI outside
+a valid attach sequence.
 
 The scan closes with `verdict: N cells, none X, legacy only Y, prefers legacy Z, flagged W`; the SuperMini's
 WS2812 RGB LED on GPIO48 (`VERDICT_LED_GPIO`, `-1` off) mirrors it: a fast rainbow at startup, red prefers

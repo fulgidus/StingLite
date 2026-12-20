@@ -12,3 +12,4 @@ verdict_led_test
 mib_combine_test
 rnti_chase_test
 foreign_dl_test
+imsi_request_test

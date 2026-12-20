@@ -128,6 +128,8 @@ struct s3_lte_nas_dl {
 	uint8_t sqn;		/* NAS sequence number of a protected message. */
 	uint8_t integrity;	/* enum s3_lte_nas_integrity */
 	uint8_t cause;		/* Security Mode Reject cause sent, or 0. */
+	uint8_t identity_type;	/* Identity Request: requested identity type (TS 24.301 9.9.3.4:
+				 * 1 IMSI, 2 IMEI, 3 IMEISV, ...) */
 };
 
 /* Parse a downlink EMM message (protected ones by inner type, unverified). Returns 0, -EBADMSG or

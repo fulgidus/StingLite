@@ -74,8 +74,11 @@ follow someone else's handshake.
       with `redirectedCarrierInfo` at GERAN/UTRA. Parser `s3_lte_rrc_release_redirect()` + rule
       `scan_redirect_downgrade()` (geran/utra-fdd/utra-tdd), golden vectors from the ASN.1, scan line
       ` | redirect`, JSON `redirect`; the capture side is still own-UE only.
-- [ ] **IMSI request** (Rayhunter `imsi_requested`): NAS `IdentityRequest` outside a valid attach
-      sequence.
+- [x] **IMSI request** (Rayhunter `imsi_requested`): NAS `IdentityRequest` outside a valid attach
+      sequence. NAS `identity_type` in `s3_lte_nas_parse`; tracker `scan_imsi_on()` in
+      `scan_verdict.c` (HIGH: identity after auth/after disconnect/disconnect after identity without
+      auth; INFO: no auth within 50 messages), `scan_imsi_event_for_nas()`, host-tested; scan line
+      ` | imsi request`, JSON `imsi_request`. The capture side is the PHY's (own-UE only today).
 - [ ] **Detection engine**: the small state machine that turns the above into one verdict per cell
       ("clean", "downgrade", "cipher stripped", "identity asked") instead of log lines.
 

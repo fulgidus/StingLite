@@ -49,7 +49,9 @@ int s3_lte_nas_parse(const uint8_t *nas, size_t size, struct s3_lte_nas_dl *msg)
 		msg->autn = plain + 20;
 		break;
 	case S3_LTE_EMM_IDENTITY_REQUEST:
+		/* Identity type IE (TS 24.301 9.9.3.4): octet 1, bits 1..3 = identity type. */
 		if (size < 3) return -EBADMSG;
+		msg->identity_type = plain[2] & 0x07U;
 		break;
 	case S3_LTE_EMM_SECURITY_MODE_COMMAND:
 		/* Algorithms, NAS KSI, replayed UE security capabilities (LV, 2-5 octets), optional IEs. */

@@ -555,6 +555,13 @@ void scan_print(const struct cell *c, int n)
 			snprintf(details + at, sizeof(details) - at, " | redirect %s",
 				 scan_redirect_name(c->redirect_rat));
 		}
+		if (c->imsi_verdict == SCAN_IMSI_HIGH) {
+			size_t at = strlen(details);
+			snprintf(details + at, sizeof(details) - at, " | imsi request");
+		} else if (c->imsi_verdict == SCAN_IMSI_INFO) {
+			size_t at = strlen(details);
+			snprintf(details + at, sizeof(details) - at, " | imsi request (no auth)");
+		}
 		/* the RA-RNTIs the cell's PRACH configuration answers (SIB2 prach-ConfigIndex, FDD format 0):
 		 * the RNTI chase starts here — an RA-RNTI the scanner heard on the PDCCH is one of these. */
 		if (c->prach_index >= 0) {
@@ -619,6 +626,8 @@ void scan_print(const struct cell *c, int n)
 		if (x->legacy_prio_set) P(",\"legacy_prio\":%u", x->legacy_prio);
 		if (x->null_cipher) P(",\"null_cipher\":true");
 		if (scan_redirect_downgrade(x->redirect_rat)) P(",\"redirect\":\"%s\"", scan_redirect_name(x->redirect_rat));
+		if (x->imsi_verdict == SCAN_IMSI_HIGH) P(",\"imsi_request\":\"high\"");
+		else if (x->imsi_verdict == SCAN_IMSI_INFO) P(",\"imsi_request\":\"info\"");
 		if (x->lte_prio_set || x->legacy_prio_set) {
 			P(",\"downgrade\":\"%s\"", scan_downgrade_name(scan_downgrade_verdict(
 				x->lte_prio_set, x->lte_prio, x->legacy_prio_set, x->legacy_prio)));

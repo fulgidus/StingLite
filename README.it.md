@@ -62,7 +62,10 @@ il SIB2 decodifica, gli RA-RNTI della cella seguono dal suo `prach-ConfigIndex` 
 (cipheringAlgorithm 0, nessuna cifratura) è un null cipher — ` | null cipher`, `"null_cipher":true`, LED
 rosso (`VERDICT_HS_NULL_CIPHER`) — decodificato dalla chain DL di una UE altrui. Un
 `RRCConnectionRelease` che redirige la UE su GERAN o UTRA invece che su un'altra portante LTE è un
-connection redirect: ` | redirect geran`, `"redirect":"geran"`.
+connection redirect: ` | redirect geran`, `"redirect":"geran"`. Una NAS Identity Request per IMSI o
+IMEI fuori da una sequenza di attach valida (dopo auth, dopo una disconnessione, disconnessione dopo
+l'identità senza auth, o nessuna auth entro 50 messaggi) è ` | imsi request` / `"imsi_request":"high"`
+(o `"info"`).
 
 La scansione chiude con una riga di riepilogo, `verdict: N cells, none X, legacy only Y, prefers legacy Z,
 flagged W`, e il LED RGB WS2812 della SuperMini (GPIO48; `VERDICT_LED_GPIO`, `-1` lo spegne) mostra la

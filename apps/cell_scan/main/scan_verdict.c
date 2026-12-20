@@ -188,3 +188,64 @@ const char *scan_redirect_name(unsigned rat)
 					     "cdma-1xrtt" };
 	return rat < sizeof(names) / sizeof(names[0]) ? names[rat] : "none";
 }
+
+/* IMSI request tracker (Rayhunter imsi_requested), DL view. */
+
+bool scan_imsi_is_imsi_type(unsigned identity_type)
+{
+	return identity_type == 1 || identity_type == 2; /* IMSI, IMEI (IMEISV = 3 is routine) */
+}
+
+void scan_imsi_init(struct scan_imsi_tracker *t)
+{
+	if (t) *t = (struct scan_imsi_tracker){0};
+}
+
+enum scan_imsi_verdict scan_imsi_on(struct scan_imsi_tracker *t, enum scan_imsi_event ev)
+{
+	if (!t) return SCAN_IMSI_NONE;
+	switch (ev) {
+	case SCAN_IMSI_IDENTITY:
+		if (t->auth_seen) return SCAN_IMSI_HIGH;	/* identity requested after auth */
+		if (t->disconnected) return SCAN_IMSI_HIGH;	/* identity requested without an attach */
+		t->pending = 1;
+		t->since_identity = 0;
+		return SCAN_IMSI_NONE;
+	case SCAN_IMSI_AUTH:
+		t->auth_seen = 1;
+		t->pending = 0;
+		t->disconnected = 0;
+		return SCAN_IMSI_NONE;
+	case SCAN_IMSI_DISCONNECT:
+		if (t->pending && !t->auth_seen) {	/* disconnect after identity, no auth */
+			t->disconnected = 1;
+			t->pending = 0;
+			return SCAN_IMSI_HIGH;
+		}
+		t->disconnected = 1;
+		t->pending = 0;
+		return SCAN_IMSI_NONE;
+	default: /* OTHER */
+		if (t->pending && !t->auth_seen && ++t->since_identity >= SCAN_IMSI_TIMEOUT) {
+			t->pending = 0;
+			t->since_identity = 0;
+			return SCAN_IMSI_INFO;
+		}
+		return SCAN_IMSI_NONE;
+	}
+}
+
+enum scan_imsi_event scan_imsi_event_for_nas(unsigned emm_type, unsigned identity_type)
+{
+	switch (emm_type) {
+	case 0x52:	/* S3_LTE_EMM_AUTHENTICATION_REQUEST */
+	case 0x42:	/* S3_LTE_EMM_ATTACH_ACCEPT */
+		return SCAN_IMSI_AUTH;
+	case 0x44:	/* S3_LTE_EMM_ATTACH_REJECT */
+		return SCAN_IMSI_DISCONNECT;
+	case 0x55:	/* S3_LTE_EMM_IDENTITY_REQUEST */
+		return scan_imsi_is_imsi_type(identity_type) ? SCAN_IMSI_IDENTITY : SCAN_IMSI_OTHER;
+	default:
+		return SCAN_IMSI_OTHER;
+	}
+}

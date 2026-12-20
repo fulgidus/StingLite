@@ -145,4 +145,46 @@ bool scan_redirect_downgrade(unsigned rat);
  * "none" for 0/unknown). */
 const char *scan_redirect_name(unsigned rat);
 
+/* IMSI request tracker (Rayhunter imsi_requested): a NAS Identity Request for the IMSI or IMEI outside
+ * a valid attach sequence. Passive DL view: what the eNB sends. Events:
+ *   SCAN_IMSI_AUTH        an Authentication Request or an Attach Accept (authentication started/ok)
+ *   SCAN_IMSI_IDENTITY    a NAS Identity Request (only IMSI/IMEI count: see scan_imsi_is_imsi_type)
+ *   SCAN_IMSI_DISCONNECT  Attach Reject or RRCConnectionRelease (the connection is dropped)
+ *   SCAN_IMSI_OTHER       any other message (only advances the timeout counter)
+ * Verdicts, as Rayhunter's chain:
+ *   HIGH  identity requested after authentication was seen; identity requested after a disconnect
+ *         without an attach in between; disconnect after an identity request without authentication
+ *   INFO  identity requested and no authentication followed within SCAN_IMSI_TIMEOUT messages
+ * Host-buildable, pure state machine. */
+enum scan_imsi_event {
+	SCAN_IMSI_OTHER = 0,
+	SCAN_IMSI_AUTH,
+	SCAN_IMSI_IDENTITY,
+	SCAN_IMSI_DISCONNECT,
+};
+enum scan_imsi_verdict {
+	SCAN_IMSI_NONE = 0,
+	SCAN_IMSI_INFO,
+	SCAN_IMSI_HIGH,
+};
+enum { SCAN_IMSI_TIMEOUT = 50 };
+struct scan_imsi_tracker {
+	uint8_t auth_seen;	/* an auth (request/accept) was seen since the last identity request */
+	uint8_t pending;	/* an identity request is waiting for its authentication */
+	uint8_t disconnected;	/* a disconnect was seen and no attach after it */
+	uint16_t since_identity;	/* messages since the pending identity request */
+};
+/* identity_type is the NAS Identity Request's type (1 IMSI, 2 IMEI, 3 IMEISV, ...): IMSI and IMEI
+ * count as an identity request (Rayhunter: IMSI or IMEI), IMEISV does not (it is routine). */
+bool scan_imsi_is_imsi_type(unsigned identity_type);
+void scan_imsi_init(struct scan_imsi_tracker *t);
+/* Feed one DL message; returns the verdict it triggers (SCAN_IMSI_NONE most of the time). */
+enum scan_imsi_verdict scan_imsi_on(struct scan_imsi_tracker *t, enum scan_imsi_event ev);
+
+/* The event of a DL EMM NAS message by its TS 24.301 message-type byte and, for an Identity Request,
+ * its identity type: 0x52 Authentication Request and 0x42 Attach Accept are AUTH; 0x44 Attach Reject
+ * is DISCONNECT; 0x55 Identity Request is IDENTITY when the type is IMSI (1) or IMEI (2), else OTHER;
+ * everything else OTHER. */
+enum scan_imsi_event scan_imsi_event_for_nas(unsigned emm_type, unsigned identity_type);
+
 #endif
