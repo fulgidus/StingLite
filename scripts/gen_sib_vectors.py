@@ -75,8 +75,19 @@ SIB1_TWO_SI = dict(SIB1, schedulingInfoList=[
     {'si-Periodicity': 'rf16', 'sib-MappingInfo': ['sibType5']}])
 
 
+# SIB1 with two PLMNs / a barred cell: the anomaly vectors of tests/sib1_anomaly_test.c.
+SIB1_TWO_PLMN = dict(SIB1, cellAccessRelatedInfo=dict(
+    SIB1['cellAccessRelatedInfo'], **{'plmn-IdentityList': [
+        {'plmn-Identity': {'mcc': [2, 2, 2], 'mnc': [0, 1]}, 'cellReservedForOperatorUse': 'notReserved'},
+        {'plmn-Identity': {'mcc': [2, 2, 2], 'mnc': [0, 2]}, 'cellReservedForOperatorUse': 'notReserved'}]}))
+SIB1_BARRED = dict(SIB1, cellAccessRelatedInfo=dict(
+    SIB1['cellAccessRelatedInfo'], **{'cellBarred': 'barred'}))
+
+
 if __name__ == '__main__':
     for kind, value, prio in CASES:
         print(f'("{kind}", "{encode(kind, value)}", {prio}),')
     print('sib1', sib1_wrapped())
     print('sib1_two_si', sib1_wrapped(SIB1_TWO_SI))
+    print('sib1_two_plmn', sib1_wrapped(SIB1_TWO_PLMN))
+    print('sib1_barred', sib1_wrapped(SIB1_BARRED))

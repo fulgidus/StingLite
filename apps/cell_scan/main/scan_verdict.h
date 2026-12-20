@@ -29,4 +29,15 @@ const char *scan_downgrade_name(enum scan_downgrade v);
  * 36.331 allows 1..32 entries. Host-buildable, pure function of the decoded SIB1. */
 bool scan_sib1_incomplete(unsigned n_sched);
 
+/* SIB1 anomaly flags, informational like incomplete_sib: each is a hint that the cell's SIB1 is odd.
+ *   MULTI_PLMN: more than one PLMN in the PLMN-IdentityList (a normal cell broadcasts its operator; a
+ *               multi-PLMN list is how a cell advertises several networks at once)
+ *   BARRED_SI:  cellBarred=barred while the SIB1 still schedules SI (a barred cell should not serve UEs)
+ * An empty mask means no anomaly. Host-buildable. */
+enum scan_sib1_anomaly {
+	SCAN_SIB1_ANOM_MULTI_PLMN = 1U << 0,
+	SCAN_SIB1_ANOM_BARRED_SI = 1U << 1,
+};
+unsigned scan_sib1_anomalies(unsigned n_sched, unsigned nplmn, bool barred);
+
 #endif

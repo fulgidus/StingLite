@@ -23,3 +23,11 @@ bool scan_sib1_incomplete(unsigned n_sched)
 {
 	return n_sched < 2;
 }
+
+unsigned scan_sib1_anomalies(unsigned n_sched, unsigned nplmn, bool barred)
+{
+	unsigned a = 0;
+	if (nplmn > 1) a |= SCAN_SIB1_ANOM_MULTI_PLMN;
+	if (barred && n_sched > 0) a |= SCAN_SIB1_ANOM_BARRED_SI;
+	return a;
+}

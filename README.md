@@ -296,7 +296,9 @@ Each cell also gets a JSON line with `"lte_prio"`, `"legacy_prio"` and `"downgra
 
 A SIB1 whose `schedulingInfoList` has a single entry is flagged too (Rayhunter's `incomplete_sib` hint:
 a real cell normally announces several SI messages): ` | sib1 incomplete` on the scan line and
-`"sib1_incomplete":true` in the JSON.
+`"sib1_incomplete":true` in the JSON. Two more SIB1 anomalies: more than one PLMN in the same SIB1
+(` | multi-plmn`, `"sib1_multi_plmn":true`) and a barred cell that still schedules SI (` | barred with
+SI`, `"sib1_barred_si":true`).
 
 The decoder is the upstream `lte_phy` style: the `esp_sdr_sib3_parse` / `sib5` / `sib6` / `sib7` functions in
 `components/lte_phy/system_info.c`, the SI-window read in `components/phy10/phy10_si.c`, the scanner read in

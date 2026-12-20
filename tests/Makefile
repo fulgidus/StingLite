@@ -3,8 +3,12 @@ CC ?= cc
 CFLAGS ?= -std=c11 -O0 -Wall -Wextra -fno-strict-aliasing
 INC := -I . -I ../components/lte_phy/include -I ../components/lte_phy
 LTE_PHY := ../components/lte_phy/system_info.c
+SCAN_VERDICT := ../apps/cell_scan/main/scan_verdict.c
+SIB1_APP := ../apps/cell_scan/main/sib1.c
 
-all: sib_golden sib1_golden sib1_app_golden scan_verdict_test sib1_incomplete_test
+TESTS := sib_golden sib1_golden sib1_app_golden scan_verdict_test sib1_incomplete_test sib1_anomaly_test
+
+all: $(TESTS)
 
 sib_golden: sib_golden_test.c $(LTE_PHY)
 	$(CC) $(CFLAGS) $(INC) $^ -o $@
@@ -12,23 +16,27 @@ sib_golden: sib_golden_test.c $(LTE_PHY)
 sib1_golden: sib1_golden_test.c $(LTE_PHY)
 	$(CC) $(CFLAGS) $(INC) $^ -o $@
 
-sib1_app_golden: sib1_app_golden_test.c ../apps/cell_scan/main/sib1.c
+sib1_app_golden: sib1_app_golden_test.c $(SIB1_APP)
 	$(CC) $(CFLAGS) -I ../apps/cell_scan/main $^ -o $@
 
-scan_verdict_test: scan_verdict_test.c ../apps/cell_scan/main/scan_verdict.c
+scan_verdict_test: scan_verdict_test.c $(SCAN_VERDICT)
 	$(CC) $(CFLAGS) -I ../apps/cell_scan/main $^ -o $@
 
-sib1_incomplete_test: sib1_incomplete_test.c ../apps/cell_scan/main/sib1.c ../apps/cell_scan/main/scan_verdict.c
+sib1_incomplete_test: sib1_incomplete_test.c $(SIB1_APP) $(SCAN_VERDICT)
 	$(CC) $(CFLAGS) -I ../apps/cell_scan/main $^ -o $@
 
-test: sib_golden sib1_golden sib1_app_golden scan_verdict_test sib1_incomplete_test
+sib1_anomaly_test: sib1_anomaly_test.c $(SIB1_APP) $(SCAN_VERDICT)
+	$(CC) $(CFLAGS) -I ../apps/cell_scan/main $^ -o $@
+
+test: $(TESTS)
 	./sib1_golden
 	./sib_golden
 	./sib1_app_golden
 	./scan_verdict_test
 	./sib1_incomplete_test
+	./sib1_anomaly_test
 
 clean:
-	rm -f sib_golden sib1_golden sib1_app_golden scan_verdict_test sib1_incomplete_test
+	rm -f $(TESTS)
 
 .PHONY: all test clean

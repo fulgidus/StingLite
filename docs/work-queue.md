@@ -15,8 +15,9 @@ earlier run, finish and commit that first.
       `schedulingInfoList` entries (`n_sched`); a SIB1 with fewer than 2 is flagged via
       `scan_sib1_incomplete()` in `scan_verdict.c`. Host test on two SIB1 golden vectors
       (`tests/sib1_incomplete_test.c`).
-- [ ] **SIB1 anomalies**: multiple PLMNs in a single-SIB1 cell (more than 1 entry in plmn list);
-      `barred` set while full SI is broadcast. Flag from `struct sib1_info`, one host test per rule.
+- [x] **SIB1 anomalies**: multiple PLMNs in a single-SIB1 cell (more than 1 entry in plmn list);
+      `barred` set while full SI is broadcast. `scan_sib1_anomalies()` in `scan_verdict.c`; host
+      test per rule with golden SIB1 vectors (`tests/sib1_anomaly_test.c`).
 - [ ] **SI schedule oddities**: announced SIB types vs `si_period_frames`/`si_window_ms` ranges;
       a SIB announced but never decoded across the window (needs `read_other_sibs` to record which
       types were seen). Host-testable on the sib1 parser + a fake schedule.

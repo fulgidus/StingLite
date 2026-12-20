@@ -21,13 +21,16 @@ Marks: `[x]` done, `[ ]` to do, `[~]` needs a lab bench.
       flagged (`n_sched` in `sib1_info`; `scan_sib1_incomplete()` in `scan_verdict.c`; ` | sib1
       incomplete` on the scan line, `"sib1_incomplete":true` in JSON) — host-tested on two SIB1
       golden vectors (`tests/sib1_incomplete_test.c`).
+- [x] **SIB1 anomalies**: more than one PLMN in the PLMN-IdentityList (` | multi-plmn`,
+      `"sib1_multi_plmn":true`) and `barred` while still scheduling SI (` | barred with SI`,
+      `"sib1_barred_si":true`) — `scan_sib1_anomalies()` + `tests/sib1_anomaly_test.c`.
 
 ## Now: more detectors from the broadcast alone (no connection, no SIM)
 
 Passive, nothing beyond what the scanner already hears.
 
-- [ ] **SIB1 anomalies**: a TAC that belongs to another area; more than one network in the PLMN list;
-      `barred` set while broadcasting full SI.
+- [ ] **TAC anomaly**: a TAC that belongs to another area (needs a known TAC list/expected area; no
+      offline data today — flag only when a cell's TAC is 0 or the all-ones special value).
 - [ ] **SI schedule oddities**: `si-Periodicity`/`si-WindowLength` inconsistent with the announced SIB
       types; a SIB announced but never sent.
 - [ ] **Legacy-priority garbage**: SIB6/7 priorities that are 0 or duplicated; an LTE cell advertising

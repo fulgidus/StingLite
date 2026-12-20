@@ -10,7 +10,7 @@ It is checked in so the golden vectors can be regenerated offline, with no downl
     /tmp/asn1/bin/python scripts/gen_sib_vectors.py
 
 The script prints the hex payloads and the expected `cellReselectionPriority` that
-`tests/sib_golden_test.c` asserts, plus two SIB1 payloads (`sib1`, `sib1_two_si`) used by
-`tests/sib1_app_golden_test.c` and `tests/sib1_incomplete_test.c`. `asn1tools` is needed only to
-regenerate the vectors, not to build the firmware or run the tests (the payloads are constants in
-the test source).
+`tests/sib_golden_test.c` asserts, plus the SIB1 payloads (`sib1`, `sib1_two_si`, `sib1_two_plmn`,
+`sib1_barred`) used by `tests/sib1_app_golden_test.c`, `tests/sib1_incomplete_test.c` and
+`tests/sib1_anomaly_test.c`. `asn1tools` is needed only to regenerate the vectors, not to build the
+firmware or run the tests (the payloads are constants in the test source).

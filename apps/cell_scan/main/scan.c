@@ -436,7 +436,7 @@ void scan_print(const struct cell *c, int n)
 	const struct cell *const base = c;
 	P("\n   MHz   band  PCI  type  width   ports  signal (dB, relative)  SNR (dB)  details\n");
 	for (int i = 0; i < n; i++, c++) {
-		char details[128] = "";
+		char details[256] = "";
 		if (c->layout >= CS_TDD_NORMAL) snprintf(details, sizeof(details), "TDD: not supported");
 		else if (c->layout == CS_FDD_EXT) snprintf(details, sizeof(details), "extended CP: not supported");
 		else if (!c->nprb) snprintf(details, sizeof(details), "no MIB (weak?)");
@@ -466,6 +466,17 @@ void scan_print(const struct cell *c, int n)
 			size_t at = strlen(details);
 			snprintf(details + at, sizeof(details) - at, " | sib1 incomplete");
 		}
+		/* SIB1 anomalies (scan_verdict.c): more than one PLMN, or barred while scheduling SI. */
+		const unsigned sib1_anom = c->sib1
+			? scan_sib1_anomalies(c->si.n_sched, (unsigned)c->si.nplmn, c->si.barred) : 0;
+		if (sib1_anom & SCAN_SIB1_ANOM_MULTI_PLMN) {
+			size_t at = strlen(details);
+			snprintf(details + at, sizeof(details) - at, " | multi-plmn");
+		}
+		if (sib1_anom & SCAN_SIB1_ANOM_BARRED_SI) {
+			size_t at = strlen(details);
+			snprintf(details + at, sizeof(details) - at, " | barred with SI");
+		}
 		char width[24] = "-";
 		if (c->nprb) snprintf(width, sizeof(width), "%g MHz", c->nprb == 6 ? 1.4 : c->nprb / 5.0);
 		P("%6ld.%ld %4d  %3d  %-4s  %-7s %5s  %21.1f  %8.1f  %s\n", (long)(c->khz / 1000),
@@ -489,6 +500,11 @@ void scan_print(const struct cell *c, int n)
 		if (x->sib1) P(",\"plmn\":[%s],\"tac\":%u,\"cell_id\":%u,\"barred\":%s", p, x->si.tac, x->si.cell_id,
 			       x->si.barred ? "true" : "false");
 		if (x->sib1 && scan_sib1_incomplete(x->si.n_sched)) P(",\"sib1_incomplete\":true");
+		if (x->sib1) {
+			const unsigned a = scan_sib1_anomalies(x->si.n_sched, (unsigned)x->si.nplmn, x->si.barred);
+			if (a & SCAN_SIB1_ANOM_MULTI_PLMN) P(",\"sib1_multi_plmn\":true");
+			if (a & SCAN_SIB1_ANOM_BARRED_SI) P(",\"sib1_barred_si\":true");
+		}
 		if (x->lte_prio_set) P(",\"lte_prio\":%u", x->lte_prio);
 		if (x->legacy_prio_set) P(",\"legacy_prio\":%u", x->legacy_prio);
 		if (x->lte_prio_set || x->legacy_prio_set)
