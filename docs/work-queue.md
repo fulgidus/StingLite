@@ -1,13 +1,15 @@
-# Overnight work queue (for /loop)
+# Overnight work queue (for /goal or /loop)
 
-One item per round, top to bottom. Each item: implement, add or extend a host test (`make -C tests test`),
-build (`idf.py -B /opt/data/build_cell_scan build` from `apps/cell_scan`), commit with a conventional
-message, push to `origin main`. Mark the item `[x]` here in the same commit. Stop the loop with
-`LOOP_COMPLETE` when every item below is `[x]`.
+One item per turn, top to bottom. Each item: implement, add or extend a host test (`make -C tests test`),
+build (`idf.py -B /opt/data/build_cell_scan build` from `apps/cell_scan`, after
+`source /opt/data/home/esp-idf-v6.1.1/export.sh`), commit with a conventional message, push to
+`origin main`. Mark the item `[x]` here in the same commit. When every item below is `[x]`, the goal is
+done (a `/loop` stops with `LOOP_COMPLETE`).
 
 Ground rules: receive-only (no TX symbols in `cell_scan`, `no_tx.cmake` enforces it); no SIM; host tests
 must not be weakened to make a feature pass; docs (`docs/roadmap.md`, `README.md`, `docs/getting-started.md`,
-`README.it.md`) updated in the same commit when behaviour changes.
+`README.it.md`) updated in the same commit when behaviour changes. If the working tree is dirty from an
+earlier run, finish and commit that first.
 
 - [ ] **Incomplete SIB1** (`incomplete_sib`, Rayhunter parity): `sib1_info` keeps the number of
       `schedulingInfoList` entries; a SIB1 with fewer than 2 is flagged (`scan_verdict` or a new
@@ -22,8 +24,8 @@ must not be weakened to make a feature pass; docs (`docs/roadmap.md`, `README.md
 - [ ] **Cell identity checks**: SIB1 band vs EARFCN (scan_band of `c->khz` should match `si.band`),
       PCI sanity (0..503). Host test on `sib1_cell` + `scan_band`.
 - [ ] **Verdict surface**: a `downgrade` line in the scan summary (counts per verdict) and a hook point
-      for an LED (GPIO on the supermini; default off, no board-specific pin in sib) — do NOT wire a
-      pin without a board; just expose `scan_verdict_any()` so a build can light an LED.
+      for an LED on a supermini (default off, no board-specific pin in source) — do NOT wire a pin
+      without a board; just expose `scan_verdict_any()` so a build can light an LED.
 - [ ] **Weak cells: MIB over several frames**: when `no MIB (weak?)`, retry the MIB over N frames and
       combine; keep the one-frame path as is for strong cells. Host-testable part: the combining
       decision function.
@@ -31,3 +33,9 @@ must not be weakened to make a feature pass; docs (`docs/roadmap.md`, `README.md
 
 Blocked for now: 15/20 MHz SIB1 (needs the 100-PRB SI path — big), TDD cells, 4-port cells,
 sniffing a foreign UE (separate design), softsim bench. Do not start those unprompted.
+
+## Verification (the goal contract)
+
+- `make -C tests test` exits 0 (from `/opt/data/repos/StingLite`).
+- `idf.py -B /opt/data/build_cell_scan build` ends with `Project build complete` and 0 warnings.
+- every `[ ]` above is `[x]` and the tree is clean (`git status --short` empty, `origin/main == HEAD`).
