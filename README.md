@@ -275,16 +275,7 @@ Step by step, with hardware, crystal and troubleshooting: **[Getting started](do
 
 - **[Post your scan](../../issues/new?template=scan-report.yml)**: which bands and cells your board hears (hide the cell identity and area code).
 - **[Report your board](../../issues/new?template=board-report.yml)**: WROOM variant, antenna, crystal value.
-- **[Pick a roadmap item](docs/roadmap.md)**: good first issues are marked.
-
-| Not yet: help wanted | |
-|---|---|
-| Scanner details for 20 MHz, 5 and 15 MHz cells, TDD | ⬜ |
-| 20 MHz: DNS every time, then sockets (needs less memory) | 🧪 |
-| Longer links (today a link ends after about a minute, then reconnects) | ⬜ |
-| Faster uplink (today 0.4 to 2 s per small packet) | ⬜ |
-| Signing in to any cell without per-cell tables | ⬜ |
-| IPv6, SMS, roaming, power saving | ⬜ |
+- **[Pick a roadmap item](docs/roadmap.md)**: what this fork does next (detectors, no transmit).
 
 ## What this fork adds: the broadcast SIB priorities
 
