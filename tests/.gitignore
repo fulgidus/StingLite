@@ -6,3 +6,4 @@ scan_verdict_test
 sib1_incomplete_test
 sib1_anomaly_test
 si_schedule_test
+priority_hint_test

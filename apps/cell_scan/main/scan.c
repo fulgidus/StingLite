@@ -464,6 +464,17 @@ void scan_print(const struct cell *c, int n)
 				 c->lte_prio_set ? c->lte_prio : 0u, c->legacy_prio_set ? c->legacy_prio : 0u,
 				 scan_downgrade_name(scan_downgrade_verdict(c->lte_prio_set, c->lte_prio,
 									      c->legacy_prio_set, c->legacy_prio)));
+			/* soft priority hints (scan_verdict.c): odd but legal combinations, never the verdict */
+			const unsigned ph = scan_priority_hints(c->lte_prio_set, c->lte_prio,
+								c->legacy_prio_set, c->legacy_prio);
+			if (ph & SCAN_PRIO_HINT_LEGACY_ZERO) {
+				at = strlen(details);
+				snprintf(details + at, sizeof(details) - at, " | legacy prio 0");
+			}
+			if (ph & SCAN_PRIO_HINT_LTE_ZERO) {
+				at = strlen(details);
+				snprintf(details + at, sizeof(details) - at, " | lte prio 0 with legacy");
+			}
 		}
 		/* Rayhunter's incomplete_sib: a SIB1 with a one-entry schedulingInfoList reads as incomplete. */
 		if (c->sib1 && scan_sib1_incomplete(c->si.n_sched)) {
@@ -530,9 +541,14 @@ void scan_print(const struct cell *c, int n)
 		}
 		if (x->lte_prio_set) P(",\"lte_prio\":%u", x->lte_prio);
 		if (x->legacy_prio_set) P(",\"legacy_prio\":%u", x->legacy_prio);
-		if (x->lte_prio_set || x->legacy_prio_set)
+		if (x->lte_prio_set || x->legacy_prio_set) {
 			P(",\"downgrade\":\"%s\"", scan_downgrade_name(scan_downgrade_verdict(
 				x->lte_prio_set, x->lte_prio, x->legacy_prio_set, x->legacy_prio)));
+			const unsigned ph = scan_priority_hints(x->lte_prio_set, x->lte_prio,
+								 x->legacy_prio_set, x->legacy_prio);
+			if (ph & SCAN_PRIO_HINT_LEGACY_ZERO) P(",\"legacy_prio_zero\":true");
+			if (ph & SCAN_PRIO_HINT_LTE_ZERO) P(",\"lte_prio_zero\":true");
+		}
 		P("}\n");
 	}
 }

@@ -51,6 +51,25 @@ CASES = [
                         'q-RxLevMin': 10, 'threshX-High': 4, 'threshX-Low': 2}}]}, 6),
 ]
 
+# Priority-0 variants for tests/priority_hint_test.c: the same SIBs with cellReselectionPriority 0
+# (a legal value: 0 = lowest priority; the "priority garbage" hint fires on the legacy ones).
+ZERO_CASES = [
+    ('sib5', {'interFreqCarrierFreqList': [
+        {'dl-CarrierFreq': 2000, 'q-RxLevMin': -60, 't-ReselectionEUTRA': 1, 'threshX-High': 4,
+         'threshX-Low': 2, 'allowedMeasBandwidth': 'mbw6', 'presenceAntennaPort1': True,
+         'cellReselectionPriority': 0, 'neighCellConfig': (b'\xc0', 2)}]}, 0),
+    ('sib6', {'carrierFreqListUTRA-FDD': [
+        {'carrierFreq': 1000, 'cellReselectionPriority': 0, 'threshX-High': 4, 'threshX-Low': 2,
+         'q-RxLevMin': -50, 'p-MaxUTRA': -10, 'q-QualMin': -10}],
+        't-ReselectionUTRA': 1}, 0),
+    ('sib7', {'t-ReselectionGERAN': 1, 'carrierFreqsInfoList': [
+        {'carrierFreqs': {'startingARFCN': 1, 'bandIndicator': 'dcs1800',
+                          'followingARFCNs': ('equallySpacedARFCNs',
+                                              {'arfcn-Spacing': 1, 'numberOfFollowingARFCNs': 1})},
+         'commonInfo': {'cellReselectionPriority': 0, 'ncc-Permitted': (b'\xff', 8),
+                        'q-RxLevMin': 10, 'threshX-High': 4, 'threshX-Low': 2}}]}, 0),
+]
+
 SIB1 = {'cellAccessRelatedInfo': {'plmn-IdentityList': [{'plmn-Identity': {'mcc': [2, 2, 2], 'mnc': [0, 1]},
                                                     'cellReservedForOperatorUse': 'notReserved'}],
                                  'trackingAreaCode': (b'\x10\xe1', 16), 'cellIdentity': (b'\x00\x00\x00\x01', 28),
@@ -108,3 +127,5 @@ if __name__ == '__main__':
     print('sib1_si_five', sib1_wrapped(SIB1_SI_FIVE))
     print('sib1_si_four', sib1_wrapped(SIB1_SI_FOUR))
     print('sib1_si_two', sib1_wrapped(SIB1_SI_TWO))
+    for kind, value, prio in ZERO_CASES:
+        print(f'("{kind}_zero", "{encode(kind, value)}", {prio}),')

@@ -35,8 +35,11 @@ Passive, nothing beyond what the scanner already hears.
 
 - [ ] **TAC anomaly**: a TAC that belongs to another area (needs a known TAC list/expected area; no
       offline data today — flag only when a cell's TAC is 0 or the all-ones special value).
-- [ ] **Legacy-priority garbage**: SIB6/7 priorities that are 0 or duplicated; an LTE cell advertising
-      GSM/UTRA carriers when there is no 2G around.
+- [x] **Legacy-priority garbage** (soft priority hints, never the verdict): legacy (SIB6/7) priority
+      decoded as 0 (` | legacy prio 0`, `"legacy_prio_zero":true`) and LTE priority 0 while a legacy
+      one is present > 0 (` | lte prio 0 with legacy`, `"lte_prio_zero":true`) —
+      `scan_priority_hints()` + `tests/priority_hint_test.c`. "LTE priority set with legacy unset and
+      vice versa" is not flagged: it is the normal shape of most cells.
 - [ ] **Cell identity checks**: a PCI outside the expected range for the band; EARFCN/band mismatch in
       SIB1.
 - [ ] **Verdict surface**: red LED (and optionally OLED/buzzer) on the "something is off" flag, so a

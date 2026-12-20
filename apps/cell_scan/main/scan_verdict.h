@@ -60,4 +60,20 @@ unsigned scan_si_schedule_anomalies(unsigned n_sched, unsigned window_ms, const 
  * Returns the mask of SIB numbers announced-but-unseen (0: nothing to say). */
 uint64_t scan_si_unseen(uint64_t announced_mask, uint64_t seen_mask);
 
+/* Soft priority hints (not the downgrade verdict): the broadcast priorities decoded are legal in
+ * 36.331 (0..7, 0 = lowest priority) but some combinations read as "this cell's priorities are
+ * odd" — informational only, never a verdict on their own.
+ *   LEGACY_ZERO:   a legacy (SIB6/7) priority was decoded and is 0 (legacy carriers announced but
+ *                  explicitly at the lowest priority).
+ *   LTE_ZERO:      an LTE priority was decoded and is 0 while a legacy priority is present > 0
+ *                  (LTE explicitly deprioritised; a weaker "prefer legacy" than prefers legacy).
+ * An empty mask means nothing odd. Host-buildable. */
+enum scan_priority_hint {
+	SCAN_PRIO_HINT_NONE = 0,
+	SCAN_PRIO_HINT_LEGACY_ZERO = 1U << 0,
+	SCAN_PRIO_HINT_LTE_ZERO = 1U << 1,
+};
+unsigned scan_priority_hints(bool lte_prio_set, unsigned lte_prio,
+			     bool legacy_prio_set, unsigned legacy_prio);
+
 #endif

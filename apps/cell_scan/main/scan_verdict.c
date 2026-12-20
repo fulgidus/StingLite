@@ -51,3 +51,12 @@ uint64_t scan_si_unseen(uint64_t announced_mask, uint64_t seen_mask)
 	static const uint64_t ours = (1ULL << 3) | (1ULL << 5) | (1ULL << 6) | (1ULL << 7);
 	return announced_mask & ours & ~seen_mask;
 }
+
+unsigned scan_priority_hints(bool lte_prio_set, unsigned lte_prio,
+			     bool legacy_prio_set, unsigned legacy_prio)
+{
+	unsigned h = SCAN_PRIO_HINT_NONE;
+	if (legacy_prio_set && legacy_prio == 0) h |= SCAN_PRIO_HINT_LEGACY_ZERO;
+	if (lte_prio_set && lte_prio == 0 && legacy_prio_set && legacy_prio > 0) h |= SCAN_PRIO_HINT_LTE_ZERO;
+	return h;
+}

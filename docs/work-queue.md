@@ -23,8 +23,10 @@ earlier run, finish and commit that first.
       but never decoded across the window (`read_other_sibs` records `sib_seen_mask`,
       `scan_si_unseen()` -> ` | announced SIB unseen`). Host test on golden SIB1 vectors
       (`tests/si_schedule_test.c`).
-- [ ] **Legacy-priority garbage**: SIB6/7 with priority 0, or LTE priority set with legacy unset and
-      vice versa, reported as a soft anomaly (not the downgrade verdict).
+- [x] **Legacy-priority garbage**: legacy (SIB6/7) priority 0, and LTE priority 0 with a legacy
+      priority > 0 — soft hints (`scan_priority_hints()`), never the downgrade verdict; host test on
+      golden SIB vectors incl. the priority-0 variants (`tests/priority_hint_test.c`). "LTE set with
+      legacy unset and vice versa" deliberately not flagged (it is the normal shape of most cells).
 - [ ] **Cell identity checks**: SIB1 band vs EARFCN (scan_band of `c->khz` should match `si.band`),
       PCI sanity (0..503). Host test on `sib1_cell` + `scan_band`.
 - [ ] **Verdict surface**: a `downgrade` line in the scan summary (counts per verdict) and a hook point
