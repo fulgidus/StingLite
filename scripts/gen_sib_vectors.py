@@ -133,6 +133,11 @@ def _sib1_many(entries: int, sibs, period: str, window: str) -> dict:
 SIB1_WIDE8 = _sib1_many(8, SIB1_WIDE_SIBS, 'rf64', 'ms1')
 SIB1_WIDE32 = _sib1_many(32, SIB1_WIDE_SIBS + ['sibType10', 'sibType11'], 'rf64', 'ms1')
 
+# TDD SIB1 (band 38): tdd-Config subframeAssignment sa1, specialSubframePatterns ssp7 — the 7 bits that
+# sib1.c used to skip (tests/sib1_tdd_test.c).
+SIB1_TDD = dict(SIB1, freqBandIndicator=38,
+                **{'tdd-Config': {'subframeAssignment': 'sa1', 'specialSubframePatterns': 'ssp7'}})
+
 
 if __name__ == '__main__':
     for kind, value, prio in CASES:
@@ -146,5 +151,6 @@ if __name__ == '__main__':
     print('sib1_si_two', sib1_wrapped(SIB1_SI_TWO))
     print('sib1_wide8', sib1_wrapped(SIB1_WIDE8))
     print('sib1_wide32', sib1_wrapped(SIB1_WIDE32))
+    print('sib1_tdd', sib1_wrapped(SIB1_TDD))
     for kind, value, prio in ZERO_CASES:
         print(f'("{kind}_zero", "{encode(kind, value)}", {prio}),')

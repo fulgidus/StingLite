@@ -490,7 +490,14 @@ void scan_print(const struct cell *c, int n)
 	P("\n   MHz   band  PCI  type  width   ports  signal (dB, relative)  SNR (dB)  details\n");
 	for (int i = 0; i < n; i++, c++) {
 		char details[256] = "";
-		if (c->layout >= CS_TDD_NORMAL) snprintf(details, sizeof(details), "TDD: not supported");
+		if (c->layout >= CS_TDD_NORMAL) {
+			/* TDD-Config from SIB1 (sa0..sa6, ssp0..ssp8), when decoded; the PHY path stays out. */
+			if (c->sib1 && c->si.tdd && c->si.tdd_sa >= 0)
+				snprintf(details, sizeof(details), "TDD: not supported (sa%d ssp%d)", c->si.tdd_sa,
+					 c->si.tdd_ssp);
+			else
+				snprintf(details, sizeof(details), "TDD: not supported");
+		}
 		else if (c->layout == CS_FDD_EXT) snprintf(details, sizeof(details), "extended CP: not supported");
 		else if (!c->nprb) snprintf(details, sizeof(details), "no MIB (weak?)");
 		else if (c->sib1) {

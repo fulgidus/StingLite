@@ -47,7 +47,8 @@ spills past its period) and ` | announced SIB unseen` (a SIB announced in SIB1 b
 SI window sweep). Other widths say `details: 10 MHz cells only for now` — the SIB1 parser now takes a
 wide (15/20 MHz) payload (up to `SCAN_SIB1_MAX_BYTES` = 320 bytes, golden vectors in
 `tests/sib1_wide_test.c`), but the capture path is still the 10 MHz one. TDD cells are listed as
-not supported; extended-CP cells (rare) may be missed. Every cell also gets one `JSON` line, with
+not supported, with the SIB1's `tdd-Config` (sa/ssp) shown when decoded (`tests/sib1_tdd_test.c`);
+extended-CP cells (rare) may be missed. Every cell also gets one `JSON` line, with
 `lte_prio`, `legacy_prio` and `downgrade` when the priorities were decoded; `sib1_incomplete`,
 `sib1_multi_plmn`, `sib1_barred_si`, `si_window_overlap` and `si_unseen` when the hints apply.
 Soft priority hints: ` | legacy prio 0` (a legacy priority of 0) and ` | lte prio 0 with legacy` (LTE

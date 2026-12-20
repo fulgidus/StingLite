@@ -97,11 +97,12 @@ PHY's job; the parser must accept the shape and the scanner must not skip the ce
       `sib1_wide8` 57 B, `sib1_wide32` 226 B — 32 SI messages x 9 SIB types) parsed by `sib1_cell()` and
       checked with `scan_sib1_*` in `tests/sib1_wide_test.c`. The capture path
       (`esp_sdr_si_from_capture`, still 50-PRB) is the PHY's and needs a wide cell.
-- [ ] **TDD cells**: `sib1.c` sets `out->tdd` from the SIB1 optional bit and then skips the 7-bit
-      `tdd-Config` without decoding it. Parse it (subframeAssignment 0..6, specialSubframePatterns
-      0..9) into `sib1_info`, flag the TDD layout with the config, golden TDD SIB1 vector + host test.
-      The scan line already names TDD cells ("TDD: not supported") — keep that until the PHY path
-      exists, but stop skipping the parse.
+- [x] **TDD cells**: `sib1.c` sets `out->tdd` from the SIB1 optional bit and then skipped the 7-bit
+      `tdd-Config`. Now parsed: `sib1_info.tdd_sa` (subframeAssignment sa0..sa6) and `sib1_info.tdd_ssp`
+      (specialSubframePatterns ssp0..ssp8), -1 when the SIB1 carries no TDD-Config. Golden TDD SIB1
+      vector from the ASN.1 (band 38, sa1/ssp7) in `scripts/gen_sib_vectors.py` (`sib1_tdd`) and
+      `tests/sib1_tdd_test.c` (plus an FDD SIB1 with no tdd-Config). The scan line keeps naming TDD
+      cells (`TDD: not supported (sa1 ssp7)` when decoded) until the PHY path exists.
 - [ ] **4-port cells**: the MIB `antennaPorts` is 1, 2 or 4; `read_mib()` keeps a MIB only when
       `mib.nprb == 50 && mib.ports == 2` for details and `scan.c` shows `details: 2-port cells only for
       now`. The host-testable part: `scan_mib_accept(nprb, ports)` (which widths/ports the scanner can

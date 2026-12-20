@@ -15,6 +15,9 @@ struct sib1_info {
 	} plmn[6];
 	unsigned tac, cell_id;
 	bool barred, tdd;
+	/* TDD-Config (36.331 6.3.2, only in a TDD cell's SIB1): subframeAssignment sa0..sa6, and
+	 * specialSubframePatterns ssp0..ssp8. -1 when the SIB1 carries no TDD-Config. */
+	int tdd_sa, tdd_ssp;
 	/* one bit per sib-Type announced in SIB1's schedulingInfoList (sib-Type value, 3 SIB3 ... 7 SIB7) */
 	uint64_t sib_schedule_mask;
 	unsigned n_sched;		/* number of schedulingInfoList entries (SI messages) */

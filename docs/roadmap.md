@@ -107,7 +107,7 @@ Not ours to drive, but a few items are on the path to a working detector. Ranked
 |---|---|---|
 | SIB1 details for 15 / 20 MHz cells | **yes, first** | Italian cells are 10/15/20 MHz: without SIB1 on 15/20 the detector sees no priorities there. Today `scan.c` reads SIB1 only for `nprb == 50 && ports == 2`; `esp_sdr_si_from_capture` is 50-PRB hard-wired (`NCRS`), `lte20` has no SIB parser. Parser + buffer done (`SCAN_SIB1_MAX_BYTES` 320, wide SIB1 golden vectors, `tests/sib1_wide_test.c`); the capture part needs a wide cell |
 | Weak cells: MIB over several frames | **done** | low SNR (trains, indoors) gave `no MIB (weak?)`; two agreeing frames now confirm the MIB (`scan_mib_combine()`) |
-| TDD cells (B38/41 in Italy) | medium | TDD is only named today; the SIB1 `tdd-Config` is skipped unparsed (host-testable); the TDD capture path needs a TDD cell |
+| TDD cells (B38/41 in Italy) | medium | TDD is only named today; the SIB1 `tdd-Config` is parsed now (sa/ssp, `tests/sib1_tdd_test.c`); the TDD capture path needs a TDD cell |
 | SIB1 for 1 / 4-port cells | medium | 4-port MIMO cells exist; the MIB path is 2-port only (the accept decision is host-testable) |
 | SIB1 details for 5 / 3 / 1.4 MHz | low | same path as 15/20 once the PRB loop is general (parser part host-testable) |
 | Faster full scan | low | about 3000 points; UX only, not detection |

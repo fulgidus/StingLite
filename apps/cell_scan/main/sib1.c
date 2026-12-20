@@ -30,7 +30,7 @@ int sib1_cell(const uint8_t *b, int size, struct sib1_info *out)
 {
 	int pos = 0;
 	bool bad = false;
-	*out = (struct sib1_info){0};
+	*out = (struct sib1_info){.tdd_sa = -1, .tdd_ssp = -1};
 	if (bits(b, size, &pos, 2, &bad) != 1) return -1; /* BCCH-DL-SCH: c1, systemInformationBlockType1 */
 	const unsigned optional = bits(b, size, &pos, 3, &bad); /* p-Max, tdd-Config, nonCriticalExtension */
 	const bool csg = bits(b, size, &pos, 1, &bad);
@@ -71,7 +71,11 @@ int sib1_cell(const uint8_t *b, int size, struct sib1_info *out)
 			if (type <= 8) out->sib_schedule_mask |= (uint64_t)1 << (type + 3);
 		}
 	}
-	if (out->tdd) (void)bits(b, size, &pos, 7, &bad); /* tdd-Config: subframeAssignment + specialSubframePatterns */
+	if (out->tdd) { /* TDD-Config: subframeAssignment (3 bits) + specialSubframePatterns (4 bits) */
+		out->tdd_sa = (int)bits(b, size, &pos, 3, &bad);
+		out->tdd_ssp = (int)bits(b, size, &pos, 4, &bad);
+		if (out->tdd_sa > 6 || out->tdd_ssp > 8) bad = true;
+	}
 	static const unsigned windows_ms[] = {1, 2, 5, 10, 15, 20, 40};
 	const unsigned win = bits(b, size, &pos, 3, &bad);
 	if (win < sizeof(windows_ms) / sizeof(windows_ms[0])) out->si_window_ms = windows_ms[win];
