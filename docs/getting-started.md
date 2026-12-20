@@ -54,7 +54,8 @@ priority 0 while a legacy one is present > 0) — JSON `legacy_prio_zero` / `lte
 (a PCI outside 0..503) — JSON `band_mismatch` / `pci_out_of_range`. When SIB2 decodes, ` | ra-rnti 5,10`
 and JSON `ra_rnti` list the RA-RNTIs the cell's `prach-ConfigIndex` answers (the RNTI chase start).
 ` | null cipher` / `"null_cipher":true` is a SecurityModeCommand or securityConfigHO asking EEA0 (no
-ciphering).
+ciphering). ` | redirect geran` / `"redirect":"geran"` is an RRCConnectionRelease redirecting the UE to
+GERAN/UTRA.
 
 The scan closes with `verdict: N cells, none X, legacy only Y, prefers legacy Z, flagged W`; the SuperMini's
 WS2812 RGB LED on GPIO48 (`VERDICT_LED_GPIO`, `-1` off) mirrors it: a fast rainbow at startup, red prefers

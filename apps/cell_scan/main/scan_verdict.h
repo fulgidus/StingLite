@@ -136,4 +136,13 @@ unsigned scan_rnti_ra_list(unsigned prach_index, unsigned sfn_parity, uint16_t *
  * EEA0 is the null cipher, no encryption. `eea_set` separates "no algorithm decoded" from "eea = 0". */
 bool scan_null_cipher(bool eea_set, unsigned eea);
 
+/* Connection redirect verdict (Rayhunter connection_redirect_2g_downgrade): an RRCConnectionRelease
+ * that sends the UE to GERAN or UTRA (the legacy RATs) instead of another LTE carrier. `rat` is the
+ * s3_lte_redirect_rat code (1 eutra, 2 geran, 3 utra-fdd, 4 utra-tdd, 5/6 cdma): 0 none. Host-buildable. */
+bool scan_redirect_downgrade(unsigned rat);
+
+/* Short tag of a redirect RAT ("eutra", "geran", "utra-fdd", "utra-tdd", "cdma-hrpd", "cdma-1xrtt",
+ * "none" for 0/unknown). */
+const char *scan_redirect_name(unsigned rat);
+
 #endif

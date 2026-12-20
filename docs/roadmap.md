@@ -70,8 +70,10 @@ follow someone else's handshake.
       `s3_lte_foreign_null_cipher`, `scan_null_cipher`), golden vectors from the ASN.1, JSON
       `null_cipher`, LED red; the capture side is still own-UE only. `nas_null_cipher` (NAS EEA0) not
       wired yet.
-- [ ] **Connection redirect** (Rayhunter `connection_redirect_2g_downgrade`): `RRCConnectionRelease`
-      with `redirectedCarrierInfo` at GERAN/UTRA.
+- [x] **Connection redirect** (Rayhunter `connection_redirect_2g_downgrade`): `RRCConnectionRelease`
+      with `redirectedCarrierInfo` at GERAN/UTRA. Parser `s3_lte_rrc_release_redirect()` + rule
+      `scan_redirect_downgrade()` (geran/utra-fdd/utra-tdd), golden vectors from the ASN.1, scan line
+      ` | redirect`, JSON `redirect`; the capture side is still own-UE only.
 - [ ] **IMSI request** (Rayhunter `imsi_requested`): NAS `IdentityRequest` outside a valid attach
       sequence.
 - [ ] **Detection engine**: the small state machine that turns the above into one verdict per cell

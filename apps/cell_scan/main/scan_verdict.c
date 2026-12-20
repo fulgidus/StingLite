@@ -176,3 +176,15 @@ bool scan_null_cipher(bool eea_set, unsigned eea)
 {
 	return eea_set && eea == 0; /* EEA0: cipheringAlgorithm 0, no ciphering */
 }
+
+bool scan_redirect_downgrade(unsigned rat)
+{
+	return rat == 2 || rat == 3 || rat == 4; /* geran, utra-fdd, utra-tdd: not an LTE carrier */
+}
+
+const char *scan_redirect_name(unsigned rat)
+{
+	static const char *const names[] = { "none", "eutra", "geran", "utra-fdd", "utra-tdd", "cdma-hrpd",
+					     "cdma-1xrtt" };
+	return rat < sizeof(names) / sizeof(names[0]) ? names[rat] : "none";
+}

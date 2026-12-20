@@ -60,7 +60,9 @@ il SIB2 decodifica, gli RA-RNTI della cella seguono dal suo `prach-ConfigIndex` 
 `"ra_rnti":[...]`) — l'inizio dell'RNTI chase del random access di una UE altrui. Un
 `SecurityModeCommand` o `RRCConnectionReconfiguration` (`securityConfigHO`) che chiede alla UE `EEA0`
 (cipheringAlgorithm 0, nessuna cifratura) è un null cipher — ` | null cipher`, `"null_cipher":true`, LED
-rosso (`VERDICT_HS_NULL_CIPHER`) — decodificato dalla chain DL di una UE altrui.
+rosso (`VERDICT_HS_NULL_CIPHER`) — decodificato dalla chain DL di una UE altrui. Un
+`RRCConnectionRelease` che redirige la UE su GERAN o UTRA invece che su un'altra portante LTE è un
+connection redirect: ` | redirect geran`, `"redirect":"geran"`.
 
 La scansione chiude con una riga di riepilogo, `verdict: N cells, none X, legacy only Y, prefers legacy Z,
 flagged W`, e il LED RGB WS2812 della SuperMini (GPIO48; `VERDICT_LED_GPIO`, `-1` lo spegne) mostra la

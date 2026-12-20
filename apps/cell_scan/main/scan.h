@@ -48,6 +48,9 @@ struct cell {
 	/* A foreign UE's SecurityModeCommand / RRCConnectionReconfiguration asked for EEA0 (scan_null_cipher):
 	 * the cipher was stripped. Set by the DL chain when it runs (not yet wired to a capture). */
 	bool null_cipher;
+	/* A foreign UE's RRCConnectionRelease redirectedCarrierInfo RAT (scan_redirect_downgrade): 0 none,
+	 * 2 geran, 3 utra-fdd, 4 utra-tdd (values of s3_lte_redirect_rat). Set by the DL chain when it runs. */
+	unsigned redirect_rat;
 };
 
 #define SCAN_CELLS_MAX 32

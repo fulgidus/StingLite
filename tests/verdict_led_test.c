@@ -11,6 +11,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <string.h>
 
 #include "scan_verdict.h"
 #include "verdict_led.h"
@@ -46,6 +47,18 @@ int main(void)
 	/* null cipher verdict: EEA0 with the algorithm set is the stripped cipher; anything else is not */
 	if (!scan_null_cipher(true, 0) || scan_null_cipher(true, 2) || scan_null_cipher(false, 0)) {
 		printf("FAIL: scan_null_cipher (eea_set, eea)\n");
+		fail++;
+	}
+
+	/* connection redirect verdict: geran/utra-fdd/utra-tdd are downgrades, eutra is not */
+	if (!scan_redirect_downgrade(2) || !scan_redirect_downgrade(3) || !scan_redirect_downgrade(4) ||
+	    scan_redirect_downgrade(1) || scan_redirect_downgrade(0)) {
+		printf("FAIL: scan_redirect_downgrade\n");
+		fail++;
+	}
+	if (strcmp(scan_redirect_name(2), "geran") || strcmp(scan_redirect_name(0), "none") ||
+	    strcmp(scan_redirect_name(3), "utra-fdd")) {
+		printf("FAIL: scan_redirect_name\n");
 		fail++;
 	}
 

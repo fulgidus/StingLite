@@ -550,6 +550,11 @@ void scan_print(const struct cell *c, int n)
 			size_t at = strlen(details);
 			snprintf(details + at, sizeof(details) - at, " | null cipher");
 		}
+		if (scan_redirect_downgrade(c->redirect_rat)) {
+			size_t at = strlen(details);
+			snprintf(details + at, sizeof(details) - at, " | redirect %s",
+				 scan_redirect_name(c->redirect_rat));
+		}
 		/* the RA-RNTIs the cell's PRACH configuration answers (SIB2 prach-ConfigIndex, FDD format 0):
 		 * the RNTI chase starts here — an RA-RNTI the scanner heard on the PDCCH is one of these. */
 		if (c->prach_index >= 0) {
@@ -613,6 +618,7 @@ void scan_print(const struct cell *c, int n)
 		if (x->lte_prio_set) P(",\"lte_prio\":%u", x->lte_prio);
 		if (x->legacy_prio_set) P(",\"legacy_prio\":%u", x->legacy_prio);
 		if (x->null_cipher) P(",\"null_cipher\":true");
+		if (scan_redirect_downgrade(x->redirect_rat)) P(",\"redirect\":\"%s\"", scan_redirect_name(x->redirect_rat));
 		if (x->lte_prio_set || x->legacy_prio_set) {
 			P(",\"downgrade\":\"%s\"", scan_downgrade_name(scan_downgrade_verdict(
 				x->lte_prio_set, x->lte_prio, x->legacy_prio_set, x->legacy_prio)));

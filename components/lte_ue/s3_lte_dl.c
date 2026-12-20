@@ -966,3 +966,36 @@ bool s3_lte_foreign_null_cipher(const struct s3_lte_foreign_result *result)
 	}
 	return false;
 }
+
+/* RRCConnectionRelease (36.331 6.2.2): releaseCause (2 bits), optional preamble (3 bits: redirectedCarrierInfo,
+ * idleModeMobilityControlInfo, nonCriticalExtension), then the RedirectedCarrierInfo CHOICE (3 bits). */
+int s3_lte_rrc_release_redirect(const uint8_t *rrc, size_t size, struct s3_lte_rrc_redirect *out)
+{
+	if (!rrc || !out || size < 1) return -EINVAL;
+	struct bit_reader in = {.bytes = rrc, .bits = size * 8};
+	uint8_t txn;
+	int rc = dl_dcch_header(&in, S3_LTE_RRC_DL_CONNECTION_RELEASE, &txn);
+	if (rc) return rc == -EINVAL ? -ENOTSUP : rc;
+	*out = (struct s3_lte_rrc_redirect){.transaction = txn, .rat = S3_LTE_REDIRECT_NONE};
+	if (read_bits(&in, 2)) return in.truncated ? -EBADMSG : -ENOTSUP; /* c1: r8, spares */
+	const bool redir = read_bits(&in, 1) != 0, idle = read_bits(&in, 1) != 0;
+	(void)read_bits(&in, 1); /* nonCriticalExtension */
+	(void)read_bits(&in, 2); /* releaseCause (loadBalancingTAUrequired, other, spare2, spare1) */
+	(void)idle;
+	if (in.truncated) return -EBADMSG;
+	if (!redir) return 0;
+	if (read_bits(&in, 1)) return in.truncated ? -EBADMSG : -ENOTSUP; /* RedirectedCarrierInfo extension */
+	const unsigned rat = read_bits(&in, 3);
+	if (in.truncated || rat > 5) return in.truncated ? -EBADMSG : -ENOTSUP;
+	out->rat = (uint8_t)(S3_LTE_REDIRECT_EUTRA + rat);
+	return 0;
+}
+
+uint8_t s3_lte_foreign_redirect(const struct s3_lte_foreign_result *result)
+{
+	if (!result || !result->ready || !result->rrc) return S3_LTE_REDIRECT_NONE;
+	if (result->dcch.message != S3_LTE_RRC_DL_CONNECTION_RELEASE) return S3_LTE_REDIRECT_NONE;
+	struct s3_lte_rrc_redirect rel;
+	if (s3_lte_rrc_release_redirect(result->rrc, result->rrc_size, &rel) != 0) return S3_LTE_REDIRECT_NONE;
+	return rel.rat;
+}

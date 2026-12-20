@@ -310,6 +310,8 @@ The cell identity is checked too: SIB1's `freqBandIndicator` against the band of
 A `SecurityModeCommand` or `RRCConnectionReconfiguration` (`securityConfigHO`) that asks the UE for
 `EEA0` (cipheringAlgorithm 0, no ciphering) is a null cipher — ` | null cipher`, `"null_cipher":true`,
 LED red (`VERDICT_HS_NULL_CIPHER`) — decoded by the foreign DL chain (`s3_lte_dl.c`) when it runs.
+An `RRCConnectionRelease` that redirects the UE to GERAN or UTRA instead of another LTE carrier is a
+connection redirect: ` | redirect geran`, `"redirect":"geran"` (RAT name).
 
 The scan ends with a summary line, `verdict: N cells, none X, legacy only Y, prefers legacy Z, flagged W`,
 and the SuperMini's onboard WS2812 RGB LED (GPIO48; `VERDICT_LED_GPIO`, `-1` disables it) shows the same

@@ -361,6 +361,30 @@ bool s3_lte_sec_null_cipher(bool eea_set, unsigned eea);
  * whose cipheringAlgorithm is EEA0. */
 bool s3_lte_foreign_null_cipher(const struct s3_lte_foreign_result *result);
 
+/* Connection redirect (Rayhunter connection_redirect_2g_downgrade): RRCConnectionRelease with
+ * redirectedCarrierInfo pointing at GERAN or UTRA (36.331 RedirectedCarrierInfo: eutra, geran,
+ * utra-FDD, utra-TDD, cdma2000-HRPD, cdma2000-1xRTT). */
+enum s3_lte_redirect_rat {
+	S3_LTE_REDIRECT_NONE = 0,
+	S3_LTE_REDIRECT_EUTRA,
+	S3_LTE_REDIRECT_GERAN,
+	S3_LTE_REDIRECT_UTRA_FDD,
+	S3_LTE_REDIRECT_UTRA_TDD,
+	S3_LTE_REDIRECT_CDMA_HRPD,
+	S3_LTE_REDIRECT_CDMA_1XRTT,
+};
+struct s3_lte_rrc_redirect {
+	uint8_t transaction;
+	uint8_t rat;	/* enum s3_lte_redirect_rat, NONE when no redirectedCarrierInfo */
+};
+/* Parse an RRCConnectionRelease: the release cause and, when present, redirectedCarrierInfo (its RAT;
+ * the ARFCN itself is not decoded). Returns 0 or -EBADMSG / -ENOTSUP. */
+int s3_lte_rrc_release_redirect(const uint8_t *rrc, size_t size, struct s3_lte_rrc_redirect *out);
+
+/* The redirect RAT of a decoded foreign DL-DCCH message, or S3_LTE_REDIRECT_NONE when the message is
+ * not a RRCConnectionRelease or carries no redirectedCarrierInfo. */
+uint8_t s3_lte_foreign_redirect(const struct s3_lte_foreign_result *result);
+
 /* Append count bits of value MSB first at bit *pos (out zeroed beforehand). */
 static inline void write_bits(uint8_t *out, size_t *pos, unsigned value, unsigned count)
 {

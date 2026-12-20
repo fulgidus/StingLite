@@ -27,6 +27,12 @@ static const uint8_t RRC_SETUP[] = { 0x68, 0x00, 0x00 };
 static const uint8_t RRC_SMC[] = { 0x30, 0x00, 0x20 };		/* securityModeCommand eea0/eia2 */
 static const uint8_t RRC_SMC_EEA2[] = { 0x30, 0x02, 0x20 };	/* securityModeCommand eea2/eia2 */
 static const uint8_t RRC_RELEASE[] = { 0x2c, 0x02 };
+/* RRCConnectionRelease (transaction 2): redirectedCarrierInfo choice from the ASN.1 (eutra, geran,
+ * utra-FDD, utra-TDD), and the same release without one. */
+static const uint8_t RRC_REL_EUTRA[] = { 0x2c, 0x22, 0x01, 0x89, 0xc0 };
+static const uint8_t RRC_REL_GERAN[] = { 0x2c, 0x22, 0x24, 0x00, 0x18, 0x02, 0x01, 0x00, 0x60 };
+static const uint8_t RRC_REL_UTRA_FDD[] = { 0x2c, 0x22, 0x54, 0xe6, 0x00 };
+static const uint8_t RRC_REL_UTRA_TDD[] = { 0x2c, 0x22, 0x73, 0xa1, 0x00 };
 static const uint8_t RRC_RECONF_EEA0[] = { 0x22, 0x01, 0x10, 0x20 };	/* securityConfigHO eea0/eia2 */
 static const uint8_t RRC_RECONF_EEA2[] = { 0x22, 0x01, 0x12, 0x20 };	/* securityConfigHO eea2/eia2 */
 
@@ -159,6 +165,52 @@ int main(void)
 	if (s3_lte_foreign_dl_mac(&rx, mac_srb1_next, sizeof(mac_srb1_next), &res) != 0 ||
 	    s3_lte_foreign_null_cipher(&res)) {
 		printf("FAIL: ConnectionRelease -> not null cipher\n");
+		fail++;
+	}
+
+	/* connection redirect: the RRCConnectionRelease's redirectedCarrierInfo RAT */
+	const struct {
+		const uint8_t *rrc;
+		size_t len;
+		uint8_t want;
+		const char *what;
+	} rels[] = {
+		{ RRC_RELEASE, sizeof(RRC_RELEASE), S3_LTE_REDIRECT_NONE, "release with no redirect" },
+		{ RRC_REL_EUTRA, sizeof(RRC_REL_EUTRA), S3_LTE_REDIRECT_EUTRA, "redirect eutra" },
+		{ RRC_REL_GERAN, sizeof(RRC_REL_GERAN), S3_LTE_REDIRECT_GERAN, "redirect geran" },
+		{ RRC_REL_UTRA_FDD, sizeof(RRC_REL_UTRA_FDD), S3_LTE_REDIRECT_UTRA_FDD, "redirect utra-fdd" },
+		{ RRC_REL_UTRA_TDD, sizeof(RRC_REL_UTRA_TDD), S3_LTE_REDIRECT_UTRA_TDD, "redirect utra-tdd" },
+	};
+	for (size_t i = 0; i < sizeof(rels) / sizeof(rels[0]); i++) {
+		struct s3_lte_rrc_redirect rr;
+		const int rc = s3_lte_rrc_release_redirect(rels[i].rrc, rels[i].len, &rr);
+		if (rc != 0 || rr.rat != rels[i].want || rr.transaction != 2) {
+			printf("FAIL: %s (rc %d rat %u txn %u)\n", rels[i].what, rc, rr.rat, rr.transaction);
+			fail++;
+		}
+	}
+
+	/* end to end: a foreign SRB1 PDU carrying the ConnectionRelease with a GERAN redirect */
+	memset(&rx, 0, sizeof(rx));
+	const uint8_t mac_rel_geran[] = { 0x01, 0x80, 0x01, 0x00, 0x2c, 0x22, 0x24, 0x00,
+					  0x18, 0x02, 0x01, 0x00, 0x60 };
+	if (s3_lte_foreign_dl_mac(&rx, mac_rel_geran, sizeof(mac_rel_geran), &res) != 0 || !res.ready ||
+	    s3_lte_foreign_redirect(&res) != S3_LTE_REDIRECT_GERAN || s3_lte_foreign_null_cipher(&res)) {
+		printf("FAIL: foreign ConnectionRelease geran -> redirect geran, not a null cipher\n");
+		fail++;
+	}
+	memset(&rx, 0, sizeof(rx));
+	const uint8_t mac_rel_eutra[] = { 0x01, 0x80, 0x01, 0x00, 0x2c, 0x22, 0x01, 0x89, 0xc0 };
+	if (s3_lte_foreign_dl_mac(&rx, mac_rel_eutra, sizeof(mac_rel_eutra), &res) != 0 || !res.ready ||
+	    s3_lte_foreign_redirect(&res) != S3_LTE_REDIRECT_EUTRA) {
+		printf("FAIL: foreign ConnectionRelease eutra -> redirect eutra\n");
+		fail++;
+	}
+	/* a SecurityModeCommand is not a redirect */
+	memset(&rx, 0, sizeof(rx));
+	if (s3_lte_foreign_dl_mac(&rx, mac_smc_eea0, sizeof(mac_smc_eea0), &res) != 0 ||
+	    s3_lte_foreign_redirect(&res) != S3_LTE_REDIRECT_NONE) {
+		printf("FAIL: SecurityModeCommand is not a redirect\n");
 		fail++;
 	}
 

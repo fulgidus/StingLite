@@ -56,10 +56,15 @@ need a board or a lab bench to be believed, leave it `[ ]` with a note and stop.
       the PHY's (still own-UE only) — the `null_cipher` field is set by the DL chain when it runs.
       `nas_null_cipher` (NAS SecurityModeCommand EEA0): the NAS parser `s3_lte_nas_parse` already
       exposes `eea`; not wired into the scan yet (no foreign NAS capture).
-- [ ] **Connection redirect** (Rayhunter `connection_redirect_2g_downgrade`):
-      `RRCConnectionRelease` with `redirectedCarrierInfo` set to GERAN / UTRA (directions 45/65,
-      ARFCN). A host parser for the release message + golden vector, then it is a verdict `redirect`
-      on the scan line and in JSON.
+- [x] **Connection redirect** (Rayhunter `connection_redirect_2g_downgrade`):
+      `RRCConnectionRelease` with `redirectedCarrierInfo` set to GERAN / UTRA. Host parser in
+      `s3_lte_dl.c`: `s3_lte_rrc_release_redirect()` (release cause, optional preamble, the
+      RedirectedCarrierInfo CHOICE -> RAT) and `s3_lte_foreign_redirect()`; verdict rule
+      `scan_redirect_downgrade()` in `scan_verdict.c` (geran / utra-fdd / utra-tdd, not eutra);
+      `scan_redirect_name()` for the tag. Golden vectors from the ASN.1 (eutra, geran, utra-FDD,
+      utra-TDD, no redirect) in `tests/foreign_dl_test.c`. Per-cell `redirect_rat` in `scan.h`; scan
+      line ` | redirect geran` and JSON `"redirect":"geran"`. The ARFCN is not decoded yet and the
+      capture side that fills the flag is the PHY's (own-UE only today).
 - [ ] **IMSI request** (Rayhunter `imsi_requested`): NAS `IdentityRequest` (type "imsi") outside a
       valid attach sequence. Host state machine (attach sequence tracker) + NAS parser; a verdict
       `imsi request`.
