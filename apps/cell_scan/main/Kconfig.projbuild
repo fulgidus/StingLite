@@ -1,4 +1,13 @@
 menu "cell_scan"
+    config VERDICT_LED_GPIO
+        int "Verdict LED GPIO (WS2812 RGB)"
+        range -1 48
+        default 48
+        help
+            GPIO of the WS2812 RGB LED that shows the scan verdict (red: prefers legacy,
+            amber: a soft hint, green: clean). The ESP32-S3 SuperMini's onboard RGB LED is
+            on GPIO48 (GRB order); -1 disables the LED and leaves the console as the surface.
+            Some SuperMini batches wire other pins: check the board's pinout if it stays dark.
     config CELL_SCAN_RX_ONLY
         bool
         default y

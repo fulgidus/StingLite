@@ -31,9 +31,10 @@ earlier run, finish and commit that first.
       `scan_verdict.c`; mismatch -> ` | band mismatch (SIB1 N)`, `"band_mismatch":true`) and PCI
       sanity 0..503 (`"pci_out_of_range":true`). Host test
       (`tests/identity_check_test.c`) on the band table edges and the rules.
-- [ ] **Verdict surface**: a `downgrade` line in the scan summary (counts per verdict) and a hook point
-      for an LED on a supermini (default off, no board-specific pin in source) — do NOT wire a pin
-      without a board; just expose `scan_verdict_any()` so a build can light an LED.
+- [x] **Verdict surface**: a `verdict:` summary line (cells, none / legacy only / prefers legacy,
+      flagged) and the pocket LED: WS2812 RGB on the SuperMini's GPIO48 (Kconfig `VERDICT_LED_GPIO`,
+      -1 off) — red prefers legacy, amber a soft hint, green clean, off no cells;
+      `verdict_led_rgb()` + `scan_cell_flagged()` host-tested (`tests/verdict_led_test.c`).
 - [ ] **Weak cells: MIB over several frames**: when `no MIB (weak?)`, retry the MIB over N frames and
       combine; keep the one-frame path as is for strong cells. Host-testable part: the combining
       decision function.

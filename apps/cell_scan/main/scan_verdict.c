@@ -85,3 +85,9 @@ unsigned scan_cell_identity_anomalies(int32_t khz, unsigned sib1_band, int pci)
 	if (pci < 0 || pci > 503) a |= SCAN_ID_ANOM_PCI;
 	return a;
 }
+
+bool scan_cell_flagged(bool sib1_incomplete, unsigned sib1_anom, unsigned si_anom, bool si_unseen,
+		       unsigned prio_hints, unsigned id_anom)
+{
+	return sib1_incomplete || sib1_anom || si_anom || si_unseen || prio_hints || id_anom;
+}

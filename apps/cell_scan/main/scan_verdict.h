@@ -92,4 +92,9 @@ unsigned scan_cell_identity_anomalies(int32_t khz, unsigned sib1_band, int pci);
 /* The FDD band for a downlink frequency in kHz (the S3's table: 1840-2780 MHz), 0 if none covers it. */
 int scan_band_of_khz(int32_t khz);
 
+/* A cell is "flagged" (the pocket LED amber) when any soft hint applies: incomplete SIB1, a SIB1
+ * anomaly, an SI schedule anomaly, an announced-but-unseen SIB, a priority hint or an identity check. */
+bool scan_cell_flagged(bool sib1_incomplete, unsigned sib1_anom, unsigned si_anom, bool si_unseen,
+		       unsigned prio_hints, unsigned id_anom);
+
 #endif

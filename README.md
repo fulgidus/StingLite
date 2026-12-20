@@ -307,6 +307,11 @@ The cell identity is checked too: SIB1's `freqBandIndicator` against the band of
 (` | band mismatch (SIB1 N)`, `"band_mismatch":true`) and a PCI outside 0..503 (` | pci out of range`,
 `"pci_out_of_range":true`).
 
+The scan ends with a summary line, `verdict: N cells, none X, legacy only Y, prefers legacy Z, flagged W`,
+and the SuperMini's onboard WS2812 RGB LED (GPIO48; `VERDICT_LED_GPIO`, `-1` disables it) shows the same
+at a glance: red for prefers legacy, amber for any soft hint, green for a clean scan, off when no cell
+was heard. A plain red LED sits on the same GPIO on many boards and lights with the RGB data.
+
 The decoder is the upstream `lte_phy` style: the `esp_sdr_sib3_parse` / `sib5` / `sib6` / `sib7` functions in
 `components/lte_phy/system_info.c`, the SI-window read in `components/phy10/phy10_si.c`, the scanner read in
 `apps/cell_scan/main/scan.c`, and the schedule mask from SIB1's `schedulingInfoList` in `apps/cell_scan/main/sib1.c`.

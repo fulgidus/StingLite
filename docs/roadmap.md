@@ -44,8 +44,9 @@ Passive, nothing beyond what the scanner already hears.
       (` | band mismatch (SIB1 N)`, `"band_mismatch":true`) and PCI outside 0..503 (` | pci out of
       range`, `"pci_out_of_range":true`) — `scan_cell_identity_anomalies()`, `scan_band_of_khz()`
       (the band table moved there) + `tests/identity_check_test.c`.
-- [ ] **Verdict surface**: red LED (and optionally OLED/buzzer) on the "something is off" flag, so a
-      supermini in a pocket tells without a serial console.
+- [x] **Verdict surface**: the `verdict:` summary line and the SuperMini's onboard WS2812 RGB LED
+      (GPIO48, Kconfig `VERDICT_LED_GPIO`) — red prefers legacy, amber a soft hint, green clean, off
+      no cells — so a supermini in a pocket tells without a serial console.
 
 ## Next: sniff the downlink of a UE (still no connection of our own)
 

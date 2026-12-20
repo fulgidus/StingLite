@@ -15,6 +15,7 @@
 #include "lte_phy_internal.h"
 #include "scan.h"
 #include "scan_verdict.h"
+#include "verdict_led.h"
 #include "sdr_os.h"
 
 #define P sdr_console_printf
@@ -557,6 +558,30 @@ void scan_print(const struct cell *c, int n)
 		}
 		P("}\n");
 	}
+	/* the scan summary: how many cells, how many verdicts of each kind, how many flagged (hints) —
+	 * the pocket LED (verdict_led.c) shows the same picture without a console. */
+	int n_none = 0, n_legacy = 0, n_pref = 0, n_flag = 0;
+	for (int i = 0; i < n; i++) {
+		const struct cell *x = base + i;
+		const enum scan_downgrade v = scan_downgrade_verdict(x->lte_prio_set, x->lte_prio,
+								    x->legacy_prio_set, x->legacy_prio);
+		if (v == SCAN_DOWNGRADE_PREFERS_LEGACY) n_pref++;
+		else if (v == SCAN_DOWNGRADE_LEGACY_ONLY) n_legacy++;
+		else n_none++;
+		const unsigned ida = scan_cell_identity_anomalies(x->khz, (unsigned)x->si.band, x->pci);
+		if (scan_cell_flagged(x->sib1 && scan_sib1_incomplete(x->si.n_sched),
+				      x->sib1 ? scan_sib1_anomalies(x->si.n_sched, x->si.nplmn, x->si.barred) : 0,
+				      x->sib1 ? scan_si_schedule_anomalies(x->si.n_sched, x->si.si_window_ms,
+									   x->si.sched_period_frames) : 0,
+				      x->sib1 && scan_si_unseen(x->si.sib_schedule_mask, x->sib_seen_mask) != 0,
+				      scan_priority_hints(x->lte_prio_set, x->lte_prio, x->legacy_prio_set,
+							  x->legacy_prio),
+				      ida))
+			n_flag++;
+	}
+	P("verdict: %d cells, none %d, legacy only %d, prefers legacy %d, flagged %d\n", n, n_none, n_legacy,
+	  n_pref, n_flag);
+	verdict_led_show(verdict_led_rgb(n > 0, n_flag > 0, n_pref > 0));
 }
 
 void scan_selftest(void)

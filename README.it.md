@@ -53,6 +53,12 @@ legacy`, `"lte_prio_zero":true`). Viene controllata anche l'identità della cell
 `freqBandIndicator` del SIB1 contro la banda della frequenza sintonizzata (` | band mismatch (SIB1 N)`,
 `"band_mismatch":true`) e un PCI fuori da 0..503 (` | pci out of range`, `"pci_out_of_range":true`).
 
+La scansione chiude con una riga di riepilogo, `verdict: N cells, none X, legacy only Y, prefers legacy Z,
+flagged W`, e il LED RGB WS2812 della SuperMini (GPIO48; `VERDICT_LED_GPIO`, `-1` lo spegne) mostra la
+stessa cosa a colpo d'occhio: rosso per prefers legacy, ambra per un avviso soft, verde per una
+scansione pulita, spento se non ha sentito nessuna cella. Su molte schede un LED rosso semplice sta
+sullo stesso GPIO e si accende con i dati del RGB.
+
 Il decoder segue lo stile di `lte_phy` di upstream: le funzioni `esp_sdr_sib3_parse` / `sib5` / `sib6` / `sib7`
 in `components/lte_phy/system_info.c`, la lettura nella finestra SI in `components/phy10/phy10_si.c`, la lettura
 dello scanner in `apps/cell_scan/main/scan.c`, e la maschera di schedulazione dal `schedulingInfoList` di SIB1 in

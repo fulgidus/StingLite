@@ -52,6 +52,10 @@ Soft priority hints: ` | legacy prio 0` (a legacy priority of 0) and ` | lte pri
 priority 0 while a legacy one is present > 0) — JSON `legacy_prio_zero` / `lte_prio_zero`. Cell identity:
 ` | band mismatch (SIB1 N)` (the SIB1 band does not match the frequency's band) and ` | pci out of range`
 (a PCI outside 0..503) — JSON `band_mismatch` / `pci_out_of_range`.
+
+The scan closes with `verdict: N cells, none X, legacy only Y, prefers legacy Z, flagged W`; the SuperMini's
+WS2812 RGB LED on GPIO48 (`VERDICT_LED_GPIO`, `-1` off) mirrors it: red prefers legacy, amber a soft hint,
+green clean, off no cells. If the board is another SuperMini batch with the LED elsewhere, set the pin.
 A very strong cell (for example one cabled to the board) also reaches the radio 16, 32 or 48 MHz away from its
 frequency, because the 16 MS/s capture folds them onto each other. The scanner re-checks every cell it finds with a
 40 MS/s capture, where such copies land elsewhere, and lists only the real one.

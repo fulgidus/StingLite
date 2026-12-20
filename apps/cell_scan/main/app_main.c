@@ -14,6 +14,7 @@
 #include "lab_shell.h"
 #include "scan.h"
 #include "sdr_os.h"
+#include "verdict_led.h"
 
 #define SCAN_CORE 1
 #define P sdr_console_printf
@@ -139,6 +140,7 @@ static void scan_task(void *arg)
 	if (rc == 0) rc = esp_sdr_rx_set_lpf(0);
 	if (rc == 0) rc = esp_sdr_rx_set_gain(40);
 	if (rc == 0) rc = scan_init();
+	if (rc == 0) verdict_led_init();
 	if (rc != 0) P("cell_scan: start failed (%d)\n", rc);
 	else P("cell_scan: ready; crystal %ld ppb (%s). Commands: scan [band | from to], lock <MHz> [PCI], xtal [clear], "
 	       "selftest, diag <MHz>\n", (long)ppb, g_stored ? "stored" : "not measured yet");
