@@ -249,3 +249,38 @@ enum scan_imsi_event scan_imsi_event_for_nas(unsigned emm_type, unsigned identit
 		return SCAN_IMSI_OTHER;
 	}
 }
+
+/* Detection engine: one verdict per cell, worst finding first. */
+
+enum scan_cell_verdict scan_detect(const struct scan_signals *s)
+{
+	if (!s) return SCAN_CELL_CLEAN;
+	if (s->null_cipher) return SCAN_CELL_CIPHER_STRIPPED;
+	if (s->imsi_high) return SCAN_CELL_IDENTITY_ASKED;
+	if (scan_redirect_downgrade(s->redirect_rat)) return SCAN_CELL_REDIRECT;
+	if (s->downgrade) return SCAN_CELL_DOWNGRADE;
+	if (s->legacy_only) return SCAN_CELL_LEGACY_ONLY;
+	if (s->hint) return SCAN_CELL_HINT;
+	return SCAN_CELL_CLEAN;
+}
+
+const char *scan_cell_verdict_name(enum scan_cell_verdict v)
+{
+	switch (v) {
+	case SCAN_CELL_CIPHER_STRIPPED: return "cipher stripped";
+	case SCAN_CELL_IDENTITY_ASKED: return "identity asked";
+	case SCAN_CELL_REDIRECT: return "redirect";
+	case SCAN_CELL_DOWNGRADE: return "downgrade";
+	case SCAN_CELL_LEGACY_ONLY: return "legacy only";
+	case SCAN_CELL_HINT: return "hint";
+	default: return "clean";
+	}
+}
+
+enum scan_cell_verdict scan_detect_worst(const enum scan_cell_verdict *v, int n)
+{
+	enum scan_cell_verdict worst = SCAN_CELL_CLEAN;
+	for (int i = 0; i < n; i++)
+		if (v[i] > worst) worst = v[i];
+	return worst;
+}

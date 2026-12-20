@@ -79,8 +79,10 @@ follow someone else's handshake.
       `scan_verdict.c` (HIGH: identity after auth/after disconnect/disconnect after identity without
       auth; INFO: no auth within 50 messages), `scan_imsi_event_for_nas()`, host-tested; scan line
       ` | imsi request`, JSON `imsi_request`. The capture side is the PHY's (own-UE only today).
-- [ ] **Detection engine**: the small state machine that turns the above into one verdict per cell
-      ("clean", "downgrade", "cipher stripped", "identity asked") instead of log lines.
+- [x] **Detection engine**: the small state machine that turns the above into one verdict per cell
+      ("clean", "hint", "legacy only", "downgrade", "redirect", "identity asked", "cipher stripped") —
+      `scan_detect()` in `scan_verdict.c`, worst finding first; the LED colours, the scan summary line
+      and the per-cell JSON `verdict` are driven by it (host-tested).
 
 ## Later: our own UE (needs a lab)
 

@@ -58,10 +58,11 @@ ciphering). ` | redirect geran` / `"redirect":"geran"` is an RRCConnectionReleas
 GERAN/UTRA. ` | imsi request` / `"imsi_request":"high"` is a NAS Identity Request for IMSI/IMEI outside
 a valid attach sequence.
 
-The scan closes with `verdict: N cells, none X, legacy only Y, prefers legacy Z, flagged W`; the SuperMini's
-WS2812 RGB LED on GPIO48 (`VERDICT_LED_GPIO`, `-1` off) mirrors it: a fast rainbow at startup, red prefers
-legacy (or a stripped cipher), amber a soft hint, green clean, a 5 s blue pulse on a clean handshake, off no
-cells. If the board is another SuperMini batch with the LED elsewhere, set the pin.
+The scan closes with `verdict: N cells, clean C, hint H, legacy only L, downgrade D, redirect R,
+identity asked I, cipher stripped S (worst: <verdict>)` from the detection engine (`scan_detect()`, worst
+finding first); the SuperMini's WS2812 RGB LED on GPIO48 (`VERDICT_LED_GPIO`, `-1` off) mirrors it: a fast
+rainbow at startup, red for cipher stripped / identity asked / redirect / downgrade (or a stripped cipher
+handshake), amber for hint / legacy only, green clean, a 5 s blue pulse on a clean handshake, off no cells. If the board is another SuperMini batch with the LED elsewhere, set the pin.
 A very strong cell (for example one cabled to the board) also reaches the radio 16, 32 or 48 MHz away from its
 frequency, because the 16 MS/s capture folds them onto each other. The scanner re-checks every cell it finds with a
 40 MS/s capture, where such copies land elsewhere, and lists only the real one.

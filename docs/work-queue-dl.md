@@ -75,9 +75,13 @@ need a board or a lab bench to be believed, leave it `[ ]` with a note and stop.
       on a golden DL-DCCH dlInformationTransfer carrying `07 55 01` and a hand-built 24.301
       Authentication Request. Per-cell `imsi_verdict`; scan line ` | imsi request`, JSON
       `"imsi_request":"high"` / `"info"`. The capture side is the PHY's (own-UE only today).
-- [ ] **Detection engine**: the small state machine that turns the above into one verdict per cell
-      ("clean", "downgrade", "cipher stripped", "identity asked", "redirect") instead of log lines —
-      `scan_verdict.c`, host-tested, the LED colours and the scan summary line driven by it.
+- [x] **Detection engine**: one verdict per cell, worst finding first — `scan_detect()` in
+      `scan_verdict.c` (`enum scan_cell_verdict`: `cipher stripped` > `identity asked` > `redirect` >
+      `downgrade` > `legacy only` > `hint` > `clean`; `scan_cell_verdict_name()`, `scan_detect_worst()`,
+      `struct scan_signals`). The LED colours (`verdict_led_rgb` / `verdict_led_plan` /
+      `verdict_led_run` now take the verdict), the scan summary line (`verdict: N cells, clean C, hint H,
+      legacy only L, downgrade D, redirect R, identity asked I, cipher stripped S (worst: ...)`) and the
+      per-cell JSON `"verdict"` are driven by it. Host-tested (`tests/verdict_led_test.c`).
 
 ## 2. The SIB1 / MIB shapes still refused today
 

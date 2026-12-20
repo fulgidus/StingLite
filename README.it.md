@@ -67,12 +67,16 @@ IMEI fuori da una sequenza di attach valida (dopo auth, dopo una disconnessione,
 l'identità senza auth, o nessuna auth entro 50 messaggi) è ` | imsi request` / `"imsi_request":"high"`
 (o `"info"`).
 
-La scansione chiude con una riga di riepilogo, `verdict: N cells, none X, legacy only Y, prefers legacy Z,
-flagged W`, e il LED RGB WS2812 della SuperMini (GPIO48; `VERDICT_LED_GPIO`, `-1` lo spegne) mostra la
-stessa cosa a colpo d'occhio: un arcobaleno veloce all'avvio, poi rosso per prefers legacy (o per un
-handshake con cifratura tolta), ambra per un avviso soft o solo-legacy, verde per una scansione pulita,
-blu per cinque secondi quando è stato catturato un handshake pulito, spento se non ha sentito nessuna
-cella. Su molte schede un LED rosso semplice sta sullo stesso GPIO e si accende con i dati del RGB.
+La scansione chiude con una riga di riepilogo, `verdict: N cells, clean C, hint H, legacy only L,
+downgrade D, redirect R, identity asked I, cipher stripped S (worst: <verdict>)`, guidata dal motore di
+rilevamento (`scan_detect()` in `scan_verdict.c`): un verdetto per cella, il reperto peggiore per primo —
+`cipher stripped` > `identity asked` > `redirect` > `downgrade` > `legacy only` > `hint` > `clean` (il
+tag è anche nel JSON della cella come `"verdict"`). Il LED RGB WS2812 della SuperMini (GPIO48;
+`VERDICT_LED_GPIO`, `-1` lo spegne) mostra la stessa cosa a colpo d'occhio: un arcobaleno veloce
+all'avvio, poi rosso per cipher stripped / identity asked / redirect / downgrade (o per un handshake con
+cifratura tolta), ambra per hint o solo-legacy, verde per una scansione pulita, blu per cinque secondi
+quando è stato catturato un handshake pulito, spento se non ha sentito nessuna cella. Su molte schede un
+LED rosso semplice sta sullo stesso GPIO e si accende con i dati del RGB.
 
 Il decoder segue lo stile di `lte_phy` di upstream: le funzioni `esp_sdr_sib3_parse` / `sib5` / `sib6` / `sib7`
 in `components/lte_phy/system_info.c`, la lettura nella finestra SI in `components/phy10/phy10_si.c`, la lettura

@@ -37,10 +37,13 @@ enum verdict_handshake {
 	VERDICT_HS_NULL_CIPHER,
 };
 
-/* 0xRRGGBB the LED holds for a scan: red for prefers legacy or a null cipher, amber for legacy only or
- * a soft hint, blue for a clean handshake, green for a clean scan with cells, off for no cells.
- * Priority: null cipher > prefers legacy > soft hint / legacy only > clean handshake > clean scan. */
-uint32_t verdict_led_rgb(bool any_cell, bool flagged, bool pref_legacy, enum verdict_handshake hs);
+/* 0xRRGGBB the LED holds for a scan, from the detection engine's verdict (scan_verdict.h):
+ *   cipher_stripped / identity_asked / redirect / downgrade -> red
+ *   legacy_only / hint                                      -> amber
+ *   clean (with cells)                                      -> green (blue for a clean handshake pulse)
+ *   no cells                                                -> off
+ * A null cipher handshake (hs) is red too, a clean one is shown as the blue pulse. */
+uint32_t verdict_led_rgb(enum scan_cell_verdict v, bool any_cell, enum verdict_handshake hs);
 
 /* The animation shown by the firmware, one step at a time (a step is a colour and how long to keep it):
  *   startup    a fast rainbow sweep once (before the first scan)
@@ -61,7 +64,7 @@ struct verdict_step {
 struct verdict_step verdict_led_rainbow(int i);
 /* The steps after a scan: one verdict step, and, if a clean handshake was captured, the blue pulse with
  * its return to the verdict. Returns the number of steps (1 without the pulse, 2 with). */
-int verdict_led_plan(bool any_cell, bool flagged, bool pref_legacy, enum verdict_handshake hs,
+int verdict_led_plan(enum scan_cell_verdict v, bool any_cell, enum verdict_handshake hs,
 		     struct verdict_step out[2]);
 
 #if defined(ESP_PLATFORM)
@@ -71,5 +74,5 @@ void verdict_led_show(uint32_t rgb);
 /* Run the startup rainbow once (blocking about 1.4 s), then leave the LED off. */
 void verdict_led_startup(void);
 /* Show the steps of verdict_led_plan() (blocking the blue pulse when present). */
-void verdict_led_run(bool any_cell, bool flagged, bool pref_legacy, enum verdict_handshake hs);
+void verdict_led_run(enum scan_cell_verdict v, bool any_cell, enum verdict_handshake hs);
 #endif

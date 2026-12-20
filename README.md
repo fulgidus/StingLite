@@ -316,12 +316,16 @@ for the IMSI or IMEI outside a valid attach sequence (Rayhunter's chain: after a
 a disconnect after the identity without auth, or no auth within 50 messages) is ` | imsi request` /
 `"imsi_request":"high"` (or `"info"`).
 
-The scan ends with a summary line, `verdict: N cells, none X, legacy only Y, prefers legacy Z, flagged W`,
-and the SuperMini's onboard WS2812 RGB LED (GPIO48; `VERDICT_LED_GPIO`, `-1` disables it) shows the same
-at a glance: a fast rainbow sweep at startup, then red for prefers legacy (or a handshake captured with a
-stripped cipher), amber for any soft hint or legacy-only, green for a clean scan, blue for five seconds
-when a clean handshake was captured, off when no cell was heard. A plain red LED sits on the same GPIO on
-many boards and lights with the RGB data.
+The scan ends with a summary line, `verdict: N cells, clean C, hint H, legacy only L, downgrade D,
+redirect R, identity asked I, cipher stripped S (worst: <verdict>)`, driven by the detection engine
+(`scan_detect()` in `scan_verdict.c`): one verdict per cell, worst finding first — `cipher stripped` >
+`identity asked` > `redirect` > `downgrade` > `legacy only` > `hint` > `clean` (its tag is also in the
+cell's JSON as `"verdict"`). The SuperMini's onboard WS2812 RGB LED (GPIO48; `VERDICT_LED_GPIO`,
+`-1` disables it) shows the same at a glance: a fast rainbow sweep at startup, then red for any of
+cipher stripped / identity asked / redirect / downgrade (or a handshake captured with a stripped
+cipher), amber for hint or legacy only, green for a clean scan, blue for five seconds when a clean
+handshake was captured, off when no cell was heard. A plain red LED sits on the same GPIO on many
+boards and lights with the RGB data.
 
 The decoder is the upstream `lte_phy` style: the `esp_sdr_sib3_parse` / `sib5` / `sib6` / `sib7` functions in
 `components/lte_phy/system_info.c`, the SI-window read in `components/phy10/phy10_si.c`, the scanner read in

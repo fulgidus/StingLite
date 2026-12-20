@@ -5,12 +5,22 @@
 #include "scan_verdict.h"
 #include "verdict_led.h"
 
-uint32_t verdict_led_rgb(bool any_cell, bool flagged, bool pref_legacy, enum verdict_handshake hs)
+uint32_t verdict_led_rgb(enum scan_cell_verdict v, bool any_cell, enum verdict_handshake hs)
 {
 	if (hs == VERDICT_HS_NULL_CIPHER) return VERDICT_LED_RED;
 	if (!any_cell) return VERDICT_LED_OFF;
-	if (pref_legacy) return VERDICT_LED_RED;     /* legacy priority beats LTE */
-	if (flagged) return VERDICT_LED_AMBER;       /* soft hints (SIB1/SI/priority/identity) */
+	switch (v) {
+	case SCAN_CELL_CIPHER_STRIPPED:
+	case SCAN_CELL_IDENTITY_ASKED:
+	case SCAN_CELL_REDIRECT:
+	case SCAN_CELL_DOWNGRADE:
+		return VERDICT_LED_RED;
+	case SCAN_CELL_LEGACY_ONLY:
+	case SCAN_CELL_HINT:
+		return VERDICT_LED_AMBER;
+	default:
+		break;
+	}
 	if (hs == VERDICT_HS_CLEAN) return VERDICT_LED_BLUE;
 	return VERDICT_LED_GREEN;                    /* cells heard, nothing odd */
 }
@@ -38,10 +48,10 @@ struct verdict_step verdict_led_rainbow(int i)
 	return s;
 }
 
-int verdict_led_plan(bool any_cell, bool flagged, bool pref_legacy, enum verdict_handshake hs,
+int verdict_led_plan(enum scan_cell_verdict vv, bool any_cell, enum verdict_handshake hs,
 		     struct verdict_step out[2])
 {
-	const uint32_t v = verdict_led_rgb(any_cell, flagged, pref_legacy, hs);
+	const uint32_t v = verdict_led_rgb(vv, any_cell, hs);
 	out[0].rgb = v;
 	out[0].ms = 0; /* steady: until the next scan */
 	if (hs == VERDICT_HS_CLEAN) {
@@ -120,10 +130,10 @@ void verdict_led_startup(void)
 	verdict_led_show(VERDICT_LED_OFF);
 }
 
-void verdict_led_run(bool any_cell, bool flagged, bool pref_legacy, enum verdict_handshake hs)
+void verdict_led_run(enum scan_cell_verdict v, bool any_cell, enum verdict_handshake hs)
 {
 	struct verdict_step steps[2];
-	const int n = verdict_led_plan(any_cell, flagged, pref_legacy, hs, steps);
+	const int n = verdict_led_plan(v, any_cell, hs, steps);
 	for (int i = 0; i < n; i++) {
 		verdict_led_show(steps[i].rgb);
 		if (steps[i].ms) vTaskDelay(pdMS_TO_TICKS(steps[i].ms));
@@ -133,9 +143,9 @@ void verdict_led_run(bool any_cell, bool flagged, bool pref_legacy, enum verdict
 int verdict_led_init(void) { return 0; }
 void verdict_led_show(uint32_t rgb) { (void)rgb; }
 void verdict_led_startup(void) {}
-void verdict_led_run(bool any_cell, bool flagged, bool pref_legacy, enum verdict_handshake hs)
+void verdict_led_run(enum scan_cell_verdict v, bool any_cell, enum verdict_handshake hs)
 {
-	(void)any_cell; (void)flagged; (void)pref_legacy; (void)hs;
+	(void)v; (void)any_cell; (void)hs;
 }
 #endif
 #endif

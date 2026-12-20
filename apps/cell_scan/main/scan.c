@@ -451,6 +451,30 @@ void scan_lock(int32_t khz, int pci, int shifts)
 /* SIB1's band, or the frequency's (no SIB1, or SIB1's 64: a band above 64). */
 static int band_of(const struct cell *c) { return c->sib1 && c->si.band < 64 ? c->si.band : c->band; }
 
+/* The detection engine's inputs for one cell (scan_verdict.c, scan_detect). */
+static struct scan_signals cell_signals(const struct cell *c)
+{
+	const enum scan_downgrade dv = scan_downgrade_verdict(c->lte_prio_set, c->lte_prio, c->legacy_prio_set,
+							     c->legacy_prio);
+	const unsigned ida = scan_cell_identity_anomalies(c->khz, (unsigned)c->si.band, c->pci);
+	struct scan_signals sg = {
+		.hint = scan_cell_flagged(c->sib1 && scan_sib1_incomplete(c->si.n_sched),
+					  c->sib1 ? scan_sib1_anomalies(c->si.n_sched, c->si.nplmn, c->si.barred) : 0,
+					  c->sib1 ? scan_si_schedule_anomalies(c->si.n_sched, c->si.si_window_ms,
+									      c->si.sched_period_frames) : 0,
+					  c->sib1 && scan_si_unseen(c->si.sib_schedule_mask, c->sib_seen_mask) != 0,
+					  scan_priority_hints(c->lte_prio_set, c->lte_prio, c->legacy_prio_set,
+							      c->legacy_prio),
+					  ida),
+		.legacy_only = dv == SCAN_DOWNGRADE_LEGACY_ONLY,
+		.downgrade = dv == SCAN_DOWNGRADE_PREFERS_LEGACY,
+		.redirect_rat = c->redirect_rat,
+		.imsi_high = c->imsi_verdict == SCAN_IMSI_HIGH,
+		.null_cipher = c->null_cipher,
+	};
+	return sg;
+}
+
 static void plmns(const struct cell *c, char *s, size_t size)
 {
 	size_t at = 0;
@@ -636,34 +660,32 @@ void scan_print(const struct cell *c, int n)
 			if (ph & SCAN_PRIO_HINT_LEGACY_ZERO) P(",\"legacy_prio_zero\":true");
 			if (ph & SCAN_PRIO_HINT_LTE_ZERO) P(",\"lte_prio_zero\":true");
 		}
+		{
+			const struct scan_signals sg = cell_signals(x);
+			const enum scan_cell_verdict cv = scan_detect(&sg);
+			if (cv != SCAN_CELL_CLEAN) P(",\"verdict\":\"%s\"", scan_cell_verdict_name(cv));
+		}
 		P("}\n");
 	}
-	/* the scan summary: how many cells, how many verdicts of each kind, how many flagged (hints) —
-	 * the pocket LED (verdict_led.c) shows the same picture without a console. */
-	int n_none = 0, n_legacy = 0, n_pref = 0, n_flag = 0;
-	for (int i = 0; i < n; i++) {
-		const struct cell *x = base + i;
-		const enum scan_downgrade v = scan_downgrade_verdict(x->lte_prio_set, x->lte_prio,
-								    x->legacy_prio_set, x->legacy_prio);
-		if (v == SCAN_DOWNGRADE_PREFERS_LEGACY) n_pref++;
-		else if (v == SCAN_DOWNGRADE_LEGACY_ONLY) n_legacy++;
-		else n_none++;
-		const unsigned ida = scan_cell_identity_anomalies(x->khz, (unsigned)x->si.band, x->pci);
-		if (scan_cell_flagged(x->sib1 && scan_sib1_incomplete(x->si.n_sched),
-				      x->sib1 ? scan_sib1_anomalies(x->si.n_sched, x->si.nplmn, x->si.barred) : 0,
-				      x->sib1 ? scan_si_schedule_anomalies(x->si.n_sched, x->si.si_window_ms,
-									   x->si.sched_period_frames) : 0,
-				      x->sib1 && scan_si_unseen(x->si.sib_schedule_mask, x->sib_seen_mask) != 0,
-				      scan_priority_hints(x->lte_prio_set, x->lte_prio, x->legacy_prio_set,
-							  x->legacy_prio),
-				      ida))
-			n_flag++;
-	}
-	P("verdict: %d cells, none %d, legacy only %d, prefers legacy %d, flagged %d\n", n, n_none, n_legacy,
-	  n_pref, n_flag);
+	/* the scan summary: one detection-engine verdict per cell (scan_verdict.c, scan_detect), the count
+	 * of each kind and the worst one — the pocket LED (verdict_led.c) shows the same picture without a
+	 * console. */
+	enum scan_cell_verdict cvs[SCAN_CELLS_MAX];
+	int count[SCAN_CELL_VERDICTS] = {0};
 	bool null_cipher = false;
-	for (int i = 0; i < n; i++) null_cipher = null_cipher || base[i].null_cipher;
-	verdict_led_run(n > 0, n_flag > 0, n_pref > 0, null_cipher ? VERDICT_HS_NULL_CIPHER : VERDICT_HS_NONE);
+	for (int i = 0; i < n && i < SCAN_CELLS_MAX; i++) {
+		const struct scan_signals sg = cell_signals(base + i);
+		cvs[i] = scan_detect(&sg);
+		count[cvs[i]]++;
+		null_cipher = null_cipher || base[i].null_cipher;
+	}
+	const enum scan_cell_verdict worst = n > 0 ? scan_detect_worst(cvs, n < SCAN_CELLS_MAX ? n : SCAN_CELLS_MAX)
+						   : SCAN_CELL_CLEAN;
+	P("verdict: %d cells, clean %d, hint %d, legacy only %d, downgrade %d, redirect %d, "
+	  "identity asked %d, cipher stripped %d (worst: %s)\n", n, count[SCAN_CELL_CLEAN], count[SCAN_CELL_HINT],
+	  count[SCAN_CELL_LEGACY_ONLY], count[SCAN_CELL_DOWNGRADE], count[SCAN_CELL_REDIRECT],
+	  count[SCAN_CELL_IDENTITY_ASKED], count[SCAN_CELL_CIPHER_STRIPPED], scan_cell_verdict_name(worst));
+	verdict_led_run(worst, n > 0, null_cipher ? VERDICT_HS_NULL_CIPHER : VERDICT_HS_NONE);
 }
 
 void scan_selftest(void)
