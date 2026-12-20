@@ -58,6 +58,7 @@ int sib1_cell(const uint8_t *b, int size, struct sib1_info *out)
 	/* schedulingInfoList: 1..32 SI messages; each announces up to 32 SIBs by their sib-Type value (4-bit, or
 	 * 6-bit with the extension flag). One bit per announced sib-Type into sib_schedule_mask. */
 	const int n_sched = (int)bits(b, size, &pos, 5, &bad) + 1;
+	out->n_sched = (unsigned)n_sched;
 	for (int k = 0; k < n_sched && !bad; k++) {
 		const unsigned period = bits(b, size, &pos, 3, &bad); /* si-Periodicity */
 		if (k == 0 && period <= 6) out->si_period_frames = 8U << period;

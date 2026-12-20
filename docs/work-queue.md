@@ -11,9 +11,10 @@ must not be weakened to make a feature pass; docs (`docs/roadmap.md`, `README.md
 `README.it.md`) updated in the same commit when behaviour changes. If the working tree is dirty from an
 earlier run, finish and commit that first.
 
-- [ ] **Incomplete SIB1** (`incomplete_sib`, Rayhunter parity): `sib1_info` keeps the number of
-      `schedulingInfoList` entries; a SIB1 with fewer than 2 is flagged (`scan_verdict` or a new
-      `sib_anomaly` bit). Host test with a golden SIB1 vector that has one entry.
+- [x] **Incomplete SIB1** (`incomplete_sib`, Rayhunter parity): `sib1_info` keeps the number of
+      `schedulingInfoList` entries (`n_sched`); a SIB1 with fewer than 2 is flagged via
+      `scan_sib1_incomplete()` in `scan_verdict.c`. Host test on two SIB1 golden vectors
+      (`tests/sib1_incomplete_test.c`).
 - [ ] **SIB1 anomalies**: multiple PLMNs in a single-SIB1 cell (more than 1 entry in plmn list);
       `barred` set while full SI is broadcast. Flag from `struct sib1_info`, one host test per rule.
 - [ ] **SI schedule oddities**: announced SIB types vs `si_period_frames`/`si_window_ms` ranges;

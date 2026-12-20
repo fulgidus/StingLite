@@ -461,6 +461,11 @@ void scan_print(const struct cell *c, int n)
 				 scan_downgrade_name(scan_downgrade_verdict(c->lte_prio_set, c->lte_prio,
 									      c->legacy_prio_set, c->legacy_prio)));
 		}
+		/* Rayhunter's incomplete_sib: a SIB1 with a one-entry schedulingInfoList reads as incomplete. */
+		if (c->sib1 && scan_sib1_incomplete(c->si.n_sched)) {
+			size_t at = strlen(details);
+			snprintf(details + at, sizeof(details) - at, " | sib1 incomplete");
+		}
 		char width[24] = "-";
 		if (c->nprb) snprintf(width, sizeof(width), "%g MHz", c->nprb == 6 ? 1.4 : c->nprb / 5.0);
 		P("%6ld.%ld %4d  %3d  %-4s  %-7s %5s  %21.1f  %8.1f  %s\n", (long)(c->khz / 1000),
@@ -483,6 +488,7 @@ void scan_print(const struct cell *c, int n)
 			       (long)x->ppb);
 		if (x->sib1) P(",\"plmn\":[%s],\"tac\":%u,\"cell_id\":%u,\"barred\":%s", p, x->si.tac, x->si.cell_id,
 			       x->si.barred ? "true" : "false");
+		if (x->sib1 && scan_sib1_incomplete(x->si.n_sched)) P(",\"sib1_incomplete\":true");
 		if (x->lte_prio_set) P(",\"lte_prio\":%u", x->lte_prio);
 		if (x->legacy_prio_set) P(",\"legacy_prio\":%u", x->legacy_prio);
 		if (x->lte_prio_set || x->legacy_prio_set)

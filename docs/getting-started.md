@@ -39,9 +39,12 @@ signal (dB, relative to this board's input) and SNR. For 10 MHz cells with 2 por
 SIB1: its operators (PLMN, MCC/MNC), area code (TAC) and 28-bit cell identity, followed by the cell reselection
 priorities the cell broadcasts (`prio lte <n> legacy <n> (<verdict>)`: `prefers legacy` when a legacy 3G/2G
 neighbour is given a higher priority than the best LTE one, `legacy only` when only legacy neighbours are
-advertised, `none` otherwise). Other widths say `details: 10 MHz cells only for now`. TDD cells are listed as
+advertised, `none` otherwise). A SIB1 with a single entry in `schedulingInfoList` adds ` | sib1 incomplete`:
+an informational hint (Rayhunter's `incomplete_sib`), not a standard violation — 36.331 allows one entry.
+Other widths say `details: 10 MHz cells only for now`. TDD cells are listed as
 not supported; extended-CP cells (rare) may be missed. Every cell also gets one `JSON` line, with
-`lte_prio`, `legacy_prio` and `downgrade` when the priorities were decoded.
+`lte_prio`, `legacy_prio` and `downgrade` when the priorities were decoded, and `sib1_incomplete` when the
+hint applies.
 A very strong cell (for example one cabled to the board) also reaches the radio 16, 32 or 48 MHz away from its
 frequency, because the 16 MS/s capture folds them onto each other. The scanner re-checks every cell it finds with a
 40 MS/s capture, where such copies land elsewhere, and lists only the real one.

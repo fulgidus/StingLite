@@ -61,15 +61,22 @@ SIB1 = {'cellAccessRelatedInfo': {'plmn-IdentityList': [{'plmn-Identity': {'mcc'
         'si-WindowLength': 'ms1', 'systemInfoValueTag': 0}
 
 
-def sib1_wrapped() -> str:
+def sib1_wrapped(value=None) -> str:
     """SIB1 carries the 2-bit BCCH-DL-SCH wrapper with c1 = systemInformationBlockType1 (01)."""
-    pdu = SPEC.encode('SystemInformationBlockType1', SIB1)
+    pdu = SPEC.encode('SystemInformationBlockType1', SIB1 if value is None else value)
     bits = '01' + ''.join(f'{b:08b}' for b in pdu)
     bits += '0' * ((8 - len(bits) % 8) % 8)
     return ''.join(f'{int(bits[i:i + 8], 2):02x}' for i in range(0, len(bits), 8))
+
+
+# SIB1 with two scheduling entries: the "not incomplete" side of tests/sib1_incomplete_test.c.
+SIB1_TWO_SI = dict(SIB1, schedulingInfoList=[
+    {'si-Periodicity': 'rf8', 'sib-MappingInfo': ['sibType3']},
+    {'si-Periodicity': 'rf16', 'sib-MappingInfo': ['sibType5']}])
 
 
 if __name__ == '__main__':
     for kind, value, prio in CASES:
         print(f'("{kind}", "{encode(kind, value)}", {prio}),')
     print('sib1', sib1_wrapped())
+    print('sib1_two_si', sib1_wrapped(SIB1_TWO_SI))

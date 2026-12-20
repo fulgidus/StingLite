@@ -18,3 +18,8 @@ const char *scan_downgrade_name(enum scan_downgrade v)
 	default: return "none";
 	}
 }
+
+bool scan_sib1_incomplete(unsigned n_sched)
+{
+	return n_sched < 2;
+}

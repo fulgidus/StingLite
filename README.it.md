@@ -40,6 +40,10 @@ Il tag tra parentesi è il verdetto: `prefers legacy` quando la priorità legacy
 `none` altrimenti. La regola è una funzione sola, `scan_verdict.c`, testata sull'host.
 Ogni cella ha anche una riga JSON con `"lte_prio"`, `"legacy_prio"` e `"downgrade"`.
 
+Viene anche segnalato un SIB1 con una sola voce in `schedulingInfoList` (l'euristica `incomplete_sib` di
+Rayhunter: una cella vera di solito annuncia più messaggi SI): ` | sib1 incomplete` sulla riga della scan e
+`"sib1_incomplete":true` nel JSON.
+
 Il decoder segue lo stile di `lte_phy` di upstream: le funzioni `esp_sdr_sib3_parse` / `sib5` / `sib6` / `sib7`
 in `components/lte_phy/system_info.c`, la lettura nella finestra SI in `components/phy10/phy10_si.c`, la lettura
 dello scanner in `apps/cell_scan/main/scan.c`, e la maschera di schedulazione dal `schedulingInfoList` di SIB1 in

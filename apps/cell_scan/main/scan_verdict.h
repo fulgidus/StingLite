@@ -23,4 +23,10 @@ enum scan_downgrade scan_downgrade_verdict(bool lte_prio_set, unsigned lte_prio,
 /* Short machine-readable tag for JSON and logs ("none", "legacy only", "prefers legacy"). */
 const char *scan_downgrade_name(enum scan_downgrade v);
 
+/* SIB1-level heuristic (Rayhunter's incomplete_sib): a SIB1 whose schedulingInfoList has fewer than two
+ * entries is flagged as "incomplete" (a real eNB normally announces several SI messages; a rogue one
+ * often only announces SIB1 or one message). This is an informational hint, not a standard violation:
+ * 36.331 allows 1..32 entries. Host-buildable, pure function of the decoded SIB1. */
+bool scan_sib1_incomplete(unsigned n_sched);
+
 #endif

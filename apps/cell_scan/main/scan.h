@@ -17,6 +17,7 @@ struct sib1_info {
 	bool barred, tdd;
 	/* one bit per sib-Type announced in SIB1's schedulingInfoList (sib-Type value, 3 SIB3 ... 7 SIB7) */
 	uint64_t sib_schedule_mask;
+	unsigned n_sched;		/* number of schedulingInfoList entries (SI messages) */
 	unsigned si_period_frames;	/* first schedulingInfoList si-Periodicity, in radio frames */
 	unsigned si_window_ms;		/* si-WindowLength, ms */
 };

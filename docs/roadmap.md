@@ -17,13 +17,15 @@ Marks: `[x]` done, `[ ]` to do, `[~]` needs a lab bench.
 - [x] 2G-downgrade verdict on the scan line and in the JSON: `prefers legacy` (legacy > LTE),
       `legacy only` (legacy advertised, no LTE priority) — `scan_verdict.c`, host-tested.
 - [x] Host golden-vector tests, run in CI (`make -C tests test`).
+- [x] **Incomplete SIB1** (Rayhunter `incomplete_sib`): `schedulingInfoList` with fewer than 2 entries
+      flagged (`n_sched` in `sib1_info`; `scan_sib1_incomplete()` in `scan_verdict.c`; ` | sib1
+      incomplete` on the scan line, `"sib1_incomplete":true` in JSON) — host-tested on two SIB1
+      golden vectors (`tests/sib1_incomplete_test.c`).
 
 ## Now: more detectors from the broadcast alone (no connection, no SIM)
 
 Passive, nothing beyond what the scanner already hears.
 
-- [ ] **Incomplete SIB1** (Rayhunter `incomplete_sib`): `schedulingInfoList` with fewer than 2 entries is
-      malformed. We parse it already; keep the entry count in `sib1_info` and raise the flag.
 - [ ] **SIB1 anomalies**: a TAC that belongs to another area; more than one network in the PLMN list;
       `barred` set while broadcasting full SI.
 - [ ] **SI schedule oddities**: `si-Periodicity`/`si-WindowLength` inconsistent with the announced SIB

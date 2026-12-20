@@ -294,6 +294,10 @@ one (the 2G-downgrade indicator), `legacy only` when legacy neighbours are adver
 `none` otherwise. The rule is one function, `scan_verdict.c`, unit-tested on the host.
 Each cell also gets a JSON line with `"lte_prio"`, `"legacy_prio"` and `"downgrade"`.
 
+A SIB1 whose `schedulingInfoList` has a single entry is flagged too (Rayhunter's `incomplete_sib` hint:
+a real cell normally announces several SI messages): ` | sib1 incomplete` on the scan line and
+`"sib1_incomplete":true` in the JSON.
+
 The decoder is the upstream `lte_phy` style: the `esp_sdr_sib3_parse` / `sib5` / `sib6` / `sib7` functions in
 `components/lte_phy/system_info.c`, the SI-window read in `components/phy10/phy10_si.c`, the scanner read in
 `apps/cell_scan/main/scan.c`, and the schedule mask from SIB1's `schedulingInfoList` in `apps/cell_scan/main/sib1.c`.
