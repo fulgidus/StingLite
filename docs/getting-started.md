@@ -44,11 +44,13 @@ an informational hint (Rayhunter's `incomplete_sib`), not a standard violation �
 Two more SIB1 hints: ` | multi-plmn` (more than one PLMN in the same SIB1) and ` | barred with SI` (a barred
 cell that still schedules SI). The SI schedule is checked too: ` | si window overlaps` (a window that
 spills past its period) and ` | announced SIB unseen` (a SIB announced in SIB1 but not decoded during the
-SI window sweep). Other widths say `details: 10 MHz cells only for now` — the SIB1 parser now takes a
+SI window sweep). Other widths say `details: 10 MHz cells only for now` — the SIB1 parser takes a
 wide (15/20 MHz) payload (up to `SCAN_SIB1_MAX_BYTES` = 320 bytes, golden vectors in
-`tests/sib1_wide_test.c`), but the capture path is still the 10 MHz one. TDD cells are listed as
+`tests/sib1_wide_test.c`), but the capture path is still the 10 MHz one. A 1- or 4-port cell says
+`details: 2-port cells only for now`; the reason decision is `scan_mib_accept()` (`tests/mib_accept_test.c`),
+so an out-of-reach cell is named instead of reading `no SIB1 (weak?)`. TDD cells are listed as
 not supported, with the SIB1's `tdd-Config` (sa/ssp) shown when decoded (`tests/sib1_tdd_test.c`);
-extended-CP cells (rare) may be missed. Every cell also gets one `JSON` line, with
+extended-CP cells (rare) are named `extended CP: not supported`. Every cell also gets one `JSON` line, with
 `lte_prio`, `legacy_prio` and `downgrade` when the priorities were decoded; `sib1_incomplete`,
 `sib1_multi_plmn`, `sib1_barred_si`, `si_window_overlap` and `si_unseen` when the hints apply.
 Soft priority hints: ` | legacy prio 0` (a legacy priority of 0) and ` | lte prio 0 with legacy` (LTE

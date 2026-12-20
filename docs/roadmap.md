@@ -108,10 +108,10 @@ Not ours to drive, but a few items are on the path to a working detector. Ranked
 | SIB1 details for 15 / 20 MHz cells | **yes, first** | Italian cells are 10/15/20 MHz: without SIB1 on 15/20 the detector sees no priorities there. Today `scan.c` reads SIB1 only for `nprb == 50 && ports == 2`; `esp_sdr_si_from_capture` is 50-PRB hard-wired (`NCRS`), `lte20` has no SIB parser. Parser + buffer done (`SCAN_SIB1_MAX_BYTES` 320, wide SIB1 golden vectors, `tests/sib1_wide_test.c`); the capture part needs a wide cell |
 | Weak cells: MIB over several frames | **done** | low SNR (trains, indoors) gave `no MIB (weak?)`; two agreeing frames now confirm the MIB (`scan_mib_combine()`) |
 | TDD cells (B38/41 in Italy) | medium | TDD is only named today; the SIB1 `tdd-Config` is parsed now (sa/ssp, `tests/sib1_tdd_test.c`); the TDD capture path needs a TDD cell |
-| SIB1 for 1 / 4-port cells | medium | 4-port MIMO cells exist; the MIB path is 2-port only (the accept decision is host-testable) |
-| SIB1 details for 5 / 3 / 1.4 MHz | low | same path as 15/20 once the PRB loop is general (parser part host-testable) |
+| SIB1 for 1 / 4-port cells | medium | 4-port MIMO cells exist; the MIB path is 2-port only. The accept decision is done (`scan_mib_accept()`, `tests/mib_accept_test.c`: a 4-port cell is named `2-port cells only for now`); the 4-port CRS capture is the PHY's |
+| SIB1 details for 5 / 3 / 1.4 MHz | low | same path as 15/20; the width decision is in `scan_mib_accept()` (named `10 MHz cells only for now`), the PRB loop still needs generalising |
 | Faster full scan | low | about 3000 points; UX only, not detection |
-| Extended CP cells | low | rare; accepted in the host-testable decision, the PHY path stays out |
+| Extended CP cells | low | rare; `scan_mib_accept()` names them (`extended CP: not supported`, `tests/mib_accept_test.c`), the PHY path stays out |
 | More bands | **not ours** | the S3 radio stops at 1.84–2.69 GHz (B1, 3, 7, 30, …); bands 8/20/28 — the Italian coverage layer — need another board |
 | The "Connecting" table (20 MHz DNS/sockets, longer links, IPv6, …) | **not ours** | lab modem work, does not touch the detector |
 

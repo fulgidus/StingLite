@@ -103,17 +103,19 @@ PHY's job; the parser must accept the shape and the scanner must not skip the ce
       vector from the ASN.1 (band 38, sa1/ssp7) in `scripts/gen_sib_vectors.py` (`sib1_tdd`) and
       `tests/sib1_tdd_test.c` (plus an FDD SIB1 with no tdd-Config). The scan line keeps naming TDD
       cells (`TDD: not supported (sa1 ssp7)` when decoded) until the PHY path exists.
-- [ ] **4-port cells**: the MIB `antennaPorts` is 1, 2 or 4; `read_mib()` keeps a MIB only when
-      `mib.nprb == 50 && mib.ports == 2` for details and `scan.c` shows `details: 2-port cells only for
-      now`. The host-testable part: `scan_mib_accept(nprb, ports)` (which widths/ports the scanner can
-      get details for) so a 4-port cell is *named* with the right reason (not "no SIB1 (weak?)"), plus
-      a host test.
-- [ ] **1.4 / 3 / 5 MHz cells**: the MIB `nprb` can be 6, 15, 25 too; the scan skips them with
-      `details: 10 MHz cells only for now`. Host-testable part: `scan_mib_accept()` above and the
-      SIB1 parser on a 1.4 MHz-sized payload (same ASN.1, smaller SI window); golden vector + test.
-- [ ] **Extended CP cells**: `layout == CS_FDD_EXT` is named but nothing more; the SIB1 parse does not
-      depend on the CP length. Host-testable part: accept the extended-CP cell in the same decision
-      function (not "no SIB1 (weak?)"), host test.
+- [x] **4-port cells**: the MIB `antennaPorts` is 1, 2 or 4; `read_mib()` keeps a MIB only when
+      `mib.nprb == 50 && mib.ports == 2` for details. Done: `scan_mib_accept(nprb, ports, layout)` in
+      `scan_verdict.c` returns the reason (`SCAN_DETAILS_PORTS` for 1 or 4 ports) and `scan_details_text()`
+      the scan line's sentence (`details: 2-port cells only for now`), so a 4-port cell is *named* with
+      the right reason; `tests/mib_accept_test.c` covers 4/1 port and the precedence. The 4-port CRS
+      capture stays the PHY's.
+- [x] **1.4 / 3 / 5 MHz cells**: the MIB `nprb` can be 6, 15, 25 too. The same `scan_mib_accept()` names
+      them (`SCAN_DETAILS_WIDTH` -> `details: 10 MHz cells only for now`); the SIB1 ASN.1 does not depend
+      on the width (the golden `sib1` vector already parses at any nprb; the width is in the MIB), tested
+      in `tests/mib_accept_test.c` for nprb 6/15/25/75/100.
+- [x] **Extended CP cells**: `layout == CS_FDD_EXT` is named but nothing more; the SIB1 parse does not
+      depend on the CP length. Now in the same decision function (`SCAN_DETAILS_EXT_CP` -> `extended CP:
+      not supported`; a TDD layout outranks it), `tests/mib_accept_test.c`.
 
 ## Not host-testable (needs a board or a lab bench — do not start unprompted)
 

@@ -490,27 +490,21 @@ void scan_print(const struct cell *c, int n)
 	P("\n   MHz   band  PCI  type  width   ports  signal (dB, relative)  SNR (dB)  details\n");
 	for (int i = 0; i < n; i++, c++) {
 		char details[256] = "";
-		if (c->layout >= CS_TDD_NORMAL) {
+		const enum scan_details_reason why = scan_mib_accept(c->nprb, c->ports, c->layout);
+		if (why == SCAN_DETAILS_TDD) {
 			/* TDD-Config from SIB1 (sa0..sa6, ssp0..ssp8), when decoded; the PHY path stays out. */
 			if (c->sib1 && c->si.tdd && c->si.tdd_sa >= 0)
 				snprintf(details, sizeof(details), "TDD: not supported (sa%d ssp%d)", c->si.tdd_sa,
 					 c->si.tdd_ssp);
 			else
 				snprintf(details, sizeof(details), "TDD: not supported");
-		}
-		else if (c->layout == CS_FDD_EXT) snprintf(details, sizeof(details), "extended CP: not supported");
-		else if (!c->nprb) snprintf(details, sizeof(details), "no MIB (weak?)");
-		else if (c->sib1) {
+		} else if (c->sib1) {
 			char p[64];
 			plmns(c, p, sizeof(p));
 			snprintf(details, sizeof(details), "PLMN %s TAC %u cell %u%s", p, c->si.tac, c->si.cell_id,
 				 c->si.barred ? " barred" : "");
-		} else if (c->nprb != 50) {
-			snprintf(details, sizeof(details), "details: 10 MHz cells only for now");
-		} else if (c->ports != 2) {
-			snprintf(details, sizeof(details), "details: 2-port cells only for now");
 		} else {
-			snprintf(details, sizeof(details), "no SIB1 (weak?)");
+			snprintf(details, sizeof(details), "%s", scan_details_text(why));
 		}
 		/* cellReselectionPriority of the broadcast SIBs, when decoded (36.331): both numbers and the verdict
 		 * (scan_verdict.c) — a higher legacy than LTE priority is the 2G-downgrade indicator. */

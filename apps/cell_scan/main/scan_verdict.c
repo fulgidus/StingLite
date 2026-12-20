@@ -284,3 +284,26 @@ enum scan_cell_verdict scan_detect_worst(const enum scan_cell_verdict *v, int n)
 		if (v[i] > worst) worst = v[i];
 	return worst;
 }
+
+enum scan_details_reason scan_mib_accept(int nprb, int ports, enum cs_layout layout)
+{
+	if (layout == CS_TDD_NORMAL || layout == CS_TDD_EXT) return SCAN_DETAILS_TDD;
+	if (layout == CS_FDD_EXT) return SCAN_DETAILS_EXT_CP;
+	if (nprb <= 0) return SCAN_DETAILS_NO_MIB;
+	if (nprb != 50) return SCAN_DETAILS_WIDTH;
+	if (ports != 2) return SCAN_DETAILS_PORTS;
+	return SCAN_DETAILS_OK;
+}
+
+const char *scan_details_text(enum scan_details_reason r)
+{
+	switch (r) {
+	case SCAN_DETAILS_TDD: return "TDD: not supported";
+	case SCAN_DETAILS_EXT_CP: return "extended CP: not supported";
+	case SCAN_DETAILS_NO_MIB: return "no MIB (weak?)";
+	case SCAN_DETAILS_WIDTH: return "details: 10 MHz cells only for now";
+	case SCAN_DETAILS_PORTS: return "details: 2-port cells only for now";
+	case SCAN_DETAILS_OK: return "no SIB1 (weak?)";
+	}
+	return "no SIB1 (weak?)";
+}

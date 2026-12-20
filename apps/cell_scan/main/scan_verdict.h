@@ -10,6 +10,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "cell_search.h" /* enum cs_layout */
+
 enum scan_downgrade {
 	SCAN_DOWNGRADE_NONE = 0,	/* nothing to say: no priority, or legacy does not beat LTE */
 	SCAN_DOWNGRADE_LEGACY_ONLY,	/* legacy neighbours advertised, no LTE priority */
@@ -223,5 +225,31 @@ enum scan_cell_verdict scan_detect(const struct scan_signals *s);
 const char *scan_cell_verdict_name(enum scan_cell_verdict v);
 /* The worst verdict among n cells (any_cell false: no cell -> SCAN_CELL_CLEAN and *any_cell false). */
 enum scan_cell_verdict scan_detect_worst(const enum scan_cell_verdict *v, int n);
+
+/* Which MIB shapes the scanner can get details (SIB1, PLMN, priorities) for. One decision function so a
+ * cell that is out of reach is *named* with its reason instead of looking like "no SIB1 (weak?)".
+ *   OK      50 PRB (10 MHz), 2 antenna ports, normal CP, FDD — the PHY path built for it
+ *   NO_MIB  nprb 0 (no MIB decoded)
+ *   TDD     tdd layout (the PHY path is FDD)
+ *   EXT_CP  extended CP (the PHY path is normal CP)
+ *   WIDTH   nprb != 50 (1.4 / 3 / 5 / 15 / 20 MHz)
+ *   PORTS   antenna ports != 2 (1 or 4)
+ * Precedence follows the scan line's historical order: layout, then no MIB, then width, then ports. */
+enum scan_details_reason {
+	SCAN_DETAILS_OK = 0,
+	SCAN_DETAILS_TDD,
+	SCAN_DETAILS_EXT_CP,
+	SCAN_DETAILS_NO_MIB,
+	SCAN_DETAILS_WIDTH,
+	SCAN_DETAILS_PORTS,
+};
+enum scan_details_reason scan_mib_accept(int nprb, int ports, enum cs_layout layout);
+/* The sentence the scan line prints for a refused cell (NULL when OK). */
+const char *scan_details_text(enum scan_details_reason r);
+/* Details reachable with this MIB? true only for SCAN_DETAILS_OK. */
+static inline bool scan_mib_ok(int nprb, int ports, enum cs_layout layout)
+{
+	return scan_mib_accept(nprb, ports, layout) == SCAN_DETAILS_OK;
+}
 
 #endif
