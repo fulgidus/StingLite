@@ -1,0 +1,6 @@
+# host test binaries built by tests/Makefile (make -C tests); `make -C tests clean` removes them
+sib_golden
+sib1_golden
+sib1_app_golden
+scan_verdict_test
+sib1_incomplete_test
