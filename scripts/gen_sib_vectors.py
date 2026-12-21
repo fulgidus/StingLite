@@ -83,6 +83,49 @@ CASES = [
                         'q-RxLevMin': 10, 'threshX-High': 4, 'threshX-Low': 2}}]}, 6),
 ]
 
+def _fill(node):
+    """Smallest valid value for an asn1tools compiled type (all OPTIONAL fields absent)."""
+    cn = type(node).__name__
+    if cn == 'Sequence':
+        return {m.name: _fill(m) for m in node.root_members if not m.optional}
+    if cn == 'Choice':
+        names = list(node.root_name_to_index.keys())
+        return (names[0], _fill(node.root_index_to_member[0]))
+    if cn == 'Enumerated':
+        return node.root_index_to_data[0]
+    if cn == 'Integer':
+        return 0 if node.minimum is None else max(node.minimum, 0)
+    if cn == 'Boolean':
+        return False
+    if cn == 'BitString':
+        return (b'\x00', node.size if getattr(node, 'size', None) else 8)
+    if cn == 'OctetString':
+        return b'\x00' * (node.size if getattr(node, 'size', None) else 8)
+    if cn == 'SequenceOf':
+        return [_fill(node.element_type)]
+    if cn == 'Null':
+        return None
+    raise NotImplementedError((cn, getattr(node, 'name', None)))
+
+
+def _bundle(entries):
+    msg = {'criticalExtensions': ('systemInformation-r8', {'sib-TypeAndInfo': entries})}
+    return wrap(SPEC.encode('SystemInformation', msg))
+
+
+def sib2_sib3_bundle() -> str:
+    """A real cell's entry-0 SI message: SIB2 followed by SIB3 (priority 4) in the same sib-TypeAndInfo
+    (field capture, KuriGohan). The SIB2 carries ac-BarringInfo and preamblesGroupAConfig like a live cell."""
+    sib2 = _fill(SPEC.types['SystemInformationBlockType2']._type)
+    sib2['ac-BarringInfo'] = {'ac-BarringForEmergency': False}
+    sib2['radioResourceConfigCommon']['rach-ConfigCommon']['preambleInfo']['preamblesGroupAConfig'] = {
+        'sizeOfRA-PreamblesGroupA': 'n4', 'messageSizeGroupA': 'b56',
+        'messagePowerOffsetGroupB': 'minusinfinity'}
+    sib3 = _fill(SPEC.types['SystemInformationBlockType3']._type)
+    sib3['cellReselectionServingFreqInfo']['cellReselectionPriority'] = 4
+    return _bundle([('sib2', sib2), ('sib3', sib3)])
+
+
 SIB1 = {'cellAccessRelatedInfo': {'plmn-IdentityList': [{'plmn-Identity': {'mcc': [2, 2, 2], 'mnc': [0, 1]},
                                                     'cellReservedForOperatorUse': 'notReserved'}],
                                  'trackingAreaCode': (b'\x10\xe1', 16), 'cellIdentity': (b'\x00\x00\x00\x01', 28),
@@ -109,4 +152,5 @@ if __name__ == '__main__':
             kind, value, prio = case
             name = kind
         print(f'("{name}", "{encode(kind, value)}", {prio}),')
+    print('sib2_sib3_bundle', sib2_sib3_bundle())
     print('sib1', sib1_wrapped())

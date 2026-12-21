@@ -68,6 +68,34 @@ int main(void)
 		       v->kind, ok ? "ok  " : "FAIL", rc, (int)p.present, p.priority, v->priority);
 		if (!ok) fail++;
 	}
+	/* The whole message: a real cell's entry 0 carries SIB2 + SIB3 in the same sib-TypeAndInfo list
+	 * (field capture, KuriGohan), so a reader that only looks at the first entry misses SIB3. */
+	{
+		static const char *hex = "00810200000000000000000f0000000000003f3f800400000000800411800000";
+		uint8_t buf[256];
+		int n = hex_to_bytes(hex, buf, sizeof(buf));
+		struct esp_sdr_si_priority si = {0};
+		int rc = esp_sdr_si_scan(buf, (size_t)n, &si);
+		bool ok = rc == 0 && si.lte_set && si.lte == 4 && !si.legacy_set &&
+			  (si.seen_mask & ((1ULL << 2) | (1ULL << 3))) == ((1ULL << 2) | (1ULL << 3));
+		printf("si_scan bundle %s rc=%d lte=%d(%d) legacy=%d(%d) mask=%llx\n", ok ? "ok  " : "FAIL",
+		       rc, (int)si.lte_set, si.lte, (int)si.legacy_set, si.legacy,
+		       (unsigned long long)si.seen_mask);
+		if (!ok) fail++;
+	}
+	/* A lone SIB5 message (its own window): the carrier priority is 6. */
+	{
+		static const char *hex = "000c0405dc144821d800";
+		uint8_t buf[256];
+		int n = hex_to_bytes(hex, buf, sizeof(buf));
+		struct esp_sdr_si_priority si = {0};
+		int rc = esp_sdr_si_scan(buf, (size_t)n, &si);
+		bool ok = rc == 0 && si.lte_set && si.lte == 6 && (si.seen_mask & (1ULL << 5));
+		printf("si_scan sib5   %s rc=%d lte=%d(%d) mask=%llx\n", ok ? "ok  " : "FAIL", rc,
+		       (int)si.lte_set, si.lte, (unsigned long long)si.seen_mask);
+		if (!ok) fail++;
+	}
+
 	if (fail) printf("%d FAILED\n", fail);
 	else printf("all %zu vectors ok\n", sizeof(VECS) / sizeof(VECS[0]));
 	return fail ? 1 : 0;
