@@ -235,7 +235,7 @@ static void read_other_sibs(struct cell *c, uint64_t frame_start, struct esp_sdr
 			if (sf % 20 == 5) continue; /* SF5 of an even frame carries SIB1 */
 			int start;
 			if (capture_sf(next_sf(frame_start, period, sf), b, &start) != 0) continue;
-			uint8_t payload[96];
+			uint8_t payload[ESP_SDR_SI_MAX_BYTES];
 			const int len = esp_sdr_si_from_capture(b->words, (int)b->count, start,
 								(int)(sf % 10), payload, sizeof(payload));
 			if (len <= 0) continue;

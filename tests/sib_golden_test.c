@@ -50,6 +50,8 @@ static int hex_to_bytes(const char *hex, uint8_t *out, size_t cap)
 	return (int)n;
 }
 
+_Static_assert(ESP_SDR_SI_MAX_BYTES >= 226, "the SI buffer must hold the widest golden SIB1 (226 bytes)");
+
 int main(void)
 {
 	int fail = 0;

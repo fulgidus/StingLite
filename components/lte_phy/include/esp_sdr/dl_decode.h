@@ -134,6 +134,9 @@ struct esp_sdr_sib_priority {
 	bool present;
 	unsigned priority;
 };
+/* Largest SI transport block a cell can send: real SIB5 payloads run 97-141 bytes (field capture),
+ * a wide SIB1 a few hundred; the 96-byte buffer missed most SIB5 messages. */
+#define ESP_SDR_SI_MAX_BYTES 320
 /* SI window sweep period in milliseconds (si-Periodicity frames * 10). 0 when the cell's si-Periodicity
  * is not supported (the 3-bit field can carry 7, which a cell should not send): the sweep must skip it
  * instead of dividing by zero. */
