@@ -12,6 +12,9 @@ set(SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_LIST_DIR}/../../components/modem/lte_net
 if(CONSOLE_UART)
   list(APPEND SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_LIST_DIR}/sdkconfig.console_uart")
 endif()
+if(CARDPUTER)
+  list(APPEND SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_LIST_DIR}/sdkconfig.cardputer.defaults")
+endif()
 
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 # Only main and what it REQUIRES (plus IDF's common components).
