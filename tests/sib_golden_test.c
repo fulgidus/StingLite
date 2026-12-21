@@ -1,7 +1,7 @@
 /* Golden vectors for the SIB3/5/6/7 UPER parsers (esp_sdr_sib3/5/6/7_parse).
  *
  * Each vector is an EUTRA-RRC SystemInformation PDU (3GPP TS 36.331 V8.12.0) encoded with asn1tools from the
- * EUTRA-RRC-Definitions in tests/vectors/rrc_8_6_0.asn (scripts/gen_sib_vectors.py regenerates them), with a
+ * EUTRA-RRC-Definitions (scripts/gen_sib_vectors.py regenerates them from the ASN.1; not vendored in the repo), with a
  * 2-bit BCCH-DL-SCH wrapper (c1, SystemInformation) in front, the same prefix the SI payload carries in
  * esp_sdr_si_from_capture(). The priority each payload carries is checked by the parser.
  *

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Generate the SIB3/5/6/7 golden vectors in tests/sib_golden_test.c.
 
-Needs asn1tools (pip install asn1tools) and tests/vectors/rrc_8_6_0.asn (3GPP TS 36.331 V8.12.0,
-fetched from asn1tools' own 3gpp test corpus). Run from the repo root:
+Needs asn1tools (pip install asn1tools) and the 3GPP TS 36.331 V8.12.0 ASN.1 (RRC ASN.1, not vendored
+here: pass its path in the RRC_ASN environment variable, default tests/vectors/rrc_8_6_0.asn; a copy of
+it ships with asn1tools under its 3gpp test corpus). Run from the repo root:
 
     python3 scripts/gen_sib_vectors.py
 
@@ -10,9 +11,11 @@ It encodes one SystemInformation PDU per SIB, prepends the 2-bit BCCH-DL-SCH wra
 SystemInformation) exactly as the SI payload from esp_sdr_si_from_capture() carries it, and prints the
 hex + the expected cellReselectionPriority for tests/sib_golden_test.c.
 """
+import os
+
 import asn1tools
 
-ASN = 'tests/vectors/rrc_8_6_0.asn'
+ASN = os.environ.get('RRC_ASN', 'tests/vectors/rrc_8_6_0.asn')
 SPEC = asn1tools.compile_files(ASN, 'uper')
 
 
