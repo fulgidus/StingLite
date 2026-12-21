@@ -17,3 +17,6 @@ private/
 *.iq
 *.iq8
 *.iq16
+
+# the Cardputer ADV launcher artifact (scripts/make_cardputer_bin.sh)
+cell_scan-cardputer.bin
