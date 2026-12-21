@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Generate the SIB3/5/6/7 golden vectors in tests/sib_golden_test.c.
 
-Needs asn1tools (pip install asn1tools) and tests/vectors/rrc_8_6_0.asn (3GPP TS 36.331 V8.12.0,
-fetched from asn1tools' own 3gpp test corpus). Run from the repo root:
+Needs asn1tools (pip install asn1tools) and the 3GPP TS 36.331 V8.12.0 ASN.1 (RRC ASN.1;
+tests/vectors/rrc_8_6_0.asn in this fork, override its path in the RRC_ASN environment variable). Run
+from the repo root:
 
     python3 scripts/gen_sib_vectors.py
 
@@ -10,9 +11,11 @@ It encodes one SystemInformation PDU per SIB, prepends the 2-bit BCCH-DL-SCH wra
 SystemInformation) exactly as the SI payload from esp_sdr_si_from_capture() carries it, and prints the
 hex + the expected cellReselectionPriority for tests/sib_golden_test.c.
 """
+import os
+
 import asn1tools
 
-ASN = 'tests/vectors/rrc_8_6_0.asn'
+ASN = os.environ.get('RRC_ASN', 'tests/vectors/rrc_8_6_0.asn')
 SPEC = asn1tools.compile_files(ASN, 'uper')
 
 
@@ -29,12 +32,41 @@ def encode(kind: str, value: dict) -> str:
 
 
 CASES = [
+    # SIB3 with the optional fields present (speedStateReselectionPars before q-Hyst, s-NonIntraSearch):
+    # the presence bit of cellReselectionInfoCommon precedes q-Hyst in UPER. Regression for the layout.
+    (('sib3', 'sib3_opt'), {
+        'cellReselectionInfoCommon': {'q-Hyst': 'dB4', 'speedStateReselectionPars': {
+            'mobilityStateParameters': {'t-Evaluation': 's30', 't-HystNormal': 's30',
+                                        'n-CellChangeMedium': 5, 'n-CellChangeHigh': 5},
+            'q-HystSF': {'sf-Medium': 'dB-2', 'sf-High': 'dB0'}}},
+        'cellReselectionServingFreqInfo': {'s-NonIntraSearch': 20, 'threshServingLow': 5,
+                                           'cellReselectionPriority': 4},
+        'intraFreqCellReselectionInfo': {'q-RxLevMin': -60, 'presenceAntennaPort1': True,
+                                         'neighCellConfig': (b'\xc0', 2), 't-ReselectionEUTRA': 1},
+    }, 4),
     ('sib3', {
         'cellReselectionInfoCommon': {'q-Hyst': 'dB0'},
         'cellReselectionServingFreqInfo': {'threshServingLow': 3, 'cellReselectionPriority': 7},
         'intraFreqCellReselectionInfo': {'q-RxLevMin': -60, 'presenceAntennaPort1': True,
                                           'neighCellConfig': (b'\xc0', 2), 't-ReselectionEUTRA': 1},
     }, 7),
+    # Two carriers, the first with an interFreqNeighCellList member (q-OffsetCell is 5 bits: Q-OffsetRange
+    # has 31 values), so a 4-bit read desyncs the second carrier and loses its priority 6.
+    (('sib5', 'sib5_2carriers'), {'interFreqCarrierFreqList': [
+        {'dl-CarrierFreq': 2000, 'q-RxLevMin': -60, 't-ReselectionEUTRA': 1, 'threshX-High': 4,
+         'threshX-Low': 2, 'allowedMeasBandwidth': 'mbw6', 'presenceAntennaPort1': True,
+         'cellReselectionPriority': 1, 'neighCellConfig': (b'\xc0', 2),
+         'interFreqNeighCellList': [{'physCellId': 1, 'q-OffsetCell': 'dB24'}]},
+        {'dl-CarrierFreq': 3000, 'q-RxLevMin': -60, 't-ReselectionEUTRA': 1, 'threshX-High': 4,
+         'threshX-Low': 2, 'allowedMeasBandwidth': 'mbw6', 'presenceAntennaPort1': True,
+         'cellReselectionPriority': 6, 'neighCellConfig': (b'\xc0', 2)}]}, 6),
+    # One carrier with an interFreqBlackCellList member: PhysCellIdRange = ext bit, start (9), range
+    # OPTIONAL ENUM(16) (presence bit, then 4 bits). The old reader skipped 9 + 3 with no flags.
+    (('sib5', 'sib5_black'), {'interFreqCarrierFreqList': [
+        {'dl-CarrierFreq': 2000, 'q-RxLevMin': -60, 't-ReselectionEUTRA': 1, 'threshX-High': 4,
+         'threshX-Low': 2, 'allowedMeasBandwidth': 'mbw6', 'presenceAntennaPort1': True,
+         'cellReselectionPriority': 5, 'neighCellConfig': (b'\xc0', 2),
+         'interFreqBlackCellList': [{'start': 10, 'range': 'n8'}]}]}, 5),
     ('sib5', {'interFreqCarrierFreqList': [
         {'dl-CarrierFreq': 2000, 'q-RxLevMin': -60, 't-ReselectionEUTRA': 1, 'threshX-High': 4,
          'threshX-Low': 2, 'allowedMeasBandwidth': 'mbw6', 'presenceAntennaPort1': True,
@@ -51,24 +83,48 @@ CASES = [
                         'q-RxLevMin': 10, 'threshX-High': 4, 'threshX-Low': 2}}]}, 6),
 ]
 
-# Priority-0 variants for tests/priority_hint_test.c: the same SIBs with cellReselectionPriority 0
-# (a legal value: 0 = lowest priority; the "priority garbage" hint fires on the legacy ones).
-ZERO_CASES = [
-    ('sib5', {'interFreqCarrierFreqList': [
-        {'dl-CarrierFreq': 2000, 'q-RxLevMin': -60, 't-ReselectionEUTRA': 1, 'threshX-High': 4,
-         'threshX-Low': 2, 'allowedMeasBandwidth': 'mbw6', 'presenceAntennaPort1': True,
-         'cellReselectionPriority': 0, 'neighCellConfig': (b'\xc0', 2)}]}, 0),
-    ('sib6', {'carrierFreqListUTRA-FDD': [
-        {'carrierFreq': 1000, 'cellReselectionPriority': 0, 'threshX-High': 4, 'threshX-Low': 2,
-         'q-RxLevMin': -50, 'p-MaxUTRA': -10, 'q-QualMin': -10}],
-        't-ReselectionUTRA': 1}, 0),
-    ('sib7', {'t-ReselectionGERAN': 1, 'carrierFreqsInfoList': [
-        {'carrierFreqs': {'startingARFCN': 1, 'bandIndicator': 'dcs1800',
-                          'followingARFCNs': ('equallySpacedARFCNs',
-                                              {'arfcn-Spacing': 1, 'numberOfFollowingARFCNs': 1})},
-         'commonInfo': {'cellReselectionPriority': 0, 'ncc-Permitted': (b'\xff', 8),
-                        'q-RxLevMin': 10, 'threshX-High': 4, 'threshX-Low': 2}}]}, 0),
-]
+def _fill(node):
+    """Smallest valid value for an asn1tools compiled type (all OPTIONAL fields absent)."""
+    cn = type(node).__name__
+    if cn == 'Sequence':
+        return {m.name: _fill(m) for m in node.root_members if not m.optional}
+    if cn == 'Choice':
+        names = list(node.root_name_to_index.keys())
+        return (names[0], _fill(node.root_index_to_member[0]))
+    if cn == 'Enumerated':
+        return node.root_index_to_data[0]
+    if cn == 'Integer':
+        return 0 if node.minimum is None else max(node.minimum, 0)
+    if cn == 'Boolean':
+        return False
+    if cn == 'BitString':
+        return (b'\x00', node.size if getattr(node, 'size', None) else 8)
+    if cn == 'OctetString':
+        return b'\x00' * (node.size if getattr(node, 'size', None) else 8)
+    if cn == 'SequenceOf':
+        return [_fill(node.element_type)]
+    if cn == 'Null':
+        return None
+    raise NotImplementedError((cn, getattr(node, 'name', None)))
+
+
+def _bundle(entries):
+    msg = {'criticalExtensions': ('systemInformation-r8', {'sib-TypeAndInfo': entries})}
+    return wrap(SPEC.encode('SystemInformation', msg))
+
+
+def sib2_sib3_bundle() -> str:
+    """A real cell's entry-0 SI message: SIB2 followed by SIB3 (priority 4) in the same sib-TypeAndInfo
+    (field capture, KuriGohan). The SIB2 carries ac-BarringInfo and preamblesGroupAConfig like a live cell."""
+    sib2 = _fill(SPEC.types['SystemInformationBlockType2']._type)
+    sib2['ac-BarringInfo'] = {'ac-BarringForEmergency': False}
+    sib2['radioResourceConfigCommon']['rach-ConfigCommon']['preambleInfo']['preamblesGroupAConfig'] = {
+        'sizeOfRA-PreamblesGroupA': 'n4', 'messageSizeGroupA': 'b56',
+        'messagePowerOffsetGroupB': 'minusinfinity'}
+    sib3 = _fill(SPEC.types['SystemInformationBlockType3']._type)
+    sib3['cellReselectionServingFreqInfo']['cellReselectionPriority'] = 4
+    return _bundle([('sib2', sib2), ('sib3', sib3)])
+
 
 SIB1 = {'cellAccessRelatedInfo': {'plmn-IdentityList': [{'plmn-Identity': {'mcc': [2, 2, 2], 'mnc': [0, 1]},
                                                     'cellReservedForOperatorUse': 'notReserved'}],
@@ -80,6 +136,15 @@ SIB1 = {'cellAccessRelatedInfo': {'plmn-IdentityList': [{'plmn-Identity': {'mcc'
         'si-WindowLength': 'ms1', 'systemInfoValueTag': 0}
 
 
+# SIB1 with two schedulingInfoList entries: entry 0 rf8 + SIB3, entry 1 rf64 + SIB5. Real cells put
+# SIB5 in a later entry with its own (longer) period: tests/sib1_app_golden_test.c checks the per-entry
+# period and mask (sched_period_frames[1] == 64, sched_mask[1] == 1 << 5).
+SIB1_TWO_ENTRIES = dict(SIB1, schedulingInfoList=[
+    {'si-Periodicity': 'rf8', 'sib-MappingInfo': ['sibType3']},
+    {'si-Periodicity': 'rf64', 'sib-MappingInfo': ['sibType5']}],
+    **{'si-WindowLength': 'ms10'})
+
+
 def sib1_wrapped(value=None) -> str:
     """SIB1 carries the 2-bit BCCH-DL-SCH wrapper with c1 = systemInformationBlockType1 (01)."""
     pdu = SPEC.encode('SystemInformationBlockType1', SIB1 if value is None else value)
@@ -88,69 +153,14 @@ def sib1_wrapped(value=None) -> str:
     return ''.join(f'{int(bits[i:i + 8], 2):02x}' for i in range(0, len(bits), 8))
 
 
-# SIB1 with two scheduling entries: the "not incomplete" side of tests/sib1_incomplete_test.c.
-SIB1_TWO_SI = dict(SIB1, schedulingInfoList=[
-    {'si-Periodicity': 'rf8', 'sib-MappingInfo': ['sibType3']},
-    {'si-Periodicity': 'rf16', 'sib-MappingInfo': ['sibType5']}])
-
-
-# SIB1 with two PLMNs / a barred cell: the anomaly vectors of tests/sib1_anomaly_test.c.
-SIB1_TWO_PLMN = dict(SIB1, cellAccessRelatedInfo=dict(
-    SIB1['cellAccessRelatedInfo'], **{'plmn-IdentityList': [
-        {'plmn-Identity': {'mcc': [2, 2, 2], 'mnc': [0, 1]}, 'cellReservedForOperatorUse': 'notReserved'},
-        {'plmn-Identity': {'mcc': [2, 2, 2], 'mnc': [0, 2]}, 'cellReservedForOperatorUse': 'notReserved'}]}))
-SIB1_BARRED = dict(SIB1, cellAccessRelatedInfo=dict(
-    SIB1['cellAccessRelatedInfo'], **{'cellBarred': 'barred'}))
-
-# SI schedule vectors of tests/si_schedule_test.c: five SI messages with a 20 ms window spill past
-# their 80 ms period; four fit exactly; two with a 10 ms window are well inside.
-def _with_window(win: str, entries: int) -> dict:
-    return dict(SIB1, **{'si-WindowLength': win},
-                schedulingInfoList=[{'si-Periodicity': 'rf8', 'sib-MappingInfo': ['sibType3']}
-                                    for _ in range(entries)])
-
-
-SIB1_SI_FIVE = _with_window('ms20', 5)
-SIB1_SI_FOUR = _with_window('ms20', 4)
-SIB1_SI_TWO = dict(SIB1, **{'si-WindowLength': 'ms10'}, schedulingInfoList=[
-    {'si-Periodicity': 'rf8', 'sib-MappingInfo': ['sibType3']},
-    {'si-Periodicity': 'rf8', 'sib-MappingInfo': ['sibType5']}])
-
-
-# Wide SIB1 (the width comes from the MIB; the payload grows with schedulingInfoList): a 20 MHz SIB1
-# can carry up to 32 SI messages with up to 32 SIB types each. Vectors for tests/sib1_wide_test.c:
-#   8 entries x 7 SIBs (57 bytes) and the biggest shape, 32 entries x 9 SIBs (226 bytes) — both
-#   larger than the 128-byte buffer that only fit a 10 MHz SIB1.
-SIB1_WIDE_SIBS = ['sibType3', 'sibType4', 'sibType5', 'sibType6', 'sibType7', 'sibType8', 'sibType9']
-
-
-def _sib1_many(entries: int, sibs, period: str, window: str) -> dict:
-    return dict(SIB1, **{'si-WindowLength': window},
-                schedulingInfoList=[{'si-Periodicity': period, 'sib-MappingInfo': list(sibs)}
-                                    for _ in range(entries)])
-
-
-SIB1_WIDE8 = _sib1_many(8, SIB1_WIDE_SIBS, 'rf64', 'ms1')
-SIB1_WIDE32 = _sib1_many(32, SIB1_WIDE_SIBS + ['sibType10', 'sibType11'], 'rf64', 'ms1')
-
-# TDD SIB1 (band 38): tdd-Config subframeAssignment sa1, specialSubframePatterns ssp7 — the 7 bits that
-# sib1.c used to skip (tests/sib1_tdd_test.c).
-SIB1_TDD = dict(SIB1, freqBandIndicator=38,
-                **{'tdd-Config': {'subframeAssignment': 'sa1', 'specialSubframePatterns': 'ssp7'}})
-
-
 if __name__ == '__main__':
-    for kind, value, prio in CASES:
-        print(f'("{kind}", "{encode(kind, value)}", {prio}),')
+    for case in CASES:
+        if isinstance(case[0], tuple):
+            (kind, name), value, prio = case
+        else:
+            kind, value, prio = case
+            name = kind
+        print(f'("{name}", "{encode(kind, value)}", {prio}),')
+    print('sib2_sib3_bundle', sib2_sib3_bundle())
     print('sib1', sib1_wrapped())
-    print('sib1_two_si', sib1_wrapped(SIB1_TWO_SI))
-    print('sib1_two_plmn', sib1_wrapped(SIB1_TWO_PLMN))
-    print('sib1_barred', sib1_wrapped(SIB1_BARRED))
-    print('sib1_si_five', sib1_wrapped(SIB1_SI_FIVE))
-    print('sib1_si_four', sib1_wrapped(SIB1_SI_FOUR))
-    print('sib1_si_two', sib1_wrapped(SIB1_SI_TWO))
-    print('sib1_wide8', sib1_wrapped(SIB1_WIDE8))
-    print('sib1_wide32', sib1_wrapped(SIB1_WIDE32))
-    print('sib1_tdd', sib1_wrapped(SIB1_TDD))
-    for kind, value, prio in ZERO_CASES:
-        print(f'("{kind}_zero", "{encode(kind, value)}", {prio}),')
+    print('sib1_two_entries', sib1_wrapped(SIB1_TWO_ENTRIES))

@@ -108,7 +108,7 @@ static int read_sib2(struct s3_lte_system_info *info, struct esp_sdr_rx_burst *b
 		uint64_t expected = info->frame_start + frame_offset * (uint64_t)cycles_per_subframe;
 		int start;
 		if (capture_si(burst, expected, &start) != 0) continue;
-		uint8_t payload[96];
+		uint8_t payload[ESP_SDR_SI_MAX_BYTES];
 		int len = esp_sdr_si_from_capture(burst->words, burst->count, start, offset % 10, payload, sizeof(payload));
 		if (len <= 0) continue;
 		int ret = esp_sdr_sib2_parse(payload, len, &info->rach);
@@ -123,7 +123,8 @@ static int read_sib2(struct s3_lte_system_info *info, struct esp_sdr_rx_burst *b
 static int read_other_sibs(struct s3_lte_system_info *info, struct esp_sdr_rx_burst *burst)
 {
 	const uint64_t mask = info->sib1.sib_schedule_mask;
-	unsigned period = info->sib1.si_period_frames * 10;
+	unsigned period = esp_sdr_si_period_ms(info->sib1.si_period_frames);
+	if (!period || !mask) return 0; /* si-Periodicity 7: no sweep */
 	unsigned phase = (period - info->sfn * 10 % period) % period;
 	unsigned window = info->sib1.si_window_ms;
 	for (unsigned i = 0; i < window; i++) {
@@ -132,28 +133,32 @@ static int read_other_sibs(struct s3_lte_system_info *info, struct esp_sdr_rx_bu
 		uint64_t expected = info->frame_start + frame_offset * (uint64_t)cycles_per_subframe;
 		int start;
 		if (capture_si(burst, expected, &start) != 0) continue;
-		uint8_t payload[96];
+		uint8_t payload[ESP_SDR_SI_MAX_BYTES];
 		int len = esp_sdr_si_from_capture(burst->words, burst->count, start, i % 10, payload, sizeof(payload));
 		if (len <= 0) continue;
-		struct esp_sdr_sib_priority p;
-		if ((mask & (1ULL << 3)) && esp_sdr_sib3_parse(payload, (size_t)len, &p) == 0 && p.present) {
-			info->lte_priority = p.priority; /* serving frequency priority from SIB3 */
+		/* the whole sib-TypeAndInfo list: a real message bundles SIB2 with SIB3 (SIB3 is not the
+		 * first entry), esp_sdr_si_scan walks them all. */
+		struct esp_sdr_si_priority si = {0};
+		(void)esp_sdr_si_scan(payload, (size_t)len, &si);
+		if (si.lte_set) {
+			info->lte_priority = si.lte;
 			info->lte_priority_set = true;
 		}
-		if ((mask & (1ULL << 5)) && esp_sdr_sib5_parse(payload, (size_t)len, &p) == 0 && p.present) {
-			info->lte_priority = p.priority; /* inter-frequency LTE neighbour priority from SIB5 */
-			info->lte_priority_set = true;
-		}
-		if ((mask & (1ULL << 6)) && esp_sdr_sib6_parse(payload, (size_t)len, &p) == 0 && p.present) {
-			info->legacy_priority = p.priority;
-			info->legacy_priority_set = true;
-		}
-		if ((mask & (1ULL << 7)) && esp_sdr_sib7_parse(payload, (size_t)len, &p) == 0 && p.present) {
-			info->legacy_priority = p.priority;
+		if (si.legacy_set) {
+			info->legacy_priority = si.legacy;
 			info->legacy_priority_set = true;
 		}
 	}
 	return 0;
+}
+
+/* Off by default: reading the priority SIBs sweeps a second SI window, extra captures before every
+ * attach. The lab build can turn it on (s3_lte_set_priority_read(true)). */
+static bool priority_read;
+
+void s3_lte_set_priority_read(bool on)
+{
+	priority_read = on;
 }
 
 int s3_lte_read_system_info(struct lte_ue *ue, struct s3_lte_system_info *info)
@@ -185,6 +190,6 @@ int s3_lte_read_system_info(struct lte_ue *ue, struct s3_lte_system_info *info)
 		sib2_cache.tag = info->sib1.si_value_tag;
 		sib2_cache.rach = info->rach;
 	}
-	read_other_sibs(info, &burst);
+	if (priority_read) read_other_sibs(info, &burst);
 	return 0;
 }

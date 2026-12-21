@@ -22,6 +22,7 @@ struct sib1_info {
 	uint64_t sib_schedule_mask;
 	unsigned n_sched;		/* number of schedulingInfoList entries (SI messages) */
 	unsigned sched_period_frames[32]; /* si-Periodicity of each entry, radio frames (0: unset) */
+	uint64_t sched_mask[32];	/* SIBs announced by each entry (bit = SIB number) */
 	unsigned si_period_frames;	/* first schedulingInfoList si-Periodicity, in radio frames */
 	unsigned si_window_ms;		/* si-WindowLength, ms */
 };

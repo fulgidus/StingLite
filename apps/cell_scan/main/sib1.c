@@ -68,7 +68,10 @@ int sib1_cell(const uint8_t *b, int size, struct sib1_info *out)
 			const bool ext = bits(b, size, &pos, 1, &bad) != 0;
 			const int type = (int)bits(b, size, &pos, ext ? 6 : 4, &bad);
 			/* SIB-Type ENUMERATED: sibType3=0 .. sibType11=8, so the SIB number is type + 3. */
-			if (type <= 8) out->sib_schedule_mask |= (uint64_t)1 << (type + 3);
+			if (type <= 8) {
+				out->sib_schedule_mask |= (uint64_t)1 << (type + 3);
+				if (k < 32) out->sched_mask[k] |= (uint64_t)1 << (type + 3);
+			}
 		}
 	}
 	if (out->tdd) { /* TDD-Config: subframeAssignment (3 bits) + specialSubframePatterns (4 bits) */

@@ -6,11 +6,14 @@ LTE_PHY := ../components/lte_phy/system_info.c
 SCAN_VERDICT := ../apps/cell_scan/main/scan_verdict.c
 SIB1_APP := ../apps/cell_scan/main/sib1.c
 
-TESTS := sib_golden sib1_golden sib1_app_golden scan_verdict_test sib1_incomplete_test sib1_anomaly_test si_schedule_test priority_hint_test identity_check_test verdict_led_test mib_combine_test rnti_chase_test foreign_dl_test imsi_request_test sib1_wide_test sib1_tdd_test mib_accept_test
+TESTS := sib_golden sib1_golden sib1_app_golden scan_verdict_test sib1_incomplete_test sib1_anomaly_test si_schedule_test priority_hint_test identity_check_test verdict_led_test mib_combine_test rnti_chase_test foreign_dl_test imsi_request_test sib1_wide_test sib1_tdd_test mib_accept_test si_reader_test
 
 all: $(TESTS)
 
 sib_golden: sib_golden_test.c $(LTE_PHY)
+	$(CC) $(CFLAGS) $(INC) $^ -o $@
+
+si_reader_test: si_reader_test.c $(LTE_PHY)
 	$(CC) $(CFLAGS) $(INC) $^ -o $@
 
 sib1_golden: sib1_golden_test.c $(LTE_PHY)
@@ -79,6 +82,7 @@ test: $(TESTS)
 	./sib1_wide_test
 	./sib1_tdd_test
 	./mib_accept_test
+	./si_reader_test
 
 clean:
 	rm -f $(TESTS)

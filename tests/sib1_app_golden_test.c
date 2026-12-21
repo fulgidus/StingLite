@@ -56,5 +56,21 @@ int main(void)
 	printf("sib1 app golden: rc=%d mcc=%d mnc=%d tac=%u band=%d mask=0x%llx -> %s\n",
 	       rc, si.plmn[0].mcc, si.plmn[0].mnc, si.tac, si.band,
 	       (unsigned long long)si.sib_schedule_mask, fail ? "FAIL" : "ok");
+
+	/* Two schedulingInfoList entries: entry 0 rf8 + SIB3, entry 1 rf64 + SIB5 (a real cell's later
+	 * window with its own period). Per-entry period and mask. */
+	static const char SIB1_TWO_HEX[] = "4048880310e10000000828008081844c0000";
+	n = hex_to_bytes(SIB1_TWO_HEX, buf, sizeof(buf));
+	rc = sib1_cell(buf, n, &si);
+#define CHECK2(cond, msg) do { if (!(cond)) { printf("FAIL(two): %s\n", msg); fail++; } } while (0)
+	CHECK2(rc == 0, "sib1_cell rc");
+	CHECK2(si.n_sched == 2, "n_sched");
+	CHECK2(si.sched_period_frames[0] == 8 && si.sched_period_frames[1] == 64, "per-entry periods rf8/rf64");
+	CHECK2(si.sched_mask[0] == (1ULL << 3) && si.sched_mask[1] == (1ULL << 5), "per-entry masks SIB3/SIB5");
+	CHECK2(si.si_window_ms == 10, "si_window_ms (ms10)");
+#undef CHECK2
+	printf("sib1 two entries: rc=%d n_sched=%u p0=%u p1=%u m0=0x%llx m1=0x%llx -> %s\n", rc, si.n_sched,
+	       si.sched_period_frames[0], si.sched_period_frames[1], (unsigned long long)si.sched_mask[0],
+	       (unsigned long long)si.sched_mask[1], fail ? "FAIL" : "ok");
 	return fail ? 1 : 0;
 }
