@@ -156,8 +156,10 @@ int esp_sdr_sib3_parse(const uint8_t *si, size_t size, struct esp_sdr_sib_priori
 	int rc = si_entry_first(&in, 1);
 	if (rc != 0) return rc;
 	(void)rrc_read(&in, 1); /* SIB3's own ext marker */
+	/* cellReselectionInfoCommon:: has q-Hyst then speedStateReselectionPars OPTIONAL: in UPER the
+	 * optional bitmap comes before the components, so the presence bit is read first. */
+	bool speed = rrc_read(&in, 1); /* speedStateReselectionPars, OPTIONAL */
 	(void)rrc_read(&in, 4); /* q-Hyst ENUMERATED(0..15) */
-	bool speed = rrc_read(&in, 1);
 	if (speed) { /* SpeedStateReselectionPars: MobilityStateParameters + q-HystSF */
 		(void)rrc_read(&in, 3); /* t-Evaluation ENUMERATED(0..7) */
 		(void)rrc_read(&in, 3); /* t-HystNormal ENUMERATED(0..7) */

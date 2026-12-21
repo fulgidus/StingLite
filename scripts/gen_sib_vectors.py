@@ -32,6 +32,18 @@ def encode(kind: str, value: dict) -> str:
 
 
 CASES = [
+    # SIB3 with the optional fields present (speedStateReselectionPars before q-Hyst, s-NonIntraSearch):
+    # the presence bit of cellReselectionInfoCommon precedes q-Hyst in UPER. Regression for the layout.
+    (('sib3', 'sib3_opt'), {
+        'cellReselectionInfoCommon': {'q-Hyst': 'dB4', 'speedStateReselectionPars': {
+            'mobilityStateParameters': {'t-Evaluation': 's30', 't-HystNormal': 's30',
+                                        'n-CellChangeMedium': 5, 'n-CellChangeHigh': 5},
+            'q-HystSF': {'sf-Medium': 'dB-2', 'sf-High': 'dB0'}}},
+        'cellReselectionServingFreqInfo': {'s-NonIntraSearch': 20, 'threshServingLow': 5,
+                                           'cellReselectionPriority': 4},
+        'intraFreqCellReselectionInfo': {'q-RxLevMin': -60, 'presenceAntennaPort1': True,
+                                         'neighCellConfig': (b'\xc0', 2), 't-ReselectionEUTRA': 1},
+    }, 4),
     ('sib3', {
         'cellReselectionInfoCommon': {'q-Hyst': 'dB0'},
         'cellReselectionServingFreqInfo': {'threshServingLow': 3, 'cellReselectionPriority': 7},
@@ -73,6 +85,11 @@ def sib1_wrapped() -> str:
 
 
 if __name__ == '__main__':
-    for kind, value, prio in CASES:
-        print(f'("{kind}", "{encode(kind, value)}", {prio}),')
+    for case in CASES:
+        if isinstance(case[0], tuple):
+            (kind, name), value, prio = case
+        else:
+            kind, value, prio = case
+            name = kind
+        print(f'("{name}", "{encode(kind, value)}", {prio}),')
     print('sib1', sib1_wrapped())
