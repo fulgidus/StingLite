@@ -1,0 +1,179 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* The Cardputer screen state machine and key routing. Pure C, host-testable:
+ * left/right cycle the pages, up/down move the cells selection (0..ncells-1), enter acts on
+ * the page (overview: scan, cells: open details, details: back to cells), esc returns to the
+ * overview (or closes the help overlay), ? / h toggle help, and the letters are quick actions. */
+#include "ui_state.h"
+
+#include <stddef.h>
+
+/* The page ring. The plan's walk says left from the overview lands on Details (the last page
+ * before the overview in the ring) and right lands on Cells, so the ring is
+ * Overview -> Cells -> Capture -> Meter -> Diag -> Details -> Overview. */
+static const enum ui_page pagering[UI_PAGE_COUNT] = {
+	UI_PAGE_OVERVIEW,
+	UI_PAGE_CELLS,
+	UI_PAGE_CAPTURE,
+	UI_PAGE_METER,
+	UI_PAGE_DIAG,
+	UI_PAGE_DETAILS,
+};
+
+static int ring_pos(enum ui_page p)
+{
+	int i;
+
+	for (i = 0; i < (int)UI_PAGE_COUNT; i++)
+		if (pagering[i] == p)
+			return i;
+	return 0;
+}
+
+static enum ui_page page_next(enum ui_page p, int step)
+{
+	int pos = ring_pos(p) + step;
+
+	pos %= (int)UI_PAGE_COUNT;
+	if (pos < 0)
+		pos += (int)UI_PAGE_COUNT;
+	return pagering[pos];
+}
+
+static int clamp_sel(int sel, int ncells)
+{
+	if (ncells <= 0)
+		return 0;
+	if (sel < 0)
+		return 0;
+	if (sel > ncells - 1)
+		return ncells - 1;
+	return sel;
+}
+
+enum ui_action ui_action_of(char ch)
+{
+	switch (ch) {
+	case 's':
+	case 'S':
+		return UI_ACT_SCAN;
+	case 'l':
+	case 'L':
+		return UI_ACT_LOCK;
+	case 'x':
+	case 'X':
+		return UI_ACT_XTAL;
+	case 'd':
+	case 'D':
+		return UI_ACT_DIAG;
+	case 'r':
+	case 'R':
+		return UI_ACT_RESET;
+	case '?':
+	case 'h':
+	case 'H':
+		return UI_ACT_HELP;
+	default:
+		return UI_ACT_NONE;
+	}
+}
+
+enum ui_action ui_state_key(struct ui_state *s, struct ui_event e, const struct ui_model *m)
+{
+	int ncells = m ? m->ncells : 0;
+	enum ui_action act = UI_ACT_NONE;
+
+	if (!s)
+		return UI_ACT_NONE;
+	if (s->page < 0 || s->page >= UI_PAGE_COUNT)
+		s->page = UI_PAGE_OVERVIEW;
+	s->sel = clamp_sel(s->sel, ncells);
+
+	if (s->help) {		/* any key only closes the legend */
+		s->help = false;
+		return UI_ACT_NONE;
+	}
+
+	switch (e.key) {
+	case UI_KEY_LEFT:
+		s->page = page_next(s->page, -1);
+		break;
+	case UI_KEY_RIGHT:
+		s->page = page_next(s->page, 1);
+		break;
+	case UI_KEY_UP:
+		if (s->page == UI_PAGE_CELLS)
+			s->sel = clamp_sel(s->sel - 1, ncells);
+		break;
+	case UI_KEY_DOWN:
+		if (s->page == UI_PAGE_CELLS)
+			s->sel = clamp_sel(s->sel + 1, ncells);
+		break;
+	case UI_KEY_ENTER:
+		if (s->page == UI_PAGE_OVERVIEW)
+			act = UI_ACT_SCAN;
+		else if (s->page == UI_PAGE_CELLS)
+			s->page = UI_PAGE_DETAILS;
+		else if (s->page == UI_PAGE_DETAILS)
+			s->page = UI_PAGE_CELLS;
+		break;
+	case UI_KEY_ESC:
+		s->page = UI_PAGE_OVERVIEW;
+		break;
+	case UI_KEY_ASCII:
+		if (e.ch == '?' || e.ch == 'h' || e.ch == 'H') {
+			s->help = true;
+			act = UI_ACT_HELP;
+		} else {
+			act = ui_action_of(e.ch);
+		}
+		break;
+	case UI_KEY_NONE:
+	default:
+		break;
+	}
+	return act;
+}
+
+const char *ui_state_title(const struct ui_state *s)
+{
+	if (!s)
+		return "Overview";
+	switch (s->page) {
+	case UI_PAGE_OVERVIEW:
+		return "Overview";
+	case UI_PAGE_CELLS:
+		return "Cells";
+	case UI_PAGE_DETAILS:
+		return "Details";
+	case UI_PAGE_CAPTURE:
+		return "Capture";
+	case UI_PAGE_METER:
+		return "Meter";
+	case UI_PAGE_DIAG:
+		return "Diag";
+	default:
+		return "Overview";
+	}
+}
+
+const char *ui_state_hint(const struct ui_state *s)
+{
+	if (s && s->help)
+		return "? legend: any key closes  s scan  l lock  x xtal  d diag  r reset";
+	switch (s ? s->page : UI_PAGE_OVERVIEW) {
+	case UI_PAGE_OVERVIEW:
+		return "<> pages  enter scan  ? help";
+	case UI_PAGE_CELLS:
+		return "up/down select  enter details  <> pages  ? help";
+	case UI_PAGE_DETAILS:
+		return "enter back  esc overview  <> pages  ? help";
+	case UI_PAGE_CAPTURE:
+		return "<> pages  esc overview  ? help";
+	case UI_PAGE_METER:
+		return "<> pages  s scan  esc overview  ? help";
+	case UI_PAGE_DIAG:
+		return "<> pages  x xtal  r reset  ? help";
+	default:
+		return "<> pages  ? help";
+	}
+}

@@ -1,0 +1,146 @@
+#include <stdbool.h>
+#include <stdio.h>
+#include <string.h>
+#include "ui_state.h"
+
+static int chk(int cond, const char *what, int fail)
+{
+	if (!cond) {
+		printf("FAIL: %s\n", what);
+		return fail + 1;
+	}
+	return fail;
+}
+
+static struct ui_event key(enum ui_key k)
+{
+	struct ui_event e = { k, 0 };
+
+	return e;
+}
+
+static struct ui_event ch(char c)
+{
+	struct ui_event e = { UI_KEY_ASCII, c };
+
+	return e;
+}
+
+int main(void)
+{
+	struct ui_model m;
+	struct ui_state s;
+	enum ui_action act;
+	int fail = 0;
+
+	memset(&m, 0, sizeof(m));
+	m.ncells = 2;
+	m.sel = 0;
+	m.batt_pct = 72;
+	s.page = UI_PAGE_OVERVIEW;
+	s.sel = 0;
+	s.help = false;
+
+	/* left from overview wraps to the last page in the ring (Details) */
+	act = ui_state_key(&s, key(UI_KEY_LEFT), &m);
+	fail = chk(s.page == UI_PAGE_DETAILS && act == UI_ACT_NONE, "left from overview -> details", fail);
+	/* right from details -> overview (the ring wraps) */
+	ui_state_key(&s, key(UI_KEY_RIGHT), &m);
+	fail = chk(s.page == UI_PAGE_OVERVIEW, "right from details wraps to overview", fail);
+
+	/* left from details -> diag (the ring: ... Diag -> Details -> Overview) */
+	ui_state_key(&s, key(UI_KEY_LEFT), &m);
+	ui_state_key(&s, key(UI_KEY_LEFT), &m);
+	fail = chk(s.page == UI_PAGE_DIAG, "left twice from overview -> diag", fail);
+	s.page = UI_PAGE_OVERVIEW;
+	ui_state_key(&s, key(UI_KEY_RIGHT), &m);
+	fail = chk(s.page == UI_PAGE_CELLS, "right from overview -> cells", fail);
+
+	/* up/down move the selection on the cells page and clamp at 0..ncells-1 */
+	ui_state_key(&s, key(UI_KEY_DOWN), &m);
+	fail = chk(s.sel == 1, "down once -> sel 1", fail);
+	ui_state_key(&s, key(UI_KEY_DOWN), &m);
+	fail = chk(s.sel == 1, "down clamps at ncells-1", fail);
+	ui_state_key(&s, key(UI_KEY_UP), &m);
+	fail = chk(s.sel == 0, "up -> sel 0", fail);
+	ui_state_key(&s, key(UI_KEY_UP), &m);
+	fail = chk(s.sel == 0, "up clamps at 0", fail);
+	/* a single cell: down stays 0 */
+	m.ncells = 1;
+	ui_state_key(&s, key(UI_KEY_DOWN), &m);
+	fail = chk(s.sel == 0, "down with ncells 1 stays 0", fail);
+	m.ncells = 2;
+
+	/* enter: cells -> details, details -> cells, overview -> scan */
+	act = ui_state_key(&s, key(UI_KEY_ENTER), &m);
+	fail = chk(s.page == UI_PAGE_DETAILS && act == UI_ACT_NONE, "enter on cells -> details", fail);
+	ui_state_key(&s, key(UI_KEY_ENTER), &m);
+	fail = chk(s.page == UI_PAGE_CELLS, "enter on details -> cells", fail);
+	s.page = UI_PAGE_OVERVIEW;
+	act = ui_state_key(&s, key(UI_KEY_ENTER), &m);
+	fail = chk(act == UI_ACT_SCAN && s.page == UI_PAGE_OVERVIEW, "enter on overview -> scan", fail);
+
+	/* esc -> overview */
+	s.page = UI_PAGE_DETAILS;
+	act = ui_state_key(&s, key(UI_KEY_ESC), &m);
+	fail = chk(s.page == UI_PAGE_OVERVIEW && act == UI_ACT_NONE, "esc -> overview", fail);
+
+	/* quick-action letters */
+	s.page = UI_PAGE_OVERVIEW;
+	act = ui_state_key(&s, ch('s'), &m);
+	fail = chk(act == UI_ACT_SCAN, "s -> scan", fail);
+	act = ui_state_key(&s, ch('l'), &m);
+	fail = chk(act == UI_ACT_LOCK, "l -> lock", fail);
+	act = ui_state_key(&s, ch('x'), &m);
+	fail = chk(act == UI_ACT_XTAL, "x -> xtal", fail);
+	act = ui_state_key(&s, ch('d'), &m);
+	fail = chk(act == UI_ACT_DIAG, "d -> diag", fail);
+	act = ui_state_key(&s, ch('r'), &m);
+	fail = chk(act == UI_ACT_RESET, "r -> reset", fail);
+	act = ui_state_key(&s, ch('z'), &m);
+	fail = chk(act == UI_ACT_NONE, "z -> no action", fail);
+
+	/* ? sets help and the next key closes it without acting */
+	s.page = UI_PAGE_OVERVIEW;
+	s.help = false;
+	act = ui_state_key(&s, ch('?'), &m);
+	fail = chk(s.help && act == UI_ACT_HELP, "? opens help", fail);
+	act = ui_state_key(&s, key(UI_KEY_RIGHT), &m);
+	fail = chk(!s.help && act == UI_ACT_NONE && s.page == UI_PAGE_OVERVIEW, "next key closes help", fail);
+	/* h opens help too; a letter closes it without firing its action */
+	act = ui_state_key(&s, ch('h'), &m);
+	fail = chk(s.help && act == UI_ACT_HELP, "h opens help", fail);
+	act = ui_state_key(&s, ch('s'), &m);
+	fail = chk(!s.help && act == UI_ACT_NONE, "s closes help, does not scan", fail);
+	/* esc closes help and stays on the page */
+	s.page = UI_PAGE_CELLS;
+	ui_state_key(&s, ch('?'), &m);
+	ui_state_key(&s, key(UI_KEY_ESC), &m);
+	fail = chk(!s.help && s.page == UI_PAGE_CELLS, "esc closes help, keeps the page", fail);
+
+	/* titles per page */
+	s.page = UI_PAGE_OVERVIEW;
+	fail = chk(strcmp(ui_state_title(&s), "Overview") == 0, "title overview", fail);
+	s.page = UI_PAGE_CELLS;
+	fail = chk(strcmp(ui_state_title(&s), "Cells") == 0, "title cells", fail);
+	s.page = UI_PAGE_DETAILS;
+	fail = chk(strcmp(ui_state_title(&s), "Details") == 0, "title details", fail);
+	s.page = UI_PAGE_CAPTURE;
+	fail = chk(strcmp(ui_state_title(&s), "Capture") == 0, "title capture", fail);
+	s.page = UI_PAGE_METER;
+	fail = chk(strcmp(ui_state_title(&s), "Meter") == 0, "title meter", fail);
+	s.page = UI_PAGE_DIAG;
+	fail = chk(strcmp(ui_state_title(&s), "Diag") == 0, "title diag", fail);
+	s.page = UI_PAGE_OVERVIEW;
+	fail = chk(ui_state_hint(&s) != NULL && ui_state_hint(&s)[0] != 0, "hint non-empty", fail);
+
+	/* the letter map */
+	fail = chk(ui_action_of('s') == UI_ACT_SCAN && ui_action_of('l') == UI_ACT_LOCK
+		   && ui_action_of('x') == UI_ACT_XTAL && ui_action_of('d') == UI_ACT_DIAG
+		   && ui_action_of('r') == UI_ACT_RESET && ui_action_of('?') == UI_ACT_HELP
+		   && ui_action_of('h') == UI_ACT_HELP && ui_action_of('z') == UI_ACT_NONE
+		   && ui_action_of('S') == UI_ACT_SCAN, "ui_action_of map", fail);
+
+	printf(fail ? "%d FAILED\n" : "ui state ok\n", fail);
+	return fail ? 1 : 0;
+}
