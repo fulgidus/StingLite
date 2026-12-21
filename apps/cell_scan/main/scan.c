@@ -221,7 +221,8 @@ static void read_other_sibs(struct cell *c, uint64_t frame_start, struct esp_sdr
 {
 	const uint64_t mask = c->si.sib_schedule_mask; /* from SIB1's schedulingInfoList: bit = sib-Type */
 	if (!mask) return;
-	const unsigned period = c->si.si_period_frames * 10; /* frames per SI period (SIB1 si-Periodicity) */
+	const unsigned period = esp_sdr_si_period_ms(c->si.si_period_frames); /* ms per SI period (SIB1 si-Periodicity) */
+	if (!period) return; /* si-Periodicity 7: no sweep (next_sf divides by the period) */
 	const unsigned window = c->si.si_window_ms ? c->si.si_window_ms : 1; /* ms -> try each subframe in it */
 	for (unsigned i = 0; i < window; i++) {
 		if (i % 20 == 5) continue; /* SF5 of an even frame carries SIB1 */

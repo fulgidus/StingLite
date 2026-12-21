@@ -134,6 +134,10 @@ struct esp_sdr_sib_priority {
 	bool present;
 	unsigned priority;
 };
+/* SI window sweep period in milliseconds (si-Periodicity frames * 10). 0 when the cell's si-Periodicity
+ * is not supported (the 3-bit field can carry 7, which a cell should not send): the sweep must skip it
+ * instead of dividing by zero. */
+unsigned esp_sdr_si_period_ms(unsigned si_period_frames);
 int esp_sdr_sib3_parse(const uint8_t *si, size_t size, struct esp_sdr_sib_priority *out);
 int esp_sdr_sib5_parse(const uint8_t *si, size_t size, struct esp_sdr_sib_priority *out);
 int esp_sdr_sib6_parse(const uint8_t *si, size_t size, struct esp_sdr_sib_priority *out);

@@ -327,3 +327,7 @@ int esp_sdr_sib7_parse(const uint8_t *si, size_t size, struct esp_sdr_sib_priori
 	return in.truncated ? -EBADMSG : 0;
 }
 
+unsigned esp_sdr_si_period_ms(unsigned si_period_frames)
+{
+	return si_period_frames * 10U;
+}

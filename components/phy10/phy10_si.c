@@ -94,7 +94,8 @@ static int read_sib1(struct s3_lte_system_info *info, struct esp_sdr_rx_burst *b
 
 static int read_sib2(struct s3_lte_system_info *info, struct esp_sdr_rx_burst *burst)
 {
-	unsigned period = info->sib1.si_period_frames * 10;
+	unsigned period = esp_sdr_si_period_ms(info->sib1.si_period_frames);
+	if (!period) return -ENOMSG; /* si-Periodicity 7: no sweep (next_subframe divides by the period) */
 	unsigned phase = (period - info->sfn * 10 % period) % period;
 	unsigned window = info->sib1.si_window_ms;
 	enum { recorded_offset = 2, preferred_attempts = 3 };
@@ -123,7 +124,8 @@ static int read_sib2(struct s3_lte_system_info *info, struct esp_sdr_rx_burst *b
 static int read_other_sibs(struct s3_lte_system_info *info, struct esp_sdr_rx_burst *burst)
 {
 	const uint64_t mask = info->sib1.sib_schedule_mask;
-	unsigned period = info->sib1.si_period_frames * 10;
+	unsigned period = esp_sdr_si_period_ms(info->sib1.si_period_frames);
+	if (!period || !mask) return 0; /* si-Periodicity 7: no sweep */
 	unsigned phase = (period - info->sfn * 10 % period) % period;
 	unsigned window = info->sib1.si_window_ms;
 	for (unsigned i = 0; i < window; i++) {
