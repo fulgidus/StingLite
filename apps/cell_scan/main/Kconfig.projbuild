@@ -1,13 +1,24 @@
 menu "cell_scan"
+    choice CELL_SCAN_BOARD
+        prompt "Board"
+        default CELL_SCAN_BOARD_SUPERMINI
+        config CELL_SCAN_BOARD_SUPERMINI
+            bool "ESP32-S3 SuperMini (RGB LED on GPIO48)"
+        config CELL_SCAN_BOARD_CARDPUTER
+            bool "M5Stack Cardputer ADV (ST7789 240x135, TCA8418 keyboard)"
+    endchoice
     config VERDICT_LED_GPIO
         int "Verdict LED GPIO (WS2812 RGB)"
         range -1 48
-        default 48
+        default 48 if CELL_SCAN_BOARD_SUPERMINI
+        default -1 if CELL_SCAN_BOARD_CARDPUTER
         help
             GPIO of the WS2812 RGB LED that shows the scan verdict (red: prefers legacy,
             amber: a soft hint, green: clean). The ESP32-S3 SuperMini's onboard RGB LED is
             on GPIO48 (GRB order); -1 disables the LED and leaves the console as the surface.
             Some SuperMini batches wire other pins: check the board's pinout if it stays dark.
+            The Cardputer ADV has no WS2812 data pin (GPIO38 only powers the LED), so the LED
+            defaults to -1 there and the screen is the verdict surface.
     config CELL_SCAN_RX_ONLY
         bool
         default y
