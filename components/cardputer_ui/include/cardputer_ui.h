@@ -1,0 +1,68 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* The Cardputer ADV screen: ST7789 display, TCA8418 keyboard and battery drivers, the multi-screen UI
+ * (pages from ui_state.h, drawn by cardputer_ui.c) and the quick actions. ESP-only: the pure layout and
+ * state parts (ui_layout.h, ui_state.h) are host-tested; apps/cell_scan/main/board.c calls this. */
+#ifndef CARDPUTER_UI_H_
+#define CARDPUTER_UI_H_
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "ui_layout.h"
+#include "ui_state.h"
+
+/* The quick actions a key can fire (ui_action), wired by the app. Any field may be NULL. */
+struct ui_actions {
+	void (*scan)(void);
+	void (*lock)(void);
+	void (*xtal)(void);
+	void (*diag)(void);
+	void (*reset)(void);
+};
+
+enum { UI_CELLS_MAX = 32 };
+
+/* One cell's fields the screens show; board.c fills it from `struct cell` (scan.h). Strings are already
+ * formatted by the board layer (which owns the scan_verdict.h functions). */
+struct ui_cell {
+	int32_t khz;
+	int band, pci;
+	int signal_db, snr_db;        /* in dB x 10 (so 0.1 dB resolution) for the meter */
+	int width_mhz;               /* 0: no MIB */
+	int ports;
+	bool sib1;
+	unsigned tac, cell_id;
+	bool barred;
+	unsigned nplmn;
+	char plmn[48];               /* "222/01 ..." */
+	unsigned lte_prio, legacy_prio;
+	bool lte_set, legacy_set;
+	uint64_t sib_seen_mask;
+	int prach_index;             /* -1: not decoded */
+	char ra_rnti[40];            /* "5,10,15,..." */
+	bool null_cipher;
+	char redirect[16];           /* "geran", "none" */
+	char imsi[24];               /* "high", "info", "no" */
+	char seen_sibs[24];          /* "3,5,6,7" */
+	char reason[40];             /* scan_details_text: why no SIB1 details */
+	char verdict[20];            /* scan_cell_verdict_name (scan_verdict.h) */
+};
+
+/* Init the display, the keyboard and the battery sampler. 0 on success. */
+int cardputer_ui_init(const struct ui_actions *actions);
+/* The cells the screens show (owned by board.c); n <= UI_CELLS_MAX. */
+void cardputer_ui_set_cells(const struct ui_cell *cells, int n);
+/* Extra lines on the Diag page: gain, heap, build stamp (optional; NULL clears). */
+void cardputer_ui_diag_info(const char *stamp, const char *heap, const char *gain);
+/* The Overview's verdict line (the scan summary's worst tag; NULL/"" clears). */
+void cardputer_ui_summary(const char *line);
+/* Draw the current state with the model given. */
+void cardputer_ui_render(const struct ui_state *s, const struct ui_model *m);
+/* Read keys (non-blocking), route them through ui_state_key (updating s_state), run the action and redraw. */
+void cardputer_ui_poll(struct ui_state *s, const struct ui_model *m);
+/* Blocking getc for the shell: the next ASCII character, or -1 after timeout_ms. */
+int cardputer_ui_getc(int timeout_ms);
+/* The help overlay (the `?` legend). */
+void cardputer_ui_show_help(const struct ui_model *m);
+
+#endif
