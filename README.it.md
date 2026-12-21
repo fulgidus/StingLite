@@ -101,6 +101,11 @@ idf.py set-target esp32s3
 idf.py build flash monitor
 ```
 
+**M5Stack Cardputer ADV:** lo stesso scanner gira anche sulla Cardputer ADV (240x135, tastiera TCA8418, icona
+batteria): `sh scripts/make_cardputer_bin.sh` produce `cell_scan-cardputer.bin`, che si installa dall'M5
+Launcher; schermate e tasti sono descritti in [Getting started](docs/getting-started.md#cardputer-adv). Non
+ancora provato su hardware finché non arriva una prova sul campo.
+
 **2. Dalla console `lte>`:**
 
 | Comando | Cosa |

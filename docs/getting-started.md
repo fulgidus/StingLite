@@ -70,6 +70,43 @@ board's flash (NVS) when it is new or moved by more than 1 ppm. The connecting f
 (below, "Crystal correction"). Flashing another firmware keeps it; erasing the whole flash removes it. A scan
 starts with a ±50 kHz search (any board), then narrows to ±15 kHz once the crystal is known.
 
+### Cardputer ADV
+
+The same scanner also runs on the **M5Stack Cardputer ADV** (ESP32-S3FN8, 8 MB flash, no PSRAM: a 240x135
+ST7789V2 screen, a TCA8418 keyboard on the system I²C, a battery on ADC1). The screen becomes the verdict
+surface and the keyboard drives the same shell; the USB-CDC console stays as it is.
+
+- **Board choice:** `CONFIG_CELL_SCAN_BOARD_CARDPUTER` (menuconfig → cell_scan → Board → "M5Stack Cardputer
+  ADV"), or build with `CARDPUTER=1`. `sdkconfig.cardputer.defaults` sets 8 MB flash, QIO and
+  `VERDICT_LED_GPIO=-1`: the ADV has no WS2812 data pin (GPIO38 only powers the RGB LED, left high for the
+  backlight), so the RGB LED path is off on this board.
+- **Pins** (`components/cardputer_ui/include/cardputer_pins.h`): display ST7789 on SPI2 — MOSI G35, SCK G36,
+  CS G37, DC G34, RST G33, BL G38; keyboard TCA8418 at 0x34 on the system I²C — SDA G8, SCL G9, INT G11
+  (never drive G8/G9 as GPIO: the IMU and the audio codec share the bus); battery ADC1 channel 10 (GPIO10).
+- **Build:** `sh scripts/make_cardputer_bin.sh` (needs ESP-IDF v6.1.1, writes `cell_scan-cardputer.bin` at the
+  repo root), or `cd apps/cell_scan && idf.py -B <dir> -DCARDPUTER=1 set-target esp32s3 build`. The artifact is
+  the app `.bin` (starts with `0xE9`), not a merged image.
+- **Install from the M5 Launcher:** copy `cell_scan-cardputer.bin` to the SD card (or upload it through the
+  launcher's WebUI), open **Install** in the launcher and pick the file. The launcher writes it to an app slot
+  it manages; the stored crystal value lives in NVS and survives an install (erasing the flash removes it).
+- **Screens** (left/right cycle, wrapping): **Overview** (cells, verdict, crystal, battery), **Cells** (one row
+  per cell; up/down selects), **Details** (the selected cell: PLMN, TAC, cell, priorities, verdict),
+  **Capture** (the DL chain's view: prach-ConfigIndex/RA-RNTI, null cipher, redirect, IMSI request, seen SIBs),
+  **Meter** (signal/SNR bar), **Diag** (crystal, gain, heap, build stamp).
+- **Keys** (porkchop-style): `←/→` pages (Fn + `;` `,` left/right, Fn + `.` `/` up/down), `↑/↓` list selection,
+  `Enter` acts (scan on Overview, opens the selected cell, locks on Meter), `ESC` = the top-left `` ` `` key
+  goes back to Overview, letters are quick actions (`s` scan, `l` lock, `x` xtal, `d` diag, `r` reset) and `?`
+  shows the legend (any key closes it). The keyboard is also the shell's input (the prompt is printed on the
+  USB console, a typed line shows up there).
+- **Battery icon:** three cells at the top right plus a bolt while charging. There is no charger-status pin on
+  the ADV: the bolt is a heuristic (the voltage rose by ≥30 mV over the last ~30 s), so it can be wrong near a
+  full or flat battery. The percentage is a linear 3.3–4.2 V map of the divider voltage; the divider ratio
+  (`BATT_RATIO_X2`) is a board constant to measure.
+- **Untested on hardware:** the orientation (mirror_x + swap_xy, gap 40/53), the keymap, the divider ratio and
+  the charging heuristic come from M5Stack's docs and the xiaozhi-esp32 board file; they have not been tried
+  on a board yet. If the picture is rotated, flip the two calls in `cardputer_display.c`; if a key is wrong,
+  the map is `kbd_map` in `cardputer_kbd.c`.
+
 ## With a lab
 
 > **Lab use only.** Everything below assumes a shielded lab: the board cabled (through attenuators) to a test
