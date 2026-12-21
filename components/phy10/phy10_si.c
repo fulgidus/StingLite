@@ -153,6 +153,15 @@ static int read_other_sibs(struct s3_lte_system_info *info, struct esp_sdr_rx_bu
 	return 0;
 }
 
+/* Off by default: reading the priority SIBs sweeps a second SI window, extra captures before every
+ * attach. The lab build can turn it on (s3_lte_set_priority_read(true)). */
+static bool priority_read;
+
+void s3_lte_set_priority_read(bool on)
+{
+	priority_read = on;
+}
+
 int s3_lte_read_system_info(struct lte_ue *ue, struct s3_lte_system_info *info)
 {
 	struct esp_sdr_rx_burst burst;
@@ -182,6 +191,6 @@ int s3_lte_read_system_info(struct lte_ue *ue, struct s3_lte_system_info *info)
 		sib2_cache.tag = info->sib1.si_value_tag;
 		sib2_cache.rach = info->rach;
 	}
-	read_other_sibs(info, &burst);
+	if (priority_read) read_other_sibs(info, &burst);
 	return 0;
 }

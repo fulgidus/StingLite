@@ -411,6 +411,9 @@ struct s3_lte_prerach {
 extern struct s3_lte_prerach s3_lte_prerach;
 
 int s3_lte_read_system_info(struct lte_ue *ue, struct s3_lte_system_info *info);
+/* Opt-in for the priority SIB sweep in s3_lte_read_system_info: off by default (it adds a second
+ * SI window sweep, extra captures, before every attach). */
+void s3_lte_set_priority_read(bool on);
 
 #include "phy10_priv.h"
 
