@@ -292,7 +292,9 @@ They are read from the broadcast (no SIM, no attach) and printed with the scan:
 The parenthesised tag is the verdict: `prefers legacy` when the legacy priority is higher than the best LTE
 one (the 2G-downgrade indicator), `legacy only` when legacy neighbours are advertised with no LTE priority,
 `none` otherwise. The rule is one function, `scan_verdict.c`, unit-tested on the host.
-Each cell also gets a JSON line with `"lte_prio"`, `"legacy_prio"` and `"downgrade"`.
+Each cell also gets a JSON line with `"lte_prio"`, `"legacy_prio"` and `"downgrade"`. The SI message
+is walked entry by entry (`esp_sdr_si_scan`), so the usual SIB2 + SIB3 bundle in one message still
+yields SIB3, and each SI entry is swept with its own period and slot (SIB5 often sits in a later window).
 
 A SIB1 whose `schedulingInfoList` has a single entry is flagged too (Rayhunter's `incomplete_sib` hint:
 a real cell normally announces several SI messages): ` | sib1 incomplete` on the scan line and

@@ -38,7 +38,10 @@ sul 2G. Si leggono dalla broadcast (niente SIM, niente attach) e vengono stampat
 Il tag tra parentesi è il verdetto: `prefers legacy` quando la priorità legacy è più alta di quella LTE
 (indicatore del downgrade 2G), `legacy only` quando sono pubblicizzati solo vicini legacy senza priorità LTE,
 `none` altrimenti. La regola è una funzione sola, `scan_verdict.c`, testata sull'host.
-Ogni cella ha anche una riga JSON con `"lte_prio"`, `"legacy_prio"` e `"downgrade"`.
+Ogni cella ha anche una riga JSON con `"lte_prio"`, `"legacy_prio"` e `"downgrade"`. Il messaggio SI
+viene percorso entry per entry (`esp_sdr_si_scan`), quindi il consueto bundle SIB2 + SIB3 nello stesso
+messaggio dà comunque SIB3, e ogni entry SI ha il proprio periodo e la propria finestra (SIB5 sta spesso
+in una finestra successiva).
 
 Una cella forte (sync CRS sicuro) prende il MIB al primo frame; una debole (`no MIB (weak?)`) lo legge su
 più frame e lo conferma solo quando due frame concordano sull'identità della cella (larghezza, porte,

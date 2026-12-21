@@ -12,6 +12,11 @@ Marks: `[x]` done, `[ ]` to do, `[~]` needs a lab bench.
 ## Done
 
 - [x] SIB3/5/6/7 priorities decoded (`components/lte_phy/system_info.c`) from the broadcast.
+- [x] Review follow-up on upstream PR #23 (draft, rebased on upstream/main): SIB3 SIB5 layouts fixed
+      (optional bitmap before q-Hyst, q-OffsetCell 5 bits, PhysCellIdRange), every `sib-TypeAndInfo`
+      entry walked (`esp_sdr_si_scan`), per-entry SI period/slot sweep, si-Periodicity 7 guard,
+      320-byte SI buffer, phy10 priority sweep opt-in, 3GPP ASN.1 not vendored. Migrates the board
+      field-validation remains `[~]`.
 - [x] SI schedule from SIB1 (`sib_schedule_mask`, `si_period_frames`, `si_window_ms`); the other SIBs
       read in the SI window (`read_other_sibs`).
 - [x] 2G-downgrade verdict on the scan line and in the JSON: `prefers legacy` (legacy > LTE),
