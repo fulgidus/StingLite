@@ -179,3 +179,17 @@ int sdr_console_getc(void)
 {
 	return con_hw_getc();
 }
+
+/* The shell's input source (sdr_os.h): a hook when set (the Cardputer ADV keyboard), NULL otherwise. */
+static int (*getc_hook)(void);
+
+void sdr_console_set_getc(int (*fn)(void))
+{
+	getc_hook = fn;
+}
+
+int sdr_console_input_getc(void)
+{
+	if (getc_hook != NULL) return getc_hook();
+	return sdr_console_getc();
+}

@@ -78,7 +78,7 @@ void lab_shell_run(const struct lab_shell *app)
 
 	prompt();
 	for (;;) {
-		const int ch = sdr_console_getc();
+		const int ch = sdr_console_input_getc();
 		if (ch < 0) {
 			if (echoed) sdr_console_sync();
 			echoed = false;
