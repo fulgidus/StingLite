@@ -207,18 +207,19 @@ int esp_sdr_sib5_parse(const uint8_t *si, size_t size, struct esp_sdr_sib_priori
 		}
 		(void)rrc_read(&in, 2); /* neighCellConfig BIT STRING(2) */
 		if (opt & 0x04) (void)rrc_read(&in, 5); /* q-OffsetFreq ENUM(0..30) */
-		if (opt & 0x02) { /* InterFreqNeighCellList: 1..16 entries of (physCellId 9, q-OffsetCell 4) */
+		if (opt & 0x02) { /* InterFreqNeighCellList: 1..16 entries of (physCellId 9, q-OffsetCell 5) */
 			unsigned n = rrc_read(&in, 4) + 1;
 			for (unsigned j = 0; j < n; j++) {
-				(void)rrc_read(&in, 9);
-				(void)rrc_read(&in, 4);
+				(void)rrc_read(&in, 9); /* physCellId */
+				(void)rrc_read(&in, 5); /* q-OffsetCell: Q-OffsetRange ENUM of 31 values */
 			}
 		}
-		if (opt & 0x01) { /* InterFreqBlackCellList: 1..16 entries of (start 9, range 3) */
+		if (opt & 0x01) { /* InterFreqBlackCellList: 1..16 PhysCellIdRange: ext(1), start(9), range OPTIONAL */
 			unsigned n = rrc_read(&in, 4) + 1;
 			for (unsigned j = 0; j < n; j++) {
-				(void)rrc_read(&in, 9);
-				(void)rrc_read(&in, 3);
+				(void)rrc_read(&in, 1); /* PhysCellIdRange ext marker */
+				(void)rrc_read(&in, 9); /* start */
+				if (rrc_read(&in, 1)) (void)rrc_read(&in, 4); /* range ENUM(0..15), OPTIONAL */
 			}
 		}
 		if (in.truncated) return -EBADMSG;

@@ -50,6 +50,23 @@ CASES = [
         'intraFreqCellReselectionInfo': {'q-RxLevMin': -60, 'presenceAntennaPort1': True,
                                           'neighCellConfig': (b'\xc0', 2), 't-ReselectionEUTRA': 1},
     }, 7),
+    # Two carriers, the first with an interFreqNeighCellList member (q-OffsetCell is 5 bits: Q-OffsetRange
+    # has 31 values), so a 4-bit read desyncs the second carrier and loses its priority 6.
+    (('sib5', 'sib5_2carriers'), {'interFreqCarrierFreqList': [
+        {'dl-CarrierFreq': 2000, 'q-RxLevMin': -60, 't-ReselectionEUTRA': 1, 'threshX-High': 4,
+         'threshX-Low': 2, 'allowedMeasBandwidth': 'mbw6', 'presenceAntennaPort1': True,
+         'cellReselectionPriority': 1, 'neighCellConfig': (b'\xc0', 2),
+         'interFreqNeighCellList': [{'physCellId': 1, 'q-OffsetCell': 'dB24'}]},
+        {'dl-CarrierFreq': 3000, 'q-RxLevMin': -60, 't-ReselectionEUTRA': 1, 'threshX-High': 4,
+         'threshX-Low': 2, 'allowedMeasBandwidth': 'mbw6', 'presenceAntennaPort1': True,
+         'cellReselectionPriority': 6, 'neighCellConfig': (b'\xc0', 2)}]}, 6),
+    # One carrier with an interFreqBlackCellList member: PhysCellIdRange = ext bit, start (9), range
+    # OPTIONAL ENUM(16) (presence bit, then 4 bits). The old reader skipped 9 + 3 with no flags.
+    (('sib5', 'sib5_black'), {'interFreqCarrierFreqList': [
+        {'dl-CarrierFreq': 2000, 'q-RxLevMin': -60, 't-ReselectionEUTRA': 1, 'threshX-High': 4,
+         'threshX-Low': 2, 'allowedMeasBandwidth': 'mbw6', 'presenceAntennaPort1': True,
+         'cellReselectionPriority': 5, 'neighCellConfig': (b'\xc0', 2),
+         'interFreqBlackCellList': [{'start': 10, 'range': 'n8'}]}]}, 5),
     ('sib5', {'interFreqCarrierFreqList': [
         {'dl-CarrierFreq': 2000, 'q-RxLevMin': -60, 't-ReselectionEUTRA': 1, 'threshX-High': 4,
          'threshX-Low': 2, 'allowedMeasBandwidth': 'mbw6', 'presenceAntennaPort1': True,
