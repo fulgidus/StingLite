@@ -6,10 +6,12 @@
 #include <string.h>
 
 #include "esp_idf_version.h"
+#include "esp_heap_caps.h"
 #include "esp_system.h"
 
 #include <esp_sdr/esp_sdr.h>
 
+#include "board.h"
 #include "board_xtal.h"
 #include "lte_phy_internal.h"   /* pusch_arena_init() */
 
@@ -147,6 +149,43 @@ static bool needs_radio(const char *c)
 	       !strcmp(c, "diag") || !strcmp(c, "gain");
 }
 
+/* The quick actions the screen's keys fire (Cardputer): the same commands as the console. */
+static void ui_scan(void)
+{
+	char *w[] = {"scan"};
+	cmd_scan(w, 1);
+	board_scan_done(g_cells, g_n, g_stored);
+	board_frame();
+}
+
+static void ui_lock(void)
+{
+	/* lock the strongest cell of the last scan, or the band centre when there is none yet */
+	const int32_t khz = g_n > 0 ? g_cells[0].khz : 2140000;
+	scan_lock(khz, g_n > 0 ? g_cells[0].pci : -1, g_stored ? 3 : CS_SHIFTS_WIDE);
+}
+
+static void ui_xtal(void)
+{
+	char *w[] = {"xtal"};
+	cmd_xtal(w, 1);
+	board_frame();
+}
+
+static void ui_diag(void)
+{
+	char heap[48] = "";
+
+	(void)snprintf(heap, sizeof(heap), "free %u", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+	board_diag_info(build_stamp, heap, "40");
+	board_frame();
+}
+
+static void ui_reset(void)
+{
+	esp_restart();
+}
+
 static bool run(char **w, int n)
 {
 	if (g_start_rc != 0 && needs_radio(w[0])) { /* a failed start leaves the buffers NULL: say so, don't crash */
@@ -201,10 +240,14 @@ static void scan_task(void *arg)
 	if (rc == 0) rc = scan_init(NULL);
 	if (rc == 0) verdict_led_init();
 	g_start_rc = rc;
+	if (rc == 0) board_display_init(ui_scan, ui_lock, ui_xtal, ui_diag, ui_reset);
+	if (rc == 0 && board_getc_hook()) sdr_console_set_getc(board_getc_hook());
 	if (rc != 0) P("cell_scan: start failed (%d)\n", rc);
 	else P("cell_scan: ready; crystal %ld ppb (%s). Commands: scan [band | from to], nr [band | MHz], lock <MHz> [PCI], "
 	       "xtal [set <ppb> | clear], selftest, diag <MHz>\n", (long)ppb, g_stored ? "stored" : "not measured yet");
 	if (rc == 0) verdict_led_startup(); /* the fast rainbow once the console is up */
+	if (rc == 0) board_diag_info(build_stamp, "", "40");
+	if (rc == 0) board_frame();
 	static const struct lab_shell shell = {build_stamp, no_sim, sim_none, sim_clear, run};
 	lab_shell_run(&shell);
 }

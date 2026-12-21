@@ -254,6 +254,12 @@ void sdr_console_sync(void);
 /* One received byte, or -1 when none is waiting. */
 int sdr_console_getc(void);
 
+/* The shell's input source: a hook that returns the next character (-1: none yet), or NULL for the
+ * USB-Serial-JTAG console. sdr_console_input_getc() calls the hook when one is set (the Cardputer ADV
+ * keyboard); the default NULL leaves the console path unchanged. */
+int sdr_console_input_getc(void);
+void sdr_console_set_getc(int (*fn)(void));
+
 /* Init */
 
 /* Registers the per-core tick hooks of sdr_cycles64(); creates nothing else. Call once, early. */
