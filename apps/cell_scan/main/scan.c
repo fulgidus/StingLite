@@ -213,40 +213,42 @@ static void read_sib1(struct cell *c, uint64_t frame_start, struct esp_sdr_rx_bu
 	}
 }
 
-/* SIB3/5/6/7 in the SI window after SIB1. Each SI message carries one SIB (the first entry of its
- * sib-TypeAndInfo list); a parser rejects a payload whose entry key is not its own. Priorities only:
- * SIB3/SIB5 give the LTE serving/neighbour cellReselectionPriority, SIB6/SIB7 the legacy 3G/2G one.
- * The window is the cell's own SI period (SIB1 schedules it); the sweep covers one window at each phase. */
+/* SIB3/5/6/7 in the SI window after SIB1. Each schedulingInfoList entry is an SI message with its own
+ * period and its own slot (k * window) in the cell's SI period (36.331 5.2.1.2); the payload's sib-TypeAndInfo
+ * list is walked (esp_sdr_si_scan) so a message that bundles SIB2 + SIB3 still yields the priority.
+ * Priorities only: SIB3/SIB5 give the LTE serving/neighbour cellReselectionPriority, SIB6/SIB7 the legacy
+ * 3G/2G one. */
 static void read_other_sibs(struct cell *c, uint64_t frame_start, struct esp_sdr_rx_burst *b)
 {
-	const uint64_t mask = c->si.sib_schedule_mask; /* from SIB1's schedulingInfoList: bit = sib-Type */
-	if (!mask) return;
-	const unsigned period = esp_sdr_si_period_ms(c->si.si_period_frames); /* ms per SI period (SIB1 si-Periodicity) */
-	if (!period) return; /* si-Periodicity 7: no sweep (next_sf divides by the period) */
 	const unsigned window = c->si.si_window_ms ? c->si.si_window_ms : 1; /* ms -> try each subframe in it */
-	for (unsigned i = 0; i < window; i++) {
-		if (i % 20 == 5) continue; /* SF5 of an even frame carries SIB1 */
-		int start;
-		if (capture_sf(next_sf(frame_start, period, i), b, &start) != 0) continue;
-		uint8_t payload[96];
-		const int len = esp_sdr_si_from_capture(b->words, (int)b->count, start, (int)(i % 10), payload, sizeof(payload));
-		if (len <= 0) continue;
-		struct esp_sdr_sib_priority p;
-		if ((mask & (1ULL << 3)) && esp_sdr_sib3_parse(payload, (size_t)len, &p) == 0 && p.present) {
-			c->lte_prio = p.priority;
-			c->lte_prio_set = true;
-		}
-		if ((mask & (1ULL << 5)) && esp_sdr_sib5_parse(payload, (size_t)len, &p) == 0 && p.present) {
-			c->lte_prio = p.priority;
-			c->lte_prio_set = true;
-		}
-		if ((mask & (1ULL << 6)) && esp_sdr_sib6_parse(payload, (size_t)len, &p) == 0 && p.present) {
-			c->legacy_prio = p.priority;
-			c->legacy_prio_set = true;
-		}
-		if ((mask & (1ULL << 7)) && esp_sdr_sib7_parse(payload, (size_t)len, &p) == 0 && p.present) {
-			c->legacy_prio = p.priority;
-			c->legacy_prio_set = true;
+	const unsigned n = c->si.n_sched ? c->si.n_sched : 1;
+	for (unsigned k = 0; k < n && k < 32; k++) {
+		const uint64_t mask = c->si.sched_mask[k] ? c->si.sched_mask[k] : (k == 0 ? c->si.sib_schedule_mask : 0);
+		if (!mask) continue;
+		const unsigned period = esp_sdr_si_period_ms(c->si.sched_period_frames[k]
+								? c->si.sched_period_frames[k]
+								: c->si.si_period_frames);
+		if (!period) continue; /* si-Periodicity 7: no sweep (next_sf divides by the period) */
+		const unsigned slot = esp_sdr_si_slot_ms(k, window); /* the message's start in the SI period */
+		for (unsigned i = 0; i < window; i++) {
+			const unsigned sf = (slot + i) % period;
+			if (sf % 20 == 5) continue; /* SF5 of an even frame carries SIB1 */
+			int start;
+			if (capture_sf(next_sf(frame_start, period, sf), b, &start) != 0) continue;
+			uint8_t payload[96];
+			const int len = esp_sdr_si_from_capture(b->words, (int)b->count, start,
+								(int)(sf % 10), payload, sizeof(payload));
+			if (len <= 0) continue;
+			struct esp_sdr_si_priority si = {0};
+			(void)esp_sdr_si_scan(payload, (size_t)len, &si);
+			if (si.lte_set) {
+				c->lte_prio = si.lte;
+				c->lte_prio_set = true;
+			}
+			if (si.legacy_set) {
+				c->legacy_prio = si.legacy;
+				c->legacy_prio_set = true;
+			}
 		}
 	}
 }

@@ -19,6 +19,11 @@ struct sib1_info {
 	uint64_t sib_schedule_mask;
 	unsigned si_period_frames;	/* first schedulingInfoList si-Periodicity, in radio frames */
 	unsigned si_window_ms;		/* si-WindowLength, ms */
+	/* Per schedulingInfoList entry (SI message): its own si-Periodicity (frames, 0: unsupported) and the
+	 * SIBs it announces. A cell can put SIB5 in a later entry with a longer period and its own slot. */
+	unsigned n_sched;		/* number of entries, 1..32 */
+	unsigned sched_period_frames[32];
+	uint64_t sched_mask[32];
 };
 int sib1_cell(const uint8_t *b, int size, struct sib1_info *out);
 

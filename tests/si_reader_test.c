@@ -26,6 +26,12 @@ int main(void)
 		       esp_sdr_si_period_ms(8), esp_sdr_si_period_ms(64), esp_sdr_si_period_ms(512));
 		fail++;
 	}
+	if (esp_sdr_si_slot_ms(0, 1) != 0 || esp_sdr_si_slot_ms(1, 1) != 1 ||
+	    esp_sdr_si_slot_ms(3, 20) != 60) {
+		printf("FAIL: SI slot offsets (0/1/3 entries, w 1/1/20), got %u %u %u\n",
+		       esp_sdr_si_slot_ms(0, 1), esp_sdr_si_slot_ms(1, 1), esp_sdr_si_slot_ms(3, 20));
+		fail++;
+	}
 	if (fail) printf("%d FAILED\n", fail);
 	else printf("si period ok\n");
 	return fail ? 1 : 0;

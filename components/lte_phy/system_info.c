@@ -454,3 +454,8 @@ int esp_sdr_si_scan(const uint8_t *si, size_t size, struct esp_sdr_si_priority *
 	}
 	return in.truncated ? -ENOTSUP : 0;
 }
+
+unsigned esp_sdr_si_slot_ms(unsigned entry, unsigned window_ms)
+{
+	return entry * window_ms;
+}

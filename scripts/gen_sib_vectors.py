@@ -136,9 +136,18 @@ SIB1 = {'cellAccessRelatedInfo': {'plmn-IdentityList': [{'plmn-Identity': {'mcc'
         'si-WindowLength': 'ms1', 'systemInfoValueTag': 0}
 
 
-def sib1_wrapped() -> str:
+# SIB1 with two schedulingInfoList entries: entry 0 rf8 + SIB3, entry 1 rf64 + SIB5. Real cells put
+# SIB5 in a later entry with its own (longer) period: tests/sib1_app_golden_test.c checks the per-entry
+# period and mask (sched_period_frames[1] == 64, sched_mask[1] == 1 << 5).
+SIB1_TWO_ENTRIES = dict(SIB1, schedulingInfoList=[
+    {'si-Periodicity': 'rf8', 'sib-MappingInfo': ['sibType3']},
+    {'si-Periodicity': 'rf64', 'sib-MappingInfo': ['sibType5']}],
+    **{'si-WindowLength': 'ms10'})
+
+
+def sib1_wrapped(value=None) -> str:
     """SIB1 carries the 2-bit BCCH-DL-SCH wrapper with c1 = systemInformationBlockType1 (01)."""
-    pdu = SPEC.encode('SystemInformationBlockType1', SIB1)
+    pdu = SPEC.encode('SystemInformationBlockType1', SIB1 if value is None else value)
     bits = '01' + ''.join(f'{b:08b}' for b in pdu)
     bits += '0' * ((8 - len(bits) % 8) % 8)
     return ''.join(f'{int(bits[i:i + 8], 2):02x}' for i in range(0, len(bits), 8))
@@ -154,3 +163,4 @@ if __name__ == '__main__':
         print(f'("{name}", "{encode(kind, value)}", {prio}),')
     print('sib2_sib3_bundle', sib2_sib3_bundle())
     print('sib1', sib1_wrapped())
+    print('sib1_two_entries', sib1_wrapped(SIB1_TWO_ENTRIES))

@@ -58,15 +58,20 @@ int sib1_cell(const uint8_t *b, int size, struct sib1_info *out)
 	/* schedulingInfoList: 1..32 SI messages; each announces up to 32 SIBs by their sib-Type value (4-bit, or
 	 * 6-bit with the extension flag). One bit per announced sib-Type into sib_schedule_mask. */
 	const int n_sched = (int)bits(b, size, &pos, 5, &bad) + 1;
+	out->n_sched = (unsigned)n_sched;
 	for (int k = 0; k < n_sched && !bad; k++) {
 		const unsigned period = bits(b, size, &pos, 3, &bad); /* si-Periodicity */
 		if (k == 0 && period <= 6) out->si_period_frames = 8U << period;
+		if (k < 32 && period <= 6) out->sched_period_frames[k] = 8U << period;
 		const int n_sibs = (int)bits(b, size, &pos, 5, &bad);
 		for (int j = 0; j < n_sibs && !bad; j++) {
 			const bool ext = bits(b, size, &pos, 1, &bad) != 0;
 			const int type = (int)bits(b, size, &pos, ext ? 6 : 4, &bad);
 			/* SIB-Type ENUMERATED: sibType3=0 .. sibType11=8, so the SIB number is type + 3. */
-			if (type <= 8) out->sib_schedule_mask |= (uint64_t)1 << (type + 3);
+			if (type <= 8) {
+				out->sib_schedule_mask |= (uint64_t)1 << (type + 3);
+				if (k < 32) out->sched_mask[k] |= (uint64_t)1 << (type + 3);
+			}
 		}
 	}
 	if (out->tdd) (void)bits(b, size, &pos, 7, &bad); /* tdd-Config: subframeAssignment + specialSubframePatterns */

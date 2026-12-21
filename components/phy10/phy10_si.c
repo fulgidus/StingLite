@@ -137,21 +137,16 @@ static int read_other_sibs(struct s3_lte_system_info *info, struct esp_sdr_rx_bu
 		uint8_t payload[96];
 		int len = esp_sdr_si_from_capture(burst->words, burst->count, start, i % 10, payload, sizeof(payload));
 		if (len <= 0) continue;
-		struct esp_sdr_sib_priority p;
-		if ((mask & (1ULL << 3)) && esp_sdr_sib3_parse(payload, (size_t)len, &p) == 0 && p.present) {
-			info->lte_priority = p.priority; /* serving frequency priority from SIB3 */
+		/* the whole sib-TypeAndInfo list: a real message bundles SIB2 with SIB3 (SIB3 is not the
+		 * first entry), esp_sdr_si_scan walks them all. */
+		struct esp_sdr_si_priority si = {0};
+		(void)esp_sdr_si_scan(payload, (size_t)len, &si);
+		if (si.lte_set) {
+			info->lte_priority = si.lte;
 			info->lte_priority_set = true;
 		}
-		if ((mask & (1ULL << 5)) && esp_sdr_sib5_parse(payload, (size_t)len, &p) == 0 && p.present) {
-			info->lte_priority = p.priority; /* inter-frequency LTE neighbour priority from SIB5 */
-			info->lte_priority_set = true;
-		}
-		if ((mask & (1ULL << 6)) && esp_sdr_sib6_parse(payload, (size_t)len, &p) == 0 && p.present) {
-			info->legacy_priority = p.priority;
-			info->legacy_priority_set = true;
-		}
-		if ((mask & (1ULL << 7)) && esp_sdr_sib7_parse(payload, (size_t)len, &p) == 0 && p.present) {
-			info->legacy_priority = p.priority;
+		if (si.legacy_set) {
+			info->legacy_priority = si.legacy;
 			info->legacy_priority_set = true;
 		}
 	}
