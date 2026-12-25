@@ -37,34 +37,35 @@ int main(void)
 	}
 
 	struct sib1_info si;
-	if (sib1_cell(SIB1_WIDE8_HEX, (int)sizeof(SIB1_WIDE8_HEX), &si) != 0) {
+	struct sib1_sched sched = {0};
+	if (sib1_cell(SIB1_WIDE8_HEX, (int)sizeof(SIB1_WIDE8_HEX), &si, &sched) != 0) {
 		printf("FAIL: sib1_cell on the 8-entry wide SIB1\n");
 		fail++;
-	} else if (si.n_sched != 8 || si.si_window_ms != 1 || si.band != 1 ||
-		   si.sib_schedule_mask != (((1ULL << 10) - 1) ^ ((1ULL << 3) - 1)) ||
+	} else if (sched.n_sched != 8 || sched.si_window_ms != 1 || si.band != 1 ||
+		   sched.sib_schedule_mask != (((1ULL << 10) - 1) ^ ((1ULL << 3) - 1)) ||
 		   si.tac != 4321 || si.cell_id != 0) {
 		printf("FAIL: 8-entry wide SIB1 fields (n_sched %u window %u band %d mask %llx)\n",
-		       si.n_sched, si.si_window_ms, si.band, (unsigned long long)si.sib_schedule_mask);
+		       sched.n_sched, sched.si_window_ms, si.band, (unsigned long long)sched.sib_schedule_mask);
 		fail++;
 	}
 
-	if (sib1_cell(SIB1_WIDE32_HEX, (int)sizeof(SIB1_WIDE32_HEX), &si) != 0) {
+	if (sib1_cell(SIB1_WIDE32_HEX, (int)sizeof(SIB1_WIDE32_HEX), &si, &sched) != 0) {
 		printf("FAIL: sib1_cell on the 32-entry wide SIB1\n");
 		fail++;
 	} else {
 		/* 32 SI messages x 9 sibTypes (3..11) */
 		uint64_t want_mask = ((1ULL << 12) - 1) ^ ((1ULL << 3) - 1);
-		if (si.n_sched != 32 || si.si_window_ms != 1 || si.sib_schedule_mask != want_mask ||
-		    si.sched_period_frames[31] != 64) {
+		if (sched.n_sched != 32 || sched.si_window_ms != 1 || sched.sib_schedule_mask != want_mask ||
+		    sched.sched_period_frames[31] != 64) {
 			printf("FAIL: 32-entry wide SIB1 fields (n_sched %u window %u mask %llx period31 %u)\n",
-			       si.n_sched, si.si_window_ms, (unsigned long long)si.sib_schedule_mask,
-			       si.sched_period_frames[31]);
+			       sched.n_sched, sched.si_window_ms, (unsigned long long)sched.sib_schedule_mask,
+			       sched.sched_period_frames[31]);
 			fail++;
 		}
 		/* the anomalies: 32 with a 40 ms window is fine (i*w + w <= T_i: 31*40+40 = 1280 <= 5120);
 		 * and n_sched 32 is not "incomplete" */
-		if (scan_sib1_incomplete(si.n_sched) ||
-		    scan_si_schedule_anomalies(si.n_sched, si.si_window_ms, si.sched_period_frames) != 0) {
+		if (scan_sib1_incomplete(sched.n_sched) ||
+		    scan_si_schedule_anomalies(sched.n_sched, sched.si_window_ms, sched.sched_period_frames) != 0) {
 			printf("FAIL: the normal 32-entry schedule must not be flagged\n");
 			fail++;
 		}

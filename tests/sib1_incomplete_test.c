@@ -51,12 +51,13 @@ int main(void)
 		uint8_t buf[128];
 		int n = hex_to_bytes(v->hex, buf, sizeof(buf));
 		struct sib1_info si;
-		int rc = sib1_cell(buf, n, &si);
-		bool got = scan_sib1_incomplete(si.n_sched);
-		bool ok = rc == 0 && si.n_sched == v->exp_n_sched && si.sib_schedule_mask == v->exp_mask &&
+		struct sib1_sched sched = {0};
+		int rc = sib1_cell(buf, n, &si, &sched);
+		bool got = scan_sib1_incomplete(sched.n_sched);
+		bool ok = rc == 0 && sched.n_sched == v->exp_n_sched && sched.sib_schedule_mask == v->exp_mask &&
 			  got == v->incomplete;
 		printf("%-18s rc=%d n_sched=%u mask=0x%llx incomplete=%d (want %d) -> %s\n",
-		       v->what, rc, si.n_sched, (unsigned long long)si.sib_schedule_mask,
+		       v->what, rc, sched.n_sched, (unsigned long long)sched.sib_schedule_mask,
 		       (int)got, (int)v->incomplete, ok ? "ok" : "FAIL");
 		if (!ok) fail++;
 	}

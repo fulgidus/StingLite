@@ -20,7 +20,8 @@ int main(void)
 {
 	int fail = 0;
 	struct sib1_info si;
-	if (sib1_cell(SIB1_TDD_HEX, (int)sizeof(SIB1_TDD_HEX), &si) != 0) {
+	struct sib1_sched sched = {0};
+	if (sib1_cell(SIB1_TDD_HEX, (int)sizeof(SIB1_TDD_HEX), &si, &sched) != 0) {
 		printf("FAIL: sib1_cell on the TDD SIB1\n");
 		fail++;
 	} else {
@@ -32,9 +33,9 @@ int main(void)
 			printf("FAIL: TDD band (got %d, want 38)\n", si.band);
 			fail++;
 		}
-		if (si.n_sched != 1 || si.si_window_ms != 1 || si.sib_schedule_mask != (1ULL << 3)) {
-			printf("FAIL: TDD SIB1 schedule fields (n %u win %u mask %llx)\n", si.n_sched, si.si_window_ms,
-			       (unsigned long long)si.sib_schedule_mask);
+		if (sched.n_sched != 1 || sched.si_window_ms != 1 || sched.sib_schedule_mask != (1ULL << 3)) {
+			printf("FAIL: TDD SIB1 schedule fields (n %u win %u mask %llx)\n", sched.n_sched, sched.si_window_ms,
+			       (unsigned long long)sched.sib_schedule_mask);
 			fail++;
 		}
 	}
@@ -42,7 +43,7 @@ int main(void)
 	/* an FDD SIB1 has no tdd-Config: the fields stay -1 */
 	static const uint8_t SIB1_FDD_HEX[] = { 0x40, 0x48, 0x88, 0x03, 0x10, 0xe1, 0x00,
 						0x00, 0x00, 0x08, 0x28, 0x00, 0x00, 0x80, 0x00, 0x00 };
-	if (sib1_cell(SIB1_FDD_HEX, (int)sizeof(SIB1_FDD_HEX), &si) != 0 || si.tdd || si.tdd_sa != -1 ||
+	if (sib1_cell(SIB1_FDD_HEX, (int)sizeof(SIB1_FDD_HEX), &si, &sched) != 0 || si.tdd || si.tdd_sa != -1 ||
 	    si.tdd_ssp != -1) {
 		printf("FAIL: FDD SIB1 must have no TDD-Config (tdd %d sa %d ssp %d)\n", si.tdd, si.tdd_sa,
 		       si.tdd_ssp);

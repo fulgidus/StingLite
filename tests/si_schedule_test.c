@@ -53,13 +53,14 @@ int main(void)
 		uint8_t buf[128];
 		int n = hex_to_bytes(v->hex, buf, sizeof(buf));
 		struct sib1_info si;
-		int rc = sib1_cell(buf, n, &si);
-		unsigned got = scan_si_schedule_anomalies(si.n_sched, si.si_window_ms, si.sched_period_frames);
+		struct sib1_sched sched = {0};
+		int rc = sib1_cell(buf, n, &si, &sched);
+		unsigned got = scan_si_schedule_anomalies(sched.n_sched, sched.si_window_ms, sched.sched_period_frames);
 		bool ov = (got & SCAN_SI_ANOM_WINDOW_OVERFLOW) != 0;
-		bool ok = rc == 0 && si.n_sched == v->exp_n_sched && si.si_window_ms == v->exp_window_ms &&
+		bool ok = rc == 0 && sched.n_sched == v->exp_n_sched && sched.si_window_ms == v->exp_window_ms &&
 			  ov == v->overflow;
 		printf("%-16s rc=%d n_sched=%u window=%u overflow=%d (want %d) -> %s\n",
-		       v->what, rc, si.n_sched, si.si_window_ms, (int)ov, (int)v->overflow, ok ? "ok" : "FAIL");
+		       v->what, rc, sched.n_sched, sched.si_window_ms, (int)ov, (int)v->overflow, ok ? "ok" : "FAIL");
 		if (!ok) fail++;
 	}
 

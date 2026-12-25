@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "esp_attr.h"
 #include "esp_idf_version.h"
 #include "esp_system.h"
 
@@ -23,7 +24,8 @@
 #define P sdr_console_printf
 
 static const char build_stamp[] = LTE_BUILD_STAMP;
-static struct cell g_cells[SCAN_CELLS_MAX];
+/* In RTC RAM, which nothing else uses here: the radio and the scan buffers need the internal RAM in large blocks. */
+static RTC_DATA_ATTR struct cell g_cells[SCAN_CELLS_MAX];
 static int g_n = -1;		/* cells of the last scan, -1: none yet */
 static bool g_stored;		/* the crystal value came from NVS */
 static int g_start_rc = -1;	/* scan_task's start: 0 once the radio and the scan buffers are up */

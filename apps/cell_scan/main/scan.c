@@ -286,7 +286,15 @@ static int read_mib(struct cell *c, uint64_t *frame_start, struct esp_sdr_rx_bur
 
 #if CONFIG_LTE_PHY_ANY_CELL /* else (apps/mhz20) up to the MIB: the 10 MHz SIB1 decoder is built for one cell */
 /* SIB1: subframe 5 of even frames. */
-static void read_sib1(struct cell *c, uint64_t frame_start, struct esp_sdr_rx_burst *b)
+static void keep_sched(struct cell *c, const struct sib1_sched *s)
+{
+	c->sib_schedule_mask = (uint16_t)s->sib_schedule_mask;
+	c->n_sched = (uint8_t)s->n_sched;
+	c->si_overflow = (scan_si_schedule_anomalies(s->n_sched, s->si_window_ms, s->sched_period_frames) &
+			  SCAN_SI_ANOM_WINDOW_OVERFLOW) != 0;
+}
+
+static void read_sib1(struct cell *c, uint64_t frame_start, struct esp_sdr_rx_burst *b, struct sib1_sched *sched)
 {
 	const unsigned phase = (unsigned)(c->sfn % 2) * 10U + 5U;
 	for (int attempt = 0; attempt < 8 && !c->sib1; attempt++) {
@@ -307,7 +315,7 @@ static void read_sib1(struct cell *c, uint64_t frame_start, struct esp_sdr_rx_bu
 			esp_sdr_dl_set_cfo(cfo_was);
 			len = esp_sdr_si_from_capture(b->words, (int)b->count, start_cp, 5, payload, sizeof(payload));
 		}
-		const int parsed = len > 0 ? sib1_cell(payload, len, &c->si) : -1;
+		const int parsed = len > 0 ? sib1_cell(payload, len, &c->si, sched) : -1;
 		if (scan_diag) {
 			int cfi = 0;
 			float pcfich = 0;
@@ -335,7 +343,9 @@ static void read_sib1_20(struct cell *c, uint64_t frame_start, float cfo)
 		if (scan_diag)
 			P("diag   SIB1 20 MHz try %d: %d (CFI %d, PCFICH %.2f, SNR %.1f dB)\n", attempt, len, control.cfi,
 			  control.pcfich_quality, control.snr_db);
-		c->sib1 = len > 0 && sib1_cell(payload, len, &c->si) == 0;
+		struct sib1_sched sched;
+		c->sib1 = len > 0 && sib1_cell(payload, len, &c->si, &sched) == 0;
+		if (c->sib1) keep_sched(c, &sched);
 		if (len == -ENOMEM) {
 			c->sib1_no_mem = true;
 			break;
@@ -349,27 +359,28 @@ static void read_sib1_20(struct cell *c, uint64_t frame_start, float cfo)
  * Priorities only: SIB3/SIB5 give the LTE serving/neighbour cellReselectionPriority, SIB6/SIB7 the legacy
  * 3G/2G one. */
 #define SI_SWEEP_MAX 16 /* capture budget per cell: the sweep must not stall a scan for long */
-static void read_other_sibs(struct cell *c, uint64_t frame_start, struct esp_sdr_rx_burst *b)
+static void read_other_sibs(struct cell *c, const struct sib1_sched *sched, uint64_t frame_start,
+			    struct esp_sdr_rx_burst *b)
 {
 	/* Nothing left to learn: both priorities are already known. */
 	if (c->lte_prio_set && c->legacy_prio_set) return;
-	const unsigned window = c->si.si_window_ms ? c->si.si_window_ms : 1; /* ms -> try each subframe in it */
-	const unsigned n = c->si.n_sched ? c->si.n_sched : 1;
+	const unsigned window = sched->si_window_ms ? sched->si_window_ms : 1; /* ms -> try each subframe in it */
+	const unsigned n = sched->n_sched ? sched->n_sched : 1;
 	/* Which SIBs the schedule promises: the sweep can stop as soon as all of them were decoded. */
 	uint64_t want = 0;
 	for (unsigned k = 0; k < n && k < 32; k++) {
-		const uint64_t mask = c->si.sched_mask[k] ? c->si.sched_mask[k] : (k == 0 ? c->si.sib_schedule_mask : 0);
+		const uint64_t mask = sched->sched_mask[k] ? sched->sched_mask[k] : (k == 0 ? sched->sib_schedule_mask : 0);
 		want |= mask & ((1ULL << 3) | (1ULL << 5) | (1ULL << 6) | (1ULL << 7));
 	}
 	if (!want) return;
 	uint64_t seen = 0;
 	unsigned attempts = 0;
 	for (unsigned k = 0; k < n && k < 32 && attempts < SI_SWEEP_MAX; k++) {
-		const uint64_t mask = c->si.sched_mask[k] ? c->si.sched_mask[k] : (k == 0 ? c->si.sib_schedule_mask : 0);
+		const uint64_t mask = sched->sched_mask[k] ? sched->sched_mask[k] : (k == 0 ? sched->sib_schedule_mask : 0);
 		if (!mask || !(mask & (want & ~seen))) continue;
-		const unsigned period = esp_sdr_si_period_ms(c->si.sched_period_frames[k]
-								? c->si.sched_period_frames[k]
-								: c->si.si_period_frames);
+		const unsigned period = esp_sdr_si_period_ms(sched->sched_period_frames[k]
+								? sched->sched_period_frames[k]
+								: sched->si_period_frames);
 		if (!period) continue; /* si-Periodicity 7: no sweep (next_sf divides by the period) */
 		const unsigned slot = esp_sdr_si_slot_ms(k, window); /* the message's start in the SI period */
 		/* Anchor the window on the SFN of the frame we are in (TS 36.331 5.2.1.2, the window for entry k
@@ -392,7 +403,7 @@ static void read_other_sibs(struct cell *c, uint64_t frame_start, struct esp_sdr
 			struct esp_sdr_si_priority si = {0};
 			if (esp_sdr_si_scan(payload, (size_t)len, &si) != 0) continue;
 			seen |= si.seen_mask;
-			c->sib_seen_mask |= si.seen_mask;
+			c->sib_seen_mask |= (uint16_t)si.seen_mask;
 			if (si.lte_set) {
 				c->lte_prio = si.lte;
 				c->lte_prio_set = true;
@@ -485,9 +496,11 @@ static void details(struct cell *c)
 #if CONFIG_LTE_PHY_ANY_CELL
 		if (c->nprb == 50 && c->ports != 1) {
 			esp_sdr_dl_set_cfo(c->xtal_ok ? 0.0f : cfo);
-			read_sib1(c, frame_start, &b);
+			struct sib1_sched sched = {0};
+			read_sib1(c, frame_start, &b, &sched);
+			if (c->sib1) keep_sched(c, &sched);
 			if (scan_diag && c->sib1) read_sib2_diag(c, frame_start, &b);
-			if (c->sib1) read_other_sibs(c, frame_start, &b); /* SIB3/5/6/7 priorities from this SIB1's schedule */
+			if (c->sib1) read_other_sibs(c, &sched, frame_start, &b); /* SIB3/5/6/7 priorities from this SIB1's schedule */
 		} else if ((c->nprb == 75 || c->nprb == 100) && c->ports != 1 && !c->sib1_no_mem)
 			read_sib1_20(c, frame_start, c->xtal_ok ? 0.0f : cfo);
 		if (scan_diag) read_sfn_diag(c, frame_start, &b);
@@ -651,11 +664,10 @@ static struct scan_signals cell_signals(const struct cell *c)
 							     c->legacy_prio);
 	const unsigned ida = scan_cell_identity_anomalies(c->khz, (unsigned)c->si.band, c->pci);
 	struct scan_signals sg = {
-		.hint = scan_cell_flagged(c->sib1 && scan_sib1_incomplete(c->si.n_sched),
-					  c->sib1 ? scan_sib1_anomalies(c->si.n_sched, c->si.nplmn, c->si.barred) : 0,
-					  c->sib1 ? scan_si_schedule_anomalies(c->si.n_sched, c->si.si_window_ms,
-									      c->si.sched_period_frames) : 0,
-					  c->sib1 && scan_si_unseen(c->si.sib_schedule_mask, c->sib_seen_mask) != 0,
+		.hint = scan_cell_flagged(c->sib1 && scan_sib1_incomplete(c->n_sched),
+					  c->sib1 ? scan_sib1_anomalies(c->n_sched, c->si.nplmn, c->si.barred) : 0,
+					  c->sib1 ? (c->si_overflow ? SCAN_SI_ANOM_WINDOW_OVERFLOW : SCAN_SI_ANOM_NONE) : 0,
+					  c->sib1 && scan_si_unseen(c->sib_schedule_mask, c->sib_seen_mask) != 0,
 					  scan_priority_hints(c->lte_prio_set, c->lte_prio, c->legacy_prio_set,
 							      c->legacy_prio),
 					  ida),
@@ -714,13 +726,13 @@ void scan_print(const struct cell *c, int n)
 			}
 		}
 		/* Rayhunter's incomplete_sib: a SIB1 with a one-entry schedulingInfoList reads as incomplete. */
-		if (c->sib1 && scan_sib1_incomplete(c->si.n_sched)) {
+		if (c->sib1 && scan_sib1_incomplete(c->n_sched)) {
 			size_t at = strlen(details);
 			snprintf(details + at, sizeof(details) - at, " | sib1 incomplete");
 		}
 		/* SIB1 anomalies (scan_verdict.c): more than one PLMN, or barred while scheduling SI. */
 		const unsigned sib1_anom = c->sib1
-			? scan_sib1_anomalies(c->si.n_sched, (unsigned)c->si.nplmn, c->si.barred) : 0;
+			? scan_sib1_anomalies(c->n_sched, (unsigned)c->si.nplmn, c->si.barred) : 0;
 		if (sib1_anom & SCAN_SIB1_ANOM_MULTI_PLMN) {
 			size_t at = strlen(details);
 			snprintf(details + at, sizeof(details) - at, " | multi-plmn");
@@ -732,13 +744,12 @@ void scan_print(const struct cell *c, int n)
 		/* SI schedule consistency (scan_verdict.c): a window spilling past its period, and a SIB
 		 * announced in the schedule that never decoded in the SI window sweep. */
 		if (c->sib1) {
-			const unsigned si_anom = scan_si_schedule_anomalies(
-				c->si.n_sched, c->si.si_window_ms, c->si.sched_period_frames);
+			const unsigned si_anom = (c->si_overflow ? SCAN_SI_ANOM_WINDOW_OVERFLOW : SCAN_SI_ANOM_NONE);
 			if (si_anom & SCAN_SI_ANOM_WINDOW_OVERFLOW) {
 				size_t at = strlen(details);
 				snprintf(details + at, sizeof(details) - at, " | si window overlaps");
 			}
-			const uint64_t unseen = scan_si_unseen(c->si.sib_schedule_mask, c->sib_seen_mask);
+			const uint64_t unseen = scan_si_unseen(c->sib_schedule_mask, c->sib_seen_mask);
 			if (unseen) {
 				size_t at = strlen(details);
 				snprintf(details + at, sizeof(details) - at, " | announced SIB unseen");
@@ -811,14 +822,14 @@ void scan_print(const struct cell *c, int n)
 			       (long)x->ppb);
 		if (x->sib1) P(",\"plmn\":[%s],\"tac\":%u,\"cell_id\":%u,\"barred\":%s", p, x->si.tac, x->si.cell_id,
 			       x->si.barred ? "true" : "false");
-		if (x->sib1 && scan_sib1_incomplete(x->si.n_sched)) P(",\"sib1_incomplete\":true");
+		if (x->sib1 && scan_sib1_incomplete(x->n_sched)) P(",\"sib1_incomplete\":true");
 		if (x->sib1) {
-			const unsigned a = scan_sib1_anomalies(x->si.n_sched, (unsigned)x->si.nplmn, x->si.barred);
+			const unsigned a = scan_sib1_anomalies(x->n_sched, (unsigned)x->si.nplmn, x->si.barred);
 			if (a & SCAN_SIB1_ANOM_MULTI_PLMN) P(",\"sib1_multi_plmn\":true");
 			if (a & SCAN_SIB1_ANOM_BARRED_SI) P(",\"sib1_barred_si\":true");
-			if (scan_si_schedule_anomalies(x->si.n_sched, x->si.si_window_ms, x->si.sched_period_frames) &
+			if ((x->si_overflow ? SCAN_SI_ANOM_WINDOW_OVERFLOW : SCAN_SI_ANOM_NONE) &
 			    SCAN_SI_ANOM_WINDOW_OVERFLOW) P(",\"si_window_overlap\":true");
-			if (scan_si_unseen(x->si.sib_schedule_mask, x->sib_seen_mask) != 0)
+			if (scan_si_unseen(x->sib_schedule_mask, x->sib_seen_mask) != 0)
 				P(",\"si_unseen\":true");
 			const unsigned ida = scan_cell_identity_anomalies(x->khz, (unsigned)x->si.band, x->pci);
 			if (ida & SCAN_ID_ANOM_BAND) P(",\"band_mismatch\":true");

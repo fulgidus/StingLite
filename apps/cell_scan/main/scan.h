@@ -20,6 +20,11 @@ struct sib1_info {
 	/* TDD-Config (36.331 6.3.2, only in a TDD cell's SIB1): subframeAssignment sa0..sa6, and
 	 * specialSubframePatterns ssp0..ssp8. -1 when the SIB1 carries no TDD-Config. */
 	int tdd_sa, tdd_ssp;
+};
+
+/* SIB1's schedulingInfoList: only needed while a cell's other SIBs are read, so it stays out of struct cell (the scan
+ * keeps SCAN_CELLS_MAX of those in internal RAM, and the radio start needs a 24 KB block there). */
+struct sib1_sched {
 	/* one bit per sib-Type announced in SIB1's schedulingInfoList (sib-Type value, 3 SIB3 ... 7 SIB7) */
 	uint64_t sib_schedule_mask;
 	unsigned si_period_frames;	/* first schedulingInfoList si-Periodicity, in radio frames */
@@ -30,7 +35,8 @@ struct sib1_info {
 	unsigned sched_period_frames[32];
 	uint64_t sched_mask[32];
 };
-int sib1_cell(const uint8_t *b, int size, struct sib1_info *out);
+/* sched may be NULL. */
+int sib1_cell(const uint8_t *b, int size, struct sib1_info *out, struct sib1_sched *sched);
 
 struct cell {
 	int32_t khz;		/* the raster point */
@@ -47,10 +53,13 @@ struct cell {
 	struct sib1_info si;
 	/* cellReselectionPriority from the broadcast SIBs (36.331): highest LTE neighbour/serving priority and
 	 * highest legacy 3G/2G neighbour priority, set only when the corresponding SIB decoded. */
-	unsigned lte_prio, legacy_prio;
+	uint8_t lte_prio, legacy_prio;
 	bool lte_prio_set, legacy_prio_set;
-	/* SIBs of the schedule whose payload decoded during the SI window sweep (bit = SIB number). */
-	uint64_t sib_seen_mask;
+	/* What the verdicts need of the schedule: its SIBs and those that decoded in the SI window sweep (bit = SIB
+	 * number), its entries, and whether an SI window spills past its period. */
+	uint16_t sib_schedule_mask, sib_seen_mask;
+	uint8_t n_sched;
+	bool si_overflow;
 	/* SIB2's prach-ConfigIndex (0..15, -1 not decoded): the PRACH subframes of the cell, from which the
 	 * RA-RNTIs it will answer follow (scan_rnti_ra_list). */
 	int prach_index;
@@ -67,6 +76,8 @@ struct cell {
 };
 
 #define SCAN_CELLS_MAX 32
+/* 32 cells with the SI schedule inside took 14 KB more and scan_init() returned -ENOMEM on the board. */
+_Static_assert(sizeof(struct cell) <= 200, "struct cell: too large for SCAN_CELLS_MAX of them in internal RAM");
 /* Largest SIB1 payload a cell can carry: 32 SI messages x 32 SIB types (22.5 km cell, a 15/20 MHz SIB1
  * is a few hundred bytes; the 10 MHz buffer of 128 was only growing with schedulingInfoList). */
 #define SCAN_SIB1_MAX_BYTES 320

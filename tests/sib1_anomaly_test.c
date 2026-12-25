@@ -54,8 +54,9 @@ int main(void)
 		uint8_t buf[128];
 		int n = hex_to_bytes(v->hex, buf, sizeof(buf));
 		struct sib1_info si;
-		int rc = sib1_cell(buf, n, &si);
-		unsigned got = scan_sib1_anomalies(si.n_sched, (unsigned)si.nplmn, si.barred);
+		struct sib1_sched sched = {0};
+		int rc = sib1_cell(buf, n, &si, &sched);
+		unsigned got = scan_sib1_anomalies(sched.n_sched, (unsigned)si.nplmn, si.barred);
 		bool ok = rc == 0 && si.nplmn == (int)v->exp_nplmn && si.barred == v->exp_barred &&
 			  got == v->exp_mask;
 		printf("%-18s rc=%d nplmn=%d barred=%d mask=0x%x (want 0x%x) -> %s\n",
