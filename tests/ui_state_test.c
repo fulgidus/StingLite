@@ -84,11 +84,44 @@ int main(void)
 	s.page = UI_PAGE_METER;
 	act = ui_state_key(&s, key(UI_KEY_ENTER), &m);
 	fail = chk(act == UI_ACT_LOCK && s.page == UI_PAGE_METER, "enter on meter -> lock", fail);
-	/* the hints fit the row */
-	for (int p = 0; p < UI_PAGE_COUNT; p++) {
-		s.page = (enum ui_page)p;
-		fail = chk(strlen(ui_state_hint(&s)) <= UI_COLS, "hint fits", fail);
+	/* the hints fit the row, whatever the radio does, and the arrows are not glued together */
+	for (int p = 0; p < UI_PAGE_COUNT * 6; p++) {
+		s.page = (enum ui_page)(p % UI_PAGE_COUNT);
+		m.run = (enum ui_run)(p / UI_PAGE_COUNT % 3);
+		m.paused = p / UI_PAGE_COUNT >= 3;
+		fail = chk(strlen(ui_state_hint(&s, &m)) <= UI_COLS, "hint fits", fail);
+		fail = chk(!strstr(ui_state_hint(&s, &m), "<>"), "space between < and >", fail);
 	}
+	m.run = UI_RUN_IDLE;
+	m.paused = false;
+
+	/* while a scan runs the pages work and only s stops it */
+	m.run = UI_RUN_SCAN;
+	s.page = UI_PAGE_OVERVIEW;
+	for (int i = 0; i < UI_PAGE_COUNT; i++) {
+		fail = chk(ui_state_key(&s, key(UI_KEY_RIGHT), &m) == UI_ACT_NONE, "scan: right only changes page", fail);
+		fail = chk(ui_state_key(&s, ch('s'), &m) == UI_ACT_STOP, "scan: s stops on any page", fail);
+	}
+	fail = chk(s.page == UI_PAGE_OVERVIEW, "scan: the pages go round", fail);
+	fail = chk(ui_state_key(&s, key(UI_KEY_ENTER), &m) == UI_ACT_NONE, "scan: enter does not stop it", fail);
+	s.page = UI_PAGE_CELLS;
+	ui_state_key(&s, key(UI_KEY_DOWN), &m);
+	fail = chk(s.sel == 1, "scan: down selects", fail);
+	ui_state_key(&s, key(UI_KEY_UP), &m);
+	fail = chk(ui_state_key(&s, key(UI_KEY_ENTER), &m) == UI_ACT_NONE && s.page == UI_PAGE_DETAILS, "scan: enter opens a cell", fail);
+	fail = chk(ui_state_key(&s, ch('l'), &m) == UI_ACT_NONE, "scan: l waits", fail);
+	fail = chk(ui_state_key(&s, ch('n'), &m) == UI_ACT_NONE, "scan: n waits", fail);
+	fail = chk(ui_state_key(&s, ch('x'), &m) == UI_ACT_NONE && s.page == UI_PAGE_DIAG, "scan: x only shows Diag", fail);
+	fail = chk(ui_state_key(&s, ch('r'), &m) == UI_ACT_RESET, "scan: r restarts", fail);
+	s.page = UI_PAGE_METER;
+	fail = chk(ui_state_key(&s, key(UI_KEY_ENTER), &m) == UI_ACT_NONE, "scan: enter on meter waits", fail);
+	/* a lock: s, l and enter on its page stop it, the pages do not */
+	m.run = UI_RUN_LOCK;
+	fail = chk(ui_state_key(&s, key(UI_KEY_ENTER), &m) == UI_ACT_STOP, "lock: enter on meter stops", fail);
+	fail = chk(ui_state_key(&s, ch('l'), &m) == UI_ACT_STOP && ui_state_key(&s, ch('s'), &m) == UI_ACT_STOP, "lock: l and s stop", fail);
+	fail = chk(ui_state_key(&s, key(UI_KEY_LEFT), &m) == UI_ACT_NONE, "lock: left only changes page", fail);
+	m.run = UI_RUN_IDLE;
+	fail = chk(ui_state_key(&s, ch('n'), &m) == UI_ACT_NEW, "n -> new scan", fail);
 
 	/* esc -> overview */
 	s.page = UI_PAGE_DETAILS;
@@ -142,14 +175,14 @@ int main(void)
 	s.page = UI_PAGE_DIAG;
 	fail = chk(strcmp(ui_state_title(&s), "Diag") == 0, "title diag", fail);
 	s.page = UI_PAGE_OVERVIEW;
-	fail = chk(ui_state_hint(&s) != NULL && ui_state_hint(&s)[0] != 0, "hint non-empty", fail);
+	fail = chk(ui_state_hint(&s, &m) != NULL && ui_state_hint(&s, NULL)[0] != 0, "hint non-empty", fail);
 
 	/* the letter map */
 	fail = chk(ui_action_of('s') == UI_ACT_SCAN && ui_action_of('l') == UI_ACT_LOCK
 		   && ui_action_of('x') == UI_ACT_XTAL && ui_action_of('d') == UI_ACT_DIAG
 		   && ui_action_of('r') == UI_ACT_RESET && ui_action_of('?') == UI_ACT_HELP
 		   && ui_action_of('h') == UI_ACT_HELP && ui_action_of('z') == UI_ACT_NONE
-		   && ui_action_of('S') == UI_ACT_SCAN, "ui_action_of map", fail);
+		   && ui_action_of('S') == UI_ACT_SCAN && ui_action_of('n') == UI_ACT_NEW, "ui_action_of map", fail);
 
 	printf(fail ? "%d FAILED\n" : "ui state ok\n", fail);
 	return fail ? 1 : 0;

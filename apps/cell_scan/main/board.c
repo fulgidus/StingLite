@@ -15,12 +15,14 @@
 #if CONFIG_CELL_SCAN_BOARD_CARDPUTER
 
 #include "cardputer_ui.h"
+#include "esp_timer.h"
 #include "sdr_os.h"
 
 static const struct cell *g_scan_cells;	/* app_main.c's array: converted when drawn, a second copy costs 9 KB of RAM */
 static struct ui_state g_state = {.page = UI_PAGE_OVERVIEW, .sel = 0, .help = false};
 static struct ui_model g_model;
-static bool g_busy;	/* a command runs: a key only stops it */
+static bool g_busy;	/* a command runs */
+static bool g_stop;	/* the stop key: kept until the scan or the lock takes it */
 
 /* The detection engine's verdict for one cell (scan_verdict.h): downgrade from the priorities decoded (plus
  * the soft hints the SIB1 schedule gives) and the downlink signals the foreign chain sets. */
@@ -45,6 +47,11 @@ static enum scan_cell_verdict cell_verdict(const struct cell *c)
 		sg.hint = scan_cell_flagged(scan_sib1_incomplete(c->n_sched), sib1a, sia, unseen != 0, ph, ida);
 	}
 	return scan_detect(&sg);
+}
+
+static enum ui_level verdict_level(enum scan_cell_verdict v)
+{
+	return v == SCAN_CELL_CLEAN ? UI_LVL_GOOD : v == SCAN_CELL_HINT || v == SCAN_CELL_LEGACY_ONLY ? UI_LVL_WARN : UI_LVL_BAD;
 }
 
 /* Cell i of the last scan as the screens show it. */
@@ -115,8 +122,9 @@ static void ui_cell_at(int i, struct ui_cell *u)
 	}
 	const enum scan_cell_verdict v = cell_verdict(c);
 	/* Nothing found in a cell whose SIB1 was not read says nothing about it: not "clean". */
-	snprintf(u->verdict, sizeof(u->verdict), "%s",
-		 v == SCAN_CELL_CLEAN && !c->sib1 ? "not read" : scan_cell_verdict_name(v));
+	const bool unread = v == SCAN_CELL_CLEAN && !c->sib1;
+	snprintf(u->verdict, sizeof(u->verdict), "%s", unread ? "not read" : scan_cell_verdict_name(v));
+	u->level = unread ? UI_LVL_UNKNOWN : verdict_level(v);
 }
 
 void board_cells(const struct cell *cells, int n)
@@ -130,14 +138,18 @@ void board_cells(const struct cell *cells, int n)
 static int tenths(float db) { return (int)(db * 10.0f + (db < 0 ? -0.5f : 0.5f)); }
 
 /* scan_progress (scan.h): the screen while a scan or a lock runs. */
-static void board_progress(int32_t khz, int n, const struct cell *seen)
+static void board_progress(int32_t khz, int n, int permille, const struct cell *seen)
 {
-	g_model.scan_running = true;
 	g_model.scan_khz = (int)khz;
-	if (n >= 0) g_model.ncells = n;
+	if (n >= 0) {
+		g_model.ncells = n;
+		g_model.permille = permille;
+		if (g_scan_cells) board_cells(g_scan_cells, n);
+	}
 	if (seen) {
-		g_model.signal_db = seen->pci >= 0 ? tenths(seen->signal_db) : 0;
-		g_model.snr_db = seen->pci >= 0 ? tenths(seen->snr_db) : 0;
+		g_model.heard = seen->pci >= 0;
+		g_model.lock_signal_db = tenths(seen->signal_db);
+		g_model.lock_snr_db = tenths(seen->snr_db);
 	}
 	board_frame();
 }
@@ -145,11 +157,32 @@ static void board_progress(int32_t khz, int n, const struct cell *seen)
 void board_busy(bool busy)
 {
 	g_busy = busy;
-	g_model.scan_running = false;
+	g_stop = g_model.stopping = false;
+	g_model.run = UI_RUN_IDLE;
 	if (!busy) board_frame();
 }
 
-void board_message(const char *line) { cardputer_ui_summary(line); }
+void board_scan_start(const struct cell *cells)
+{
+	g_scan_cells = cells;
+	g_model.run = UI_RUN_SCAN;
+	g_model.paused = false;
+	cardputer_ui_summary("", UI_LVL_UNKNOWN);
+}
+
+void board_lock_start(void)
+{
+	g_model.run = UI_RUN_LOCK;
+	g_model.heard = false;
+}
+
+void board_paused(int32_t khz)
+{
+	g_model.paused = khz != 0;
+	if (khz) g_model.scan_khz = (int)khz;
+}
+
+void board_message(const char *line) { cardputer_ui_summary(line, UI_LVL_BAD); }
 
 void board_crystal(int32_t ppb, bool stored)
 {
@@ -171,7 +204,6 @@ void board_scan_done(const struct cell *cells, int n)
 		unread += !cells[i].sib1;
 	}
 	g_model.ncells = n;
-	g_model.scan_running = false;
 	g_model.seen_mask = 0;
 	g_model.lte_set = g_model.legacy_set = false;
 	g_model.lte_prio = g_model.legacy_prio = 0;
@@ -194,9 +226,9 @@ void board_scan_done(const struct cell *cells, int n)
 
 	if (lim <= 0) (void)snprintf(sum, sizeof(sum), "no cells");
 	else if (worst == SCAN_CELL_CLEAN && unread == lim) (void)snprintf(sum, sizeof(sum), "none, no cell was read");
-	else if (unread) (void)snprintf(sum, sizeof(sum), "%s (%d of %d not read)", scan_cell_verdict_name(worst), unread, lim);
+	else if (unread) (void)snprintf(sum, sizeof(sum), "%s, %d/%d not read", scan_cell_verdict_name(worst), unread, lim);
 	else (void)snprintf(sum, sizeof(sum), "%s (%d cells)", scan_cell_verdict_name(worst), lim);
-	cardputer_ui_summary(sum);
+	cardputer_ui_summary(sum, lim <= 0 || (worst == SCAN_CELL_CLEAN && unread == lim) ? UI_LVL_UNKNOWN : verdict_level(worst));
 	board_cells(cells, lim);
 }
 
@@ -222,10 +254,55 @@ void board_frame(void)
 	cardputer_ui_render(s, &m);
 }
 
-void board_display_init(void (*scan)(void), void (*lock)(void), void (*xtal)(void), void (*diag)(void),
-			void (*reset)(void))
+static void stop_running(void)
 {
-	const struct ui_actions a = {.scan = scan, .lock = lock, .xtal = xtal, .diag = diag, .reset = reset};
+	g_stop = g_model.stopping = true;
+}
+
+/* One waiting key through the screens. */
+static void board_keys(void)
+{
+	const struct ui_event e = cardputer_ui_event();
+	struct ui_model m;
+
+	if (e.key == UI_KEY_NONE) return;
+	board_model(&m);
+	cardputer_ui_key(&g_state, e, &m); /* starts a scan too: it comes back when that ends */
+	board_frame();
+}
+
+/* scan_poll (scan.h): the keys and the moving icon while a scan or a lock runs. */
+static bool board_poll(void)
+{
+	const unsigned tick = (unsigned)(esp_timer_get_time() / 300000);
+
+	board_keys();
+	if (tick != g_model.tick) {
+		g_model.tick = tick;
+		board_frame();
+	}
+	return g_stop;
+}
+
+/* The shell's input: the keys drive the screens, the text comes from the USB console as on the other boards. */
+static int board_getc(void)
+{
+	if (g_busy) {
+		if (board_poll()) {
+			g_stop = false;
+			return 0x1B; /* taken as the key that stops a scan or a lock */
+		}
+	} else {
+		board_keys();
+		if (cardputer_ui_battery(&g_model.batt_pct, &g_model.charging)) board_frame();
+	}
+	return sdr_console_getc();
+}
+
+void board_display_init(const struct board_actions *b)
+{
+	const struct ui_actions a = {.scan = b->scan, .scan_new = b->scan_new, .stop = stop_running, .lock = b->lock,
+				     .xtal = b->xtal, .diag = b->diag, .reset = b->reset};
 
 	const int rc = cardputer_ui_init(&a);
 
@@ -234,23 +311,7 @@ void board_display_init(void (*scan)(void), void (*lock)(void), void (*xtal)(voi
 		return;
 	}
 	scan_progress = board_progress;
-}
-
-/* The shell's input: the keys drive the screens, the text comes from the USB console as on the other boards. */
-static int board_getc(void)
-{
-	const struct ui_event e = cardputer_ui_event();
-
-	if (e.key != UI_KEY_NONE) {
-		if (g_busy) return 0x1B; /* any key stops a scan or a lock */
-		struct ui_model m;
-		board_model(&m);
-		cardputer_ui_key(&g_state, e, &m);
-		board_frame();
-	} else if (!g_busy && cardputer_ui_battery(&g_model.batt_pct, &g_model.charging)) {
-		board_frame();
-	}
-	return sdr_console_getc();
+	scan_poll = board_poll;
 }
 
 int (*board_getc_hook(void))(void)
@@ -272,6 +333,9 @@ struct ui_state *board_state(void)
 
 void board_busy(bool busy) { (void)busy; }
 void board_message(const char *line) { (void)line; }
+void board_scan_start(const struct cell *cells) { (void)cells; }
+void board_lock_start(void) {}
+void board_paused(int32_t khz) { (void)khz; }
 void board_crystal(int32_t ppb, bool stored) { (void)ppb; (void)stored; }
 void board_diag_info(const char *stamp, const char *heap, const char *gain)
 {

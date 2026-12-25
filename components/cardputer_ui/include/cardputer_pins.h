@@ -22,6 +22,8 @@
 #define CP_KBD_INT  11
 #define CP_KBD_ADDR 0x34
 
+#define CP_BTN_G0   0    /* the side button, low when pressed; the boot strap at reset only */
+
 #define CP_BATT_ADC 10   /* battery voltage divider (ADC1 ch 10) */
 
 #endif

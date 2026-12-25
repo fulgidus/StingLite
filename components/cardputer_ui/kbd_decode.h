@@ -14,4 +14,8 @@ struct kbd_mods { bool fn, shift; };	/* held now */
  * release, a modifier (kept in *mods) or a key the screens do not use. */
 struct ui_event kbd_decode(struct kbd_mods *mods, uint8_t ev);
 
+/* A push button read on each edge of its pin: true for a press, not for the contacts' bounce. */
+struct btn { uint32_t up_ms; bool down; };
+bool btn_edge(struct btn *b, uint32_t now_ms, bool down);
+
 #endif

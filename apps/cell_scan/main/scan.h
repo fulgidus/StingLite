@@ -85,15 +85,22 @@ _Static_assert(sizeof(struct cell) <= 200, "struct cell: too large for SCAN_CELL
 /* Scan [lo, hi] kHz ranges in steps of step kHz (100: the whole raster); the cells (by frequency) into out, their count. The PSS search
  * spans +-shifts x 4.9 kHz (CS_SHIFTS_WIDE: an unknown crystal) and narrows once a MIB gives the crystal. */
 int scan_run(const int32_t (*ranges)[2], int nranges, int step, int shifts, struct cell *out, int max);
+/* The same from *next kHz on, with the n cells already in out (0 and 0: a whole scan). *next: where it stopped, to go
+ * on from there later, or 0 when it reached the end. */
+int scan_run_from(const int32_t (*ranges)[2], int nranges, int step, int shifts, struct cell *out, int n, int max,
+		  int32_t *next);
 /* Signal meter: a line per PSS round (about a second) for cell pci (-1: the strongest) at khz until a key comes. */
 void scan_lock(int32_t khz, int pci, int shifts);
 /* Synthetic cells through the search on the chip: wrong ones, time per burst. */
 void scan_selftest(void);
 /* Non-zero: the scan prints each burst (power, PSS per root), each SSS verdict and each MIB try (`diag`). */
 extern int scan_diag;
-/* A board's screen, or NULL: during a scan the point and the cells so far (seen NULL), during a lock what is heard
- * (n -1; seen->pci -1: nothing). Between captures, on the caller's task. */
-extern void (*scan_progress)(int32_t khz, int n, const struct cell *seen);
+/* A board's screen, or NULL: during a scan the point, how much of the ranges is done (0..1000) and the cells so far
+ * (seen NULL), during a lock what is heard (n -1; seen->pci -1: nothing). Between captures, on the caller's task. */
+extern void (*scan_progress)(int32_t khz, int n, int permille, const struct cell *seen);
+/* A board's keys, or NULL: called often between captures, also while a cell is being read. True: stop now; the reading
+ * is dropped and sdr_console_input_getc() gives the stop to the scan or the lock. */
+extern bool (*scan_poll)(void);
 /* Memory and the PHY worker. mem: SCAN_FLOATS of the caller's, aligned to 8 bytes, or NULL (the heap). 0 or -errno. */
 #define SCAN_FLOATS (2 * CS_PSS_FLOATS + 4 * 1024)
 int scan_init(float *mem);

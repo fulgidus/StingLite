@@ -10,9 +10,11 @@
 
 #if defined(ESP_PLATFORM)
 
+#include "driver/gpio.h"
 #include "driver/i2c_master.h"
 #include "esp_err.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 
 static const char *TAG = "cp_kbd";
 
@@ -41,6 +43,39 @@ static esp_err_t reg_write(uint8_t reg, uint8_t val)
 static esp_err_t reg_read(uint8_t reg, uint8_t *val, size_t n)
 {
 	return i2c_master_transmit_receive(s_dev, &reg, 1, val, n, 20);
+}
+
+/* G0, the button on the side: an interrupt keeps a press that comes while the radio records. It is the boot pin
+ * only at reset; here it is an input and is never driven. */
+static struct btn s_btn;
+static volatile bool s_btn_hit;
+
+static void btn_isr(void *arg)
+{
+	(void)arg;
+	if (btn_edge(&s_btn, (uint32_t)(esp_timer_get_time() / 1000), gpio_get_level(CP_BTN_G0) == 0)) s_btn_hit = true;
+}
+
+int cp_btn_init(void)
+{
+	const gpio_config_t io = {
+		.pin_bit_mask = 1ULL << CP_BTN_G0,
+		.mode = GPIO_MODE_INPUT,
+		.pull_up_en = GPIO_PULLUP_ENABLE,
+		.intr_type = GPIO_INTR_ANYEDGE,
+	};
+	esp_err_t rc = gpio_install_isr_service(0);
+
+	if (rc != ESP_OK && rc != ESP_ERR_INVALID_STATE) return -1; /* INVALID_STATE: already there */
+	if (gpio_config(&io) != ESP_OK || gpio_isr_handler_add(CP_BTN_G0, btn_isr, NULL) != ESP_OK) return -2;
+	return 0;
+}
+
+bool cp_btn_hit(void)
+{
+	if (!s_btn_hit) return false;
+	s_btn_hit = false;
+	return true;
 }
 
 int cp_kbd_init(void)

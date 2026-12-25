@@ -7,6 +7,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "cardputer_internal.h"
 #include "cardputer_pins.h"
 #include "ui_layout.h"
 
@@ -19,19 +20,31 @@
 #include "esp_lcd_panel_ops.h"
 #include "esp_lcd_panel_st7789.h"
 
-#define CP_STRIP_ROWS 8
-#define CP_ROW_PITCH 12 /* 11 text rows of 12 lines: 132 of the 135 */
-#define CP_ROW_TOP 3
+#define CP_STRIP_ROWS 6
+#define CP_ROW_PITCH 12 /* 11 text rows of 12 lines, each sent as two strips: 132 of the 135 */
+#define CP_ROW_TOP 1    /* one pixel stays black around everything: x 0 and 239, y 0, 133 and 134 */
+#define CP_TEXT_X 3     /* 39 characters of 6: 3..236 */
+#define CP_TEXT_Y 2
 
-/* RGB565. The panel is inverted at init (invert_color(true)), so white = 0xFFFF, black = 0x0000. */
-#define COL_BG 0x0000
-#define COL_FG 0xFFFF
+/* RGB565, high byte first on the wire. The panel is inverted at init, so 0 is black. */
+#define COL(r, g, b) \
+	((uint16_t)((((r) & 0xF8) | (g) >> 5) | ((((g) & 0x1C) << 3 | (b) >> 3) << 8)))
+#define COL_BG 0
+#define COL_TITLE COL(0, 48, 96)
+#define COL_SEL COL(48, 48, 72)
+
+static const uint16_t colours[] = { /* by UI_C_*, 0 unused */
+	0, COL(255, 255, 255), COL(150, 160, 176), COL(64, 224, 96), COL(255, 176, 0), COL(255, 72, 64), COL(64, 200, 255),
+};
+enum { C_TEXT = 1, C_LABEL, C_GOOD, C_WARN, C_BAD, C_LIVE, C_BAR };
 
 static esp_lcd_panel_io_handle_t s_io;
 static esp_lcd_panel_handle_t s_panel;
 static uint16_t s_strip[CP_LCD_W * CP_STRIP_ROWS] __attribute__((aligned(4)));
 static bool s_ready;
 static bool s_bus_init;
+static int s_y0;                    /* the strip's first line in the row being drawn */
+static uint32_t s_shown[UI_ROWS];   /* a hash of what each row shows, 0: not drawn yet */
 
 /* 6x8 glyphs, one byte per column, bit 0 = top row (classic 8x8 cell font, first 6 columns). Only
  * 32..126 are present; anything else draws as a space. */
@@ -72,10 +85,12 @@ static const uint8_t font6x8[95][6] = {
 
 static void strip_clear(void) { memset(s_strip, 0, sizeof(s_strip)); }
 
-static void strip_px(int x, int row, uint16_t col)
+/* x on the screen, y in the row (0..11): only what falls into the strip is drawn. */
+static void strip_px(int x, int y, uint16_t col)
 {
-	if (x < 0 || x >= CP_LCD_W || row < 0 || row >= CP_STRIP_ROWS) return;
-	s_strip[row * CP_LCD_W + x] = col;
+	y -= s_y0;
+	if (x < 1 || x >= CP_LCD_W - 1 || y < 0 || y >= CP_STRIP_ROWS) return;
+	s_strip[y * CP_LCD_W + x] = col;
 }
 
 static void strip_fill(int x, int y, int w, int h, uint16_t col)
@@ -84,18 +99,36 @@ static void strip_fill(int x, int y, int w, int h, uint16_t col)
 		for (int i = x; i < x + w; i++) strip_px(i, r, col);
 }
 
-/* Text at column `col` (6 px each) in the strip, optionally inverted (fg = bg, bg = fg). */
-static void strip_text(int col, const char *s, bool inv)
+/* A row's text with its colours and bars (cardputer_internal.h); cut at UI_COLS characters. */
+static void strip_text(const char *s, int first)
 {
-	const uint16_t fg = inv ? COL_BG : COL_FG;
-	const uint16_t bg = inv ? COL_FG : COL_BG;
-	int x = col * 6;
+	uint16_t fg = colours[first];
+	int col = 0;
 
-	for (; s && *s; s++, x += 6) {
+	for (; s && *s && col < UI_COLS; s++) {
 		const uint8_t c = (uint8_t)*s;
+		const int x = CP_TEXT_X + col * 6;
+
+		if (c >= C_TEXT && c <= C_LIVE) {
+			fg = colours[c];
+			continue;
+		}
+		if (c == C_BAR) {
+			if (!s[1] || !s[2]) return;
+			const int pct = (uint8_t)s[1] - 1, cols = (uint8_t)s[2] < UI_COLS - col ? (uint8_t)s[2] : UI_COLS - col;
+			const int w = cols * 6 - 2, full = w * (pct > 100 ? 100 : pct) / 100;
+
+			strip_fill(x, CP_TEXT_Y, full, 7, fg);
+			strip_fill(x + full, CP_TEXT_Y + 6, w - full, 1, colours[C_LABEL]);
+			col += cols;
+			s += 2;
+			continue;
+		}
 		const uint8_t *g = c >= 0x20 && c <= 0x7e ? font6x8[c - 0x20] : font6x8[0];
 		for (int dx = 0; dx < 6; dx++)
-			for (int dy = 0; dy < 8; dy++) strip_px(x + dx, dy, (g[dx] >> dy) & 1 ? fg : bg);
+			for (int dy = 0; dy < 8; dy++)
+				if ((g[dx] >> dy) & 1) strip_px(x + dx, CP_TEXT_Y + dy, fg);
+		col++;
 	}
 }
 
@@ -106,10 +139,18 @@ static void strip_send(int y, int h)
 	esp_lcd_panel_io_tx_param(s_io, -1, NULL, 0);
 }
 
-static void strip_push(int row)
+static uint32_t hash(uint32_t h, const void *p, size_t n)
 {
-	if (!s_ready || row < 0 || row >= UI_ROWS) return;
-	strip_send(CP_ROW_TOP + row * CP_ROW_PITCH, CP_STRIP_ROWS);
+	for (const uint8_t *b = p; n--; b++) h = (h ^ *b) * 16777619U;
+	return h;
+}
+
+/* True when the row does not show this yet. */
+static bool row_changed(int row, uint32_t h)
+{
+	if (!s_ready || row < 0 || row >= UI_ROWS || s_shown[row] == h) return false;
+	s_shown[row] = h;
+	return true;
 }
 
 int cp_display_init(void)
@@ -163,43 +204,77 @@ int cp_display_init(void)
 	return 0;
 }
 
-/* Each row is one strip: draw into the strip then push it. Three entry points, one per screen area. */
-void cp_row_clear(int row)
+void cp_row_text(int row, const char *text, bool sel)
 {
-	strip_clear();
-	strip_push(row);
-}
-
-void cp_row_text(int row, const char *text, bool inv)
-{
-	strip_clear();
-	strip_text(0, text, inv);
-	strip_push(row);
-}
-
-/* Top bar: title on the left, the 3-cell battery + bolt on the right. */
-void cp_row_top(int row, const char *text, struct ui_batt batt)
-{
-	strip_clear();
-	/* The top row text (ui_top_row) already holds the title and the "72%" at the far right; the icon
-	 * sits just left of it, over the padding cells (the text area ends at column 35 = x 210). */
-	strip_text(0, text, false);
-	const int bx = CP_LCD_W - 76, by = 1;
-	strip_fill(bx, by, 15, 1, COL_FG);
-	strip_fill(bx, by + 4, 15, 1, COL_FG);
-	strip_fill(bx, by, 1, 5, COL_FG);
-	strip_fill(bx + 14, by, 1, 5, COL_FG);
-	for (int c = 0; c < 3; c++)
-		if (c < batt.cells) strip_fill(bx + 2 + c * 4, by + 1, 3, 3, COL_FG);
-	if (batt.bolt) {   /* a 3x5 lightning stroke left of the cells */
-		strip_px(bx - 4, by, COL_FG);
-		strip_px(bx - 3, by + 1, COL_FG);
-		strip_px(bx - 3, by + 2, COL_FG);
-		strip_px(bx - 2, by + 2, COL_FG);
-		strip_px(bx - 2, by + 3, COL_FG);
-		strip_px(bx - 1, by + 4, COL_FG);
+	if (!text) text = "";
+	if (!row_changed(row, hash(2166136261U + sel, text, strlen(text)))) return;
+	for (s_y0 = 0; s_y0 < CP_ROW_PITCH; s_y0 += CP_STRIP_ROWS) {
+		strip_clear();
+		if (sel) strip_fill(1, 0, CP_LCD_W - 2, CP_ROW_PITCH, COL_SEL);
+		strip_text(text, row == UI_ROWS - 1 ? C_LABEL : C_TEXT);
+		strip_send(CP_ROW_TOP + row * CP_ROW_PITCH + s_y0, CP_STRIP_ROWS);
 	}
-	strip_push(row);
+}
+
+/* What the radio does, 13 x 8 at x: waves moving out while it scans, a dot in a blinking frame while it follows a
+ * cell, two bars for a scan that can go on. */
+static void icon_run(int x, enum ui_run run, bool paused, unsigned tick)
+{
+	const int y = CP_TEXT_Y;
+
+	if (run == UI_RUN_SCAN) {
+		static const uint8_t half[3] = {1, 2, 4}; /* the arcs' half heights */
+
+		strip_fill(x, y + 3, 2, 2, colours[C_LIVE]);
+		for (int a = 0; a < 3; a++) {
+			const uint16_t c = colours[C_LIVE];
+			const int ax = x + 4 + a * 3;
+
+			if ((int)(tick % 4) <= a) continue;
+			strip_fill(ax + 1, y + 4 - half[a], 1, 2 * half[a], c);
+			strip_px(ax, y + 3 - half[a], c);
+			strip_px(ax, y + 4 + half[a], c);
+		}
+	} else if (run == UI_RUN_LOCK) {
+		strip_fill(x + 4, y + 2, 4, 4, colours[C_LIVE]);
+		if (tick % 2) {
+			strip_fill(x + 1, y, 10, 1, colours[C_LIVE]);
+			strip_fill(x + 1, y + 7, 10, 1, colours[C_LIVE]);
+			strip_fill(x + 1, y, 1, 8, colours[C_LIVE]);
+			strip_fill(x + 10, y, 1, 8, colours[C_LIVE]);
+		}
+	} else if (paused) {
+		strip_fill(x + 3, y, 2, 7, colours[C_WARN]);
+		strip_fill(x + 7, y, 2, 7, colours[C_WARN]);
+	}
+}
+
+/* Top bar: title on the left; on the right the radio's icon, the battery and its percent (in the text). */
+void cp_row_top(int row, const char *text, struct ui_batt batt, enum ui_run run, bool paused, unsigned tick)
+{
+	const uint8_t extra[] = {batt.cells, batt.bolt, (uint8_t)run, paused, run == UI_RUN_IDLE ? 0 : (uint8_t)(tick % 4)};
+	const int bx = CP_TEXT_X + (UI_COLS - 6) * 6 - 18, by = CP_TEXT_Y + 1; /* left of "100%+" */
+	const uint16_t bc = colours[batt.bolt || batt.cells > 1 ? C_GOOD : batt.cells ? C_WARN : C_BAD];
+
+	if (!row_changed(row, hash(hash(2166136261U, text, strlen(text)), extra, sizeof(extra)))) return;
+	for (s_y0 = 0; s_y0 < CP_ROW_PITCH; s_y0 += CP_STRIP_ROWS) {
+		strip_clear();
+		strip_fill(1, 0, CP_LCD_W - 2, CP_ROW_PITCH, COL_TITLE);
+		strip_text(text, C_TEXT);
+		icon_run(bx - 28, run, paused, tick);
+		strip_fill(bx, by, 16, 1, bc);
+		strip_fill(bx, by + 6, 16, 1, bc);
+		strip_fill(bx, by, 1, 7, bc);
+		strip_fill(bx + 15, by, 1, 7, bc);
+		strip_fill(bx + 16, by + 2, 1, 3, bc);
+		for (int c = 0; c < batt.cells; c++) strip_fill(bx + 2 + c * 4, by + 2, 3, 3, bc);
+		if (batt.bolt) { /* left of the cells */
+			strip_fill(bx - 5, by, 1, 3, colours[C_WARN]);
+			strip_fill(bx - 6, by + 3, 3, 1, colours[C_WARN]);
+			strip_fill(bx - 4, by + 4, 1, 3, colours[C_WARN]);
+		}
+		strip_send(CP_ROW_TOP + row * CP_ROW_PITCH + s_y0, CP_STRIP_ROWS);
+	}
 }
 
 #else /* !ESP_PLATFORM: the host tests do not draw; nothing here is linked into them. */

@@ -2,7 +2,8 @@
 /* The Cardputer screen state machine and key routing. Pure C, host-testable:
  * left/right cycle the pages, up/down move the cells selection (0..ncells-1), enter acts on
  * the page (overview: scan, cells: open details, details: back to cells), esc returns to the
- * overview (or closes the help overlay), ? / h toggle help, and the letters are quick actions. */
+ * overview (or closes the help overlay), ? / h toggle help, and the letters are quick actions.
+ * All of it also works while a scan or a lock runs (while_running). */
 #include "ui_state.h"
 
 #include <stddef.h>
@@ -56,6 +57,9 @@ enum ui_action ui_action_of(char ch)
 	case 's':
 	case 'S':
 		return UI_ACT_SCAN;
+	case 'n':
+	case 'N':
+		return UI_ACT_NEW;
 	case 'l':
 	case 'L':
 		return UI_ACT_LOCK;
@@ -74,6 +78,24 @@ enum ui_action ui_action_of(char ch)
 		return UI_ACT_HELP;
 	default:
 		return UI_ACT_NONE;
+	}
+}
+
+/* What an action becomes while the radio is busy. enter: it came from Enter, not from its own letter. */
+static enum ui_action while_running(struct ui_state *s, enum ui_action act, enum ui_run run, bool enter)
+{
+	switch (act) {
+	case UI_ACT_SCAN:	/* Enter on the overview is too easy to hit while paging */
+		return enter ? UI_ACT_NONE : UI_ACT_STOP;
+	case UI_ACT_LOCK:
+		return run == UI_RUN_LOCK ? UI_ACT_STOP : UI_ACT_NONE;
+	case UI_ACT_NEW:
+		return UI_ACT_NONE;
+	case UI_ACT_XTAL:
+		s->page = UI_PAGE_DIAG;
+		return UI_ACT_NONE;
+	default:
+		return act;
 	}
 }
 
@@ -133,7 +155,7 @@ enum ui_action ui_state_key(struct ui_state *s, struct ui_event e, const struct 
 	default:
 		break;
 	}
-	return act;
+	return m && m->run != UI_RUN_IDLE ? while_running(s, act, m->run, e.key == UI_KEY_ENTER) : act;
 }
 
 const char *ui_state_title(const struct ui_state *s)
@@ -158,24 +180,34 @@ const char *ui_state_title(const struct ui_state *s)
 	}
 }
 
-const char *ui_state_hint(const struct ui_state *s)
+const char *ui_state_hint(const struct ui_state *s, const struct ui_model *m)
 {
+	const enum ui_run run = m ? m->run : UI_RUN_IDLE;
+
 	if (s && s->help)
 		return "any key closes";
 	switch (s ? s->page : UI_PAGE_OVERVIEW) {
 	case UI_PAGE_OVERVIEW:
-		return "<> pages  enter scan  ? help";
+		if (run != UI_RUN_IDLE)
+			return "G0 stop  < > pages  ? help";
+		if (m && m->paused)
+			return "G0 resume  n new  < > pages  ? help";
+		return "G0 scan  < > pages  ? help";
 	case UI_PAGE_CELLS:
-		return "^v select  enter details  <> pages";
+		return "^ v select  enter open  < > pages";
 	case UI_PAGE_DETAILS:
-		return "enter list  esc overview  <> pages";
+		return "enter list  esc overview  < > pages";
 	case UI_PAGE_CAPTURE:
-		return "<> pages  esc overview  ? help";
+		return "< > pages  esc overview  ? help";
 	case UI_PAGE_METER:
-		return "enter lock  esc overview  <> pages";
+		if (run == UI_RUN_LOCK)
+			return "enter stop  < > pages  ? help";
+		if (run == UI_RUN_SCAN)
+			return "G0 stop scan  < > pages  ? help";
+		return "enter follow strongest  < > pages";
 	case UI_PAGE_DIAG:
-		return "<> pages  x xtal  r reset  ? help";
+		return "r restart  < > pages  ? help";
 	default:
-		return "<> pages  ? help";
+		return "< > pages  ? help";
 	}
 }

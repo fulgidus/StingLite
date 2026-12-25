@@ -13,7 +13,9 @@
 
 /* The quick actions a key can fire (ui_action), wired by the app. Any field may be NULL. */
 struct ui_actions {
-	void (*scan)(void);
+	void (*scan)(void);           /* goes on with a stopped scan */
+	void (*scan_new)(void);
+	void (*stop)(void);
 	void (*lock)(void);
 	void (*xtal)(void);
 	void (*diag)(void);
@@ -21,6 +23,9 @@ struct ui_actions {
 };
 
 enum { UI_CELLS_MAX = 32 };
+
+/* How a verdict is coloured, worst last. */
+enum ui_level { UI_LVL_UNKNOWN, UI_LVL_GOOD, UI_LVL_WARN, UI_LVL_BAD };
 
 /* One cell's fields the screens show; board.c fills it from `struct cell` (scan.h). Strings are already
  * formatted by the board layer (which owns the scan_verdict.h functions). */
@@ -46,6 +51,7 @@ struct ui_cell {
 	char seen_sibs[24];          /* "3,5,6,7" */
 	char reason[40];             /* scan_details_text: why no SIB1 details */
 	char verdict[20];            /* scan_cell_verdict_name (scan_verdict.h) */
+	enum ui_level level;
 };
 
 /* Init the display, the keyboard and the battery sampler. 0 on success. */
@@ -55,10 +61,10 @@ void cardputer_ui_set_cells(void (*at)(int i, struct ui_cell *out), int n);
 /* Extra lines on the Diag page: gain, heap, build stamp (optional; NULL clears). */
 void cardputer_ui_diag_info(const char *stamp, const char *heap, const char *gain);
 /* The Overview's verdict line (the scan summary's worst tag; NULL/"" clears). */
-void cardputer_ui_summary(const char *line);
+void cardputer_ui_summary(const char *line, enum ui_level level);
 /* Draw the current state with the model given. */
 void cardputer_ui_render(const struct ui_state *s, const struct ui_model *m);
-/* The next key pressed, UI_KEY_NONE when none is waiting. */
+/* The next key pressed, UI_KEY_NONE when none is waiting. The G0 button is s, on any page. */
 struct ui_event cardputer_ui_event(void);
 /* One key through ui_state_key(), and the action it fires. The caller redraws. */
 void cardputer_ui_key(struct ui_state *s, struct ui_event e, const struct ui_model *m);

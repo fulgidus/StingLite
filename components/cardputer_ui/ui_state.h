@@ -13,8 +13,8 @@ enum ui_page {
 	UI_PAGE_CELLS,      /* list of cells; up/down selects; enter -> details */
 	UI_PAGE_DETAILS,    /* the selected cell's fields + priority verdict */
 	UI_PAGE_CAPTURE,    /* what the DL chain saw: RA-RNTI, null cipher, redirect, IMSI request */
-	UI_PAGE_METER,      /* live lock signal (the scan_lock meter) */
-	UI_PAGE_DIAG,       /* xtal, gain, ppb, heap, version, reset */
+	UI_PAGE_METER,      /* the lock's signal, else the strongest cells */
+	UI_PAGE_DIAG,       /* clock correction, gain, heap, version, battery */
 	UI_PAGE_COUNT,
 };
 
@@ -31,17 +31,26 @@ enum ui_key {
 
 struct ui_event { enum ui_key key; char ch; };            /* ch only for UI_KEY_ASCII */
 
+enum ui_run { UI_RUN_IDLE, UI_RUN_SCAN, UI_RUN_LOCK };     /* what the radio does now */
+
 struct ui_model {                                          /* the data the screens show */
 	int ncells, sel;                                         /* list selection (0..ncells-1) */
-	bool scan_running; int scan_khz; int batt_pct; bool charging;
+	enum ui_run run; int scan_khz, permille;                 /* permille: how much of the scan is done */
+	bool paused;                                             /* a stopped scan can go on */
+	bool stopping;                                           /* asked, not stopped yet */
+	unsigned tick;                                           /* moves the icon while the radio works */
+	int batt_pct; bool charging;
 	uint64_t seen_mask; int lte_prio, legacy_prio; bool lte_set, legacy_set;
 	int crystal_ppb; bool crystal_stored;
-	int signal_db, snr_db;
+	int signal_db, snr_db;                                   /* the strongest cell of the last scan */
+	bool heard; int lock_signal_db, lock_snr_db;             /* the cell a lock follows, now */
 };
 
 enum ui_action {
 	UI_ACT_NONE = 0,
-	UI_ACT_SCAN,
+	UI_ACT_SCAN,        /* start, or go on with a stopped scan */
+	UI_ACT_NEW,         /* start over */
+	UI_ACT_STOP,        /* the scan or the lock that runs */
 	UI_ACT_LOCK,
 	UI_ACT_XTAL,
 	UI_ACT_DIAG,
@@ -53,11 +62,12 @@ struct ui_state { enum ui_page page; int sel; bool help; };
 
 /* Apply a key: page switching, selection, help toggle, quick-action letters. Fills *act.
  * While help is open any key closes it (act stays UI_ACT_NONE, the page does not move).
- * act may be NULL. Returns the action. */
+ * While a scan or a lock runs the pages stay usable: only s (and l or enter on the Meter for a lock) stops it,
+ * and what needs the radio does nothing. Returns the action. */
 enum ui_action ui_state_key(struct ui_state *s, struct ui_event e, const struct ui_model *m);
 const char *ui_state_title(const struct ui_state *s);
-const char *ui_state_hint(const struct ui_state *s);
-/* Quick actions: s scan, l lock, x xtal, d diag, r reset, ? / h help. 0: none. */
+const char *ui_state_hint(const struct ui_state *s, const struct ui_model *m);
+/* Quick actions: s scan, n new scan, l lock, x xtal, d diag, r reset, ? / h help. 0: none. */
 enum ui_action ui_action_of(char ch);
 
 #endif

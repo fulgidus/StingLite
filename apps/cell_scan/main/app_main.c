@@ -29,6 +29,8 @@ static const char build_stamp[] = LTE_BUILD_STAMP;
 /* In RTC RAM, which nothing else uses here: the radio and the scan buffers need the internal RAM in large blocks. */
 static RTC_DATA_ATTR struct cell g_cells[SCAN_CELLS_MAX];
 static int g_n = -1;		/* cells of the last scan, -1: none yet */
+static int32_t g_next_khz;	/* where a stopped scan of every band goes on, 0: nothing to go on with */
+static bool g_resume;		/* the screen's scan key: go on from there */
 static bool g_stored;		/* the crystal value came from NVS */
 static int g_start_rc = -1;	/* scan_task's start: 0 once the radio and the scan buffers are up */
 
@@ -90,9 +92,14 @@ static void cmd_scan(char **w, int n)
 		}
 		ranges = (const int32_t (*)[2])r, count = 1;
 	}
-	g_n = scan_run(ranges, count, 100, g_stored ? 3 : CS_SHIFTS_WIDE, g_cells, SCAN_CELLS_MAX);
+	int32_t next = n == 1 && g_resume ? g_next_khz : 0;
+	g_next_khz = 0;
+	board_scan_start(g_cells);
+	g_n = scan_run_from(ranges, count, 100, g_stored ? 3 : CS_SHIFTS_WIDE, g_cells, next ? g_n : 0, SCAN_CELLS_MAX, &next);
+	if (n == 1) g_next_khz = next;
 	scan_print(g_cells, g_n);
 	calibrate();
+	board_paused(g_next_khz);
 	board_scan_done(g_cells, g_n);
 }
 
@@ -158,7 +165,14 @@ static bool run(char **w, int n);
 static void ui_scan(void)
 {
 	char *w[] = {"scan"};
-	board_state()->page = UI_PAGE_OVERVIEW; /* it shows the progress */
+	g_resume = true;
+	(void)run(w, 1);
+	g_resume = false;
+}
+
+static void ui_scan_new(void)
+{
+	char *w[] = {"scan"};
 	(void)run(w, 1);
 }
 
@@ -171,6 +185,7 @@ static void ui_lock(void)
 		if (g_cells[i].signal_db > g_cells[best].signal_db) best = i;
 	board_state()->page = UI_PAGE_METER;
 	board_busy(true);
+	board_lock_start();
 	scan_lock(g_n > 0 ? g_cells[best].khz : 2140000, g_n > 0 ? g_cells[best].pci : -1, g_stored ? 3 : CS_SHIFTS_WIDE);
 	board_busy(false);
 }
@@ -184,10 +199,11 @@ static void ui_xtal(void)
 
 static void ui_diag(void)
 {
-	char heap[48];
+	char heap[48], gain[24];
+	(void)snprintf(gain, sizeof(gain), "40   stack left %u", (unsigned)uxTaskGetStackHighWaterMark(NULL));
 	(void)snprintf(heap, sizeof(heap), "%u free, block %u", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
 		       (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
-	board_diag_info(build_stamp, heap, "40");
+	board_diag_info(build_stamp, heap, gain);
 	board_state()->page = UI_PAGE_DIAG;
 }
 
@@ -203,14 +219,19 @@ static bool run_command(char **w, int n)
 		return true;
 	}
 	if (!strcmp(w[0], "scan") && n <= 3) cmd_scan(w, n);
-	else if (!strcmp(w[0], "lock") && (n == 2 || n == 3))
+	else if (!strcmp(w[0], "lock") && (n == 2 || n == 3)) {
+		board_lock_start();
 		scan_lock(mhz_to_khz(w[1]), n == 3 ? atoi(w[2]) : -1, g_stored ? 3 : CS_SHIFTS_WIDE);
+	}
 	else if (!strcmp(w[0], "nr") && n <= 2) cmd_nr(w, n);
 	else if (!strcmp(w[0], "xtal")) cmd_xtal(w, n);
 	else if (!strcmp(w[0], "selftest")) scan_selftest();
 	else if (!strcmp(w[0], "diag") && n == 2) { /* one raster point, every step printed; the crystal is not stored */
 		const int32_t k = mhz_to_khz(w[1]), r[1][2] = {{k, k}};
 		scan_diag = 1;
+		g_next_khz = 0; /* it uses the same table of cells */
+		board_paused(0);
+		board_scan_start(g_cells);
 		P("diag: ppb %ld\n", (long)esp_sdr_get_freq_corr_ppb());
 		g_n = scan_run(r, 1, 100, CS_SHIFTS_WIDE, g_cells, SCAN_CELLS_MAX);
 		scan_diag = 0;
@@ -260,7 +281,9 @@ static void scan_task(void *arg)
 	if (rc == 0) verdict_led_init();
 	g_start_rc = rc;
 	/* After the scan's buffers, which need the heap in one piece; also after a failed start, to show it. */
-	board_display_init(ui_scan, ui_lock, ui_xtal, ui_diag, ui_reset);
+	static const struct board_actions actions = {.scan = ui_scan, .scan_new = ui_scan_new, .lock = ui_lock,
+						     .xtal = ui_xtal, .diag = ui_diag, .reset = ui_reset};
+	board_display_init(&actions);
 	if (board_getc_hook()) sdr_console_set_getc(board_getc_hook());
 	if (rc != 0) P("cell_scan: start failed (%d)\n", rc);
 	else P("cell_scan: ready; crystal %ld ppb (%s). Commands: scan [band | from to], nr [band | MHz], lock <MHz> [PCI], "

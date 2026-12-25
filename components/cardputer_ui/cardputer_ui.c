@@ -17,32 +17,51 @@ static void (*s_cell_at)(int i, struct ui_cell *out);
 static int s_ncells;
 static bool s_ready;
 static char s_stamp[40], s_heap[48], s_gain[24], s_summary[UI_COLS + 1];
+static enum ui_level s_summary_level;
 
-/* vsnprintf into a UI_COLS-wide line, NUL terminated. */
-static void fmt_line(char out[UI_COLS + 1], const char *fmt, ...)
+enum { LINE = UI_COLS + 25 };	/* a row with the colour changes in it */
+
+/* vsnprintf into a line; what goes past UI_COLS characters is cut when drawn. */
+static void fmt_line(char out[LINE], const char *fmt, ...)
 {
 	va_list ap;
 
 	va_start(ap, fmt);
-	(void)vsnprintf(out, UI_COLS + 1, fmt, ap);
+	(void)vsnprintf(out, LINE, fmt, ap);
 	va_end(ap);
-	out[UI_COLS] = '\0';
 }
 
-/* Draw the screen: top bar (title + battery), 9 content rows (sel inverted), hint row. */
+static const char *level_colour(enum ui_level l)
+{
+	return l == UI_LVL_GOOD ? UI_C_GOOD : l == UI_LVL_WARN ? UI_C_WARN : l == UI_LVL_BAD ? UI_C_BAD : UI_C_LABEL;
+}
+
+static const char *snr_colour(int tenths) { return tenths >= 100 ? UI_C_GOOD : tenths >= 30 ? UI_C_WARN : UI_C_BAD; }
+
+/* A bar of `cols` characters for snprintf's "%s". */
+static const char *bar(char out[4], int percent, int cols)
+{
+	out[0] = UI_BAR[0];
+	out[1] = (char)(1 + (percent < 0 ? 0 : percent > 100 ? 100 : percent));
+	out[2] = (char)cols;
+	out[3] = '\0';
+	return out;
+}
+
+/* 0..20 dB, as the console's bar */
+static int snr_percent(int tenths) { return tenths / 2; }
+
+/* Draw the screen: top bar (title + battery), 9 content rows (sel marked), hint row. */
 static void draw_screen(const struct ui_state *s, const struct ui_model *m, const char *const *lines, int n,
 			int sel)
 {
 	char row[UI_COLS + 1];
 	const struct ui_batt batt = ui_batt_icon(m->batt_pct, m->charging);
 
-	ui_top_row(ui_state_title(s), m->batt_pct, m->charging, row);
-	cp_row_top(0, row, batt);
-	for (int i = 0; i < UI_CONTENT_ROWS; i++) {
-		if (i < n && lines[i]) cp_row_text(1 + i, lines[i], i == sel);
-		else cp_row_clear(1 + i);
-	}
-	ui_hint_row(ui_state_hint(s), row);
+	ui_top_row(s->help ? "Keys" : ui_state_title(s), m->batt_pct, m->charging, row);
+	cp_row_top(0, row, batt, m->run, m->paused, m->tick);
+	for (int i = 0; i < UI_CONTENT_ROWS; i++) cp_row_text(1 + i, i < n ? lines[i] : "", i == sel);
+	ui_hint_row(ui_state_hint(s, m), row);
 	cp_row_text(UI_ROWS - 1, row, false);
 }
 
@@ -59,14 +78,15 @@ static bool sel_cell(const struct ui_model *m, const struct ui_state *s, struct 
 void cardputer_ui_show_help(const struct ui_model *m)
 {
 	static const char *const help[] = {
-		"<>  switch page (wrap)",
-		"^v  move in the cell list",
-		"enter  scan / open cell / lock",
-		"esc (`)  back to Overview",
-		"s scan  l lock  x xtal  d diag",
-		"r  reset",
-		"?  this legend (any key closes)",
-		"battery icon: cells + bolt=charging",
+		UI_C_LIVE "G0 or s" UI_C_TEXT "  start / stop the scan",
+		UI_C_LIVE "n" UI_C_TEXT "  new scan from the start",
+		UI_C_LIVE "< >" UI_C_TEXT "  change page, also during a scan",
+		UI_C_LIVE "^ v" UI_C_TEXT "  move in the cell list",
+		UI_C_LIVE "enter" UI_C_TEXT "  open the cell / follow it",
+		UI_C_LIVE "l" UI_C_TEXT "  follow the strongest cell",
+		UI_C_LIVE "esc (`)" UI_C_TEXT "  back to Overview",
+		UI_C_LIVE "d" UI_C_TEXT " diag  " UI_C_LIVE "r" UI_C_TEXT " restart  " UI_C_LIVE "?" UI_C_TEXT " these keys",
+		UI_C_GOOD "clean " UI_C_WARN "hint " UI_C_BAD "suspicious " UI_C_LABEL "not read",
 	};
 	struct ui_state hs = {.page = UI_PAGE_OVERVIEW, .sel = 0, .help = true};
 
@@ -76,7 +96,7 @@ void cardputer_ui_show_help(const struct ui_model *m)
 
 void cardputer_ui_render(const struct ui_state *s, const struct ui_model *m)
 {
-	char lines[UI_CONTENT_ROWS][UI_COLS + 1];
+	char lines[UI_CONTENT_ROWS][LINE], b[4];
 	const char *lp[UI_CONTENT_ROWS];
 	struct ui_cell cell;
 	int n = 0, sel = -1;
@@ -89,20 +109,33 @@ void cardputer_ui_render(const struct ui_state *s, const struct ui_model *m)
 	}
 	switch (s->page) {
 	case UI_PAGE_OVERVIEW:
-		if (m->scan_running)
-			fmt_line(lines[n++], "cells: %d  scanning %d.%d MHz", m->ncells, m->scan_khz / 1000,
+		if (m->run == UI_RUN_LOCK) {
+			fmt_line(lines[n++], UI_C_LIVE "following a cell: see Meter");
+		} else if (m->run == UI_RUN_SCAN) {
+			fmt_line(lines[n++], UI_C_LIVE "%s" UI_C_TEXT "  %d.%d MHz", m->stopping ? "stopping" : "scanning",
+				 m->scan_khz / 1000, m->scan_khz % 1000 / 100);
+		} else if (m->paused) {
+			fmt_line(lines[n++], UI_C_WARN "stopped" UI_C_TEXT " at %d.%d MHz", m->scan_khz / 1000,
 				 m->scan_khz % 1000 / 100);
+		} else {
+			fmt_line(lines[n++], UI_C_LABEL "idle");
+		}
+		if (m->run == UI_RUN_SCAN || m->paused)
+			fmt_line(lines[n++], "%s%s" UI_C_TEXT " %d%%", m->paused ? UI_C_WARN : UI_C_LIVE,
+				 bar(b, m->permille / 10, 33), m->permille / 10);
 		else
-			fmt_line(lines[n++], "cells: %d  idle", m->ncells);
-		if (s_summary[0]) fmt_line(lines[n++], "verdict: %s", s_summary);
-		fmt_line(lines[n++], "crystal: %d ppb (%s)", m->crystal_ppb,
-			 m->crystal_stored ? "stored" : "not measured");
-		fmt_line(lines[n++], "sibs seen: 0x%llx", (unsigned long long)m->seen_mask);
-		if (m->lte_set || m->legacy_set)
-			fmt_line(lines[n++], "prio lte %u%s  legacy %u%s", m->lte_prio,
-				 m->lte_set ? "" : " (unset)", m->legacy_prio, m->legacy_set ? "" : " (unset)");
-		fmt_line(lines[n++], "signal %.1f dB  snr %.1f dB", m->signal_db / 10.0, m->snr_db / 10.0);
-		fmt_line(lines[n++], "%s", m->scan_running ? "any key stops the scan" : "s scan  l lock  x xtal  d diag  r reset");
+			lines[n++][0] = '\0';
+		fmt_line(lines[n++], UI_C_LABEL "cells    " UI_C_TEXT "%d", m->ncells);
+		if (s_summary[0]) fmt_line(lines[n++], UI_C_LABEL "verdict  %s%s", level_colour(s_summary_level), s_summary);
+		if (m->ncells > 0 && m->run != UI_RUN_SCAN) {
+			fmt_line(lines[n++], UI_C_LABEL "best     " UI_C_TEXT "%.1f dB  %ssnr %.1f dB", m->signal_db / 10.0,
+				 snr_colour(m->snr_db), m->snr_db / 10.0);
+			if (m->lte_set || m->legacy_set)
+				fmt_line(lines[n++], UI_C_LABEL "priority " UI_C_TEXT "lte %d%s  2g/3g %d%s", m->lte_prio,
+					 m->lte_set ? "" : " (unset)", m->legacy_prio, m->legacy_set ? "" : " (unset)");
+		}
+		if (m->crystal_stored) fmt_line(lines[n++], UI_C_LABEL "clock    " UI_C_TEXT "corrected %+.1f ppm", m->crystal_ppb / 1000.0);
+		else fmt_line(lines[n++], UI_C_LABEL "clock    not measured yet, slower scan");
 		break;
 	case UI_PAGE_CELLS: {
 		const int first = (s->sel / UI_CONTENT_ROWS) * UI_CONTENT_ROWS;
@@ -111,73 +144,107 @@ void cardputer_ui_render(const struct ui_state *s, const struct ui_model *m)
 			const struct ui_cell *c = &cell;
 
 			s_cell_at(first + i, &cell);
-			fmt_line(lines[n], "%3ld.%ld b%2d pci%3d s%4.1f %s", (long)(c->khz / 1000),
-				 (long)(c->khz % 1000 / 100), c->band, c->pci, c->signal_db / 10.0, c->verdict);
+			fmt_line(lines[n], "%4ld.%ld " UI_C_LABEL "b%-2d pci" UI_C_TEXT "%3d %s%s" UI_C_TEXT " %s%s",
+				 (long)(c->khz / 1000), (long)(c->khz % 1000 / 100), c->band, c->pci, snr_colour(c->snr_db),
+				 bar(b, snr_percent(c->snr_db), 4), level_colour(c->level), c->verdict);
 			if (first + i == s->sel) sel = n;
 			n++;
 		}
-		if (m->ncells == 0) fmt_line(lines[n++], "(no cells: press s to scan)");
+		if (m->ncells == 0) fmt_line(lines[n++], UI_C_LABEL "%s", m->run == UI_RUN_SCAN ? "no cells so far" : "no cells: G0 starts a scan");
 		break;
 	}
 	case UI_PAGE_DETAILS: {
 		const struct ui_cell *c = sel_cell(m, s, &cell) ? &cell : NULL;
 
 		if (!c) {
-			fmt_line(lines[n++], "no cell selected");
+			fmt_line(lines[n++], UI_C_LABEL "no cell selected");
 			break;
 		}
-		fmt_line(lines[n++], "%ld.%ld MHz  band %d  pci %d", (long)(c->khz / 1000),
-			 (long)(c->khz % 1000 / 100), c->band, c->pci);
-		fmt_line(lines[n++], "width %d MHz  ports %d  sib1 %s", c->width_mhz, c->ports,
-			 c->sib1 ? "yes" : "no");
-		fmt_line(lines[n++], "signal %.1f dB  snr %.1f dB", c->signal_db / 10.0, c->snr_db / 10.0);
+		fmt_line(lines[n++], "%ld.%ld MHz  " UI_C_LABEL "band " UI_C_TEXT "%d  " UI_C_LABEL "pci " UI_C_TEXT "%d",
+			 (long)(c->khz / 1000), (long)(c->khz % 1000 / 100), c->band, c->pci);
+		if (c->width_mhz)
+			fmt_line(lines[n++], UI_C_LABEL "width " UI_C_TEXT "%d MHz  " UI_C_LABEL "ports " UI_C_TEXT "%d",
+				 c->width_mhz, c->ports);
+		fmt_line(lines[n++], UI_C_LABEL "signal " UI_C_TEXT "%.1f dB  " UI_C_LABEL "snr %s%.1f dB", c->signal_db / 10.0,
+			 snr_colour(c->snr_db), c->snr_db / 10.0);
 		if (c->sib1) {
-			fmt_line(lines[n++], "plmn %s", c->plmn);
-			fmt_line(lines[n++], "tac %u  cell %u%s", c->tac, c->cell_id, c->barred ? " barred" : "");
-		} else {
-			fmt_line(lines[n++], "%s", c->reason[0] ? c->reason : "no SIB1 details");
-		}
-		if (c->lte_set || c->legacy_set)
-			fmt_line(lines[n++], "prio lte %u%s  legacy %u%s", c->lte_prio,
+			fmt_line(lines[n++], UI_C_LABEL "plmn " UI_C_TEXT "%s", c->plmn);
+			fmt_line(lines[n++], UI_C_LABEL "tac " UI_C_TEXT "%u  " UI_C_LABEL "cell " UI_C_TEXT "%u" UI_C_WARN "%s", c->tac,
+				 c->cell_id, c->barred ? " barred" : "");
+			fmt_line(lines[n++], UI_C_LABEL "priority " UI_C_TEXT "lte %u%s  2g/3g %u%s", c->lte_prio,
 				 c->lte_set ? "" : " (unset)", c->legacy_prio, c->legacy_set ? "" : " (unset)");
-		fmt_line(lines[n++], "verdict: %s", c->verdict[0] ? c->verdict : "clean");
+		} else {
+			fmt_line(lines[n++], UI_C_LABEL "%s", c->reason[0] ? c->reason : "SIB1 not read");
+		}
+		fmt_line(lines[n++], UI_C_LABEL "verdict %s%s", level_colour(c->level), c->verdict);
 		break;
 	}
 	case UI_PAGE_CAPTURE: {
 		const struct ui_cell *c = sel_cell(m, s, &cell) ? &cell : NULL;
 
-		fmt_line(lines[n++], "capture (DL chain): %s", c ? "selected cell" : "no cell");
-		if (c) {
-			fmt_line(lines[n++], "prach-ConfigIndex %d -> ra-rnti %s", c->prach_index,
-				 c->ra_rnti[0] ? c->ra_rnti : "-");
-			fmt_line(lines[n++], "null cipher: %s", c->null_cipher ? "EEA0 asked" : "no");
-			fmt_line(lines[n++], "redirect: %s", c->redirect[0] ? c->redirect : "none");
-			fmt_line(lines[n++], "imsi request: %s", c->imsi[0] ? c->imsi : "no");
-			fmt_line(lines[n++], "sibs seen: %s", c->seen_sibs[0] ? c->seen_sibs : "-");
+		if (!c) {
+			fmt_line(lines[n++], UI_C_LABEL "no cell selected");
+			break;
 		}
+		fmt_line(lines[n++], "%ld.%ld MHz  " UI_C_LABEL "pci " UI_C_TEXT "%d", (long)(c->khz / 1000),
+			 (long)(c->khz % 1000 / 100), c->pci);
+		fmt_line(lines[n++], UI_C_LABEL "sibs read    " UI_C_TEXT "%s", c->seen_sibs[0] ? c->seen_sibs : "-");
+		fmt_line(lines[n++], UI_C_LABEL "prach index  " UI_C_TEXT "%d", c->prach_index);
+		fmt_line(lines[n++], UI_C_LABEL "ra-rnti      " UI_C_TEXT "%s", c->ra_rnti[0] ? c->ra_rnti : "-");
+		fmt_line(lines[n++], UI_C_LABEL "null cipher  %s", c->null_cipher ? UI_C_BAD "EEA0 asked" : UI_C_TEXT "not seen");
+		fmt_line(lines[n++], UI_C_LABEL "redirect     %s%s", strcmp(c->redirect, "none") ? UI_C_BAD : UI_C_TEXT,
+			 strcmp(c->redirect, "none") ? c->redirect : "not seen");
+		fmt_line(lines[n++], UI_C_LABEL "imsi request %s%s", !strcmp(c->imsi, "high") ? UI_C_BAD : !strcmp(c->imsi, "info") ?
+			 UI_C_WARN : UI_C_TEXT, strcmp(c->imsi, "no") ? c->imsi : "not seen");
 		break;
 	}
 	case UI_PAGE_METER: {
-		char bar[UI_COLS + 1];
-		int nb = m->snr_db * UI_COLS / 200;   /* 0..20 dB SNR, as the console's bar */
+		if (m->run == UI_RUN_LOCK) {
+			fmt_line(lines[n++], UI_C_LIVE "%s" UI_C_TEXT " %d.%d MHz", m->stopping ? "stopping" : "following",
+				 m->scan_khz / 1000, m->scan_khz % 1000 / 100);
+			lines[n++][0] = '\0';
+			if (!m->heard) {
+				fmt_line(lines[n++], UI_C_LABEL "not heard now");
+				break;
+			}
+			fmt_line(lines[n++], UI_C_LABEL "signal " UI_C_TEXT "%.1f dB", m->lock_signal_db / 10.0);
+			fmt_line(lines[n++], UI_C_LABEL "snr    %s%.1f dB", snr_colour(m->lock_snr_db), m->lock_snr_db / 10.0);
+			fmt_line(lines[n++], "%s%s", snr_colour(m->lock_snr_db), bar(b, snr_percent(m->lock_snr_db), UI_COLS));
+			break;
+		}
+		/* the strongest cells so far, also while the scan finds them */
+		int top[UI_CONTENT_ROWS], db[UI_CONTENT_ROWS], k = 0;
 
-		fmt_line(lines[n++], "signal %.1f dB  snr %.1f dB", m->signal_db / 10.0, m->snr_db / 10.0);
-		if (nb < 0) nb = 0;
-		if (nb > UI_COLS) nb = UI_COLS;
-		memset(bar, ' ', UI_COLS);
-		for (int i = 0; i < nb; i++) bar[i] = '#';
-		bar[UI_COLS] = '\0';
-		fmt_line(lines[n++], "%s", bar);
-		fmt_line(lines[n++], "%s", m->scan_running ? "locked: any key stops" : "enter: lock the strongest cell");
+		for (int i = 0; i < s_ncells && i < m->ncells; i++) {
+			int at = k < UI_CONTENT_ROWS ? k : UI_CONTENT_ROWS;
+
+			s_cell_at(i, &cell);
+			while (at > 0 && cell.signal_db > db[at - 1]) at--;
+			if (at == UI_CONTENT_ROWS) continue;
+			if (k < UI_CONTENT_ROWS) k++;
+			for (int j = k - 1; j > at; j--) top[j] = top[j - 1], db[j] = db[j - 1];
+			top[at] = i, db[at] = cell.signal_db;
+		}
+		for (; n < k; n++) {
+			s_cell_at(top[n], &cell);
+			fmt_line(lines[n], "%4ld.%ld " UI_C_LABEL "pci" UI_C_TEXT "%3d %5.1f %s%s", (long)(cell.khz / 1000),
+				 (long)(cell.khz % 1000 / 100), cell.pci, cell.signal_db / 10.0, snr_colour(cell.snr_db),
+				 bar(b, snr_percent(cell.snr_db), 18));
+		}
+		if (!k) fmt_line(lines[n++], UI_C_LABEL "%s", m->run == UI_RUN_SCAN ? "no cells so far" : "no cells: G0 starts a scan");
 		break;
 	}
 	case UI_PAGE_DIAG:
-		fmt_line(lines[n++], "crystal: %d ppb (%s)", m->crystal_ppb,
-			 m->crystal_stored ? "stored" : "not measured");
-		fmt_line(lines[n++], "gain: %s  ppb: %d", s_gain[0] ? s_gain : "40", m->crystal_ppb);
-		fmt_line(lines[n++], "heap: %s", s_heap[0] ? s_heap : "-");
-		fmt_line(lines[n++], "build: %s", s_stamp[0] ? s_stamp : "cell_scan");
-		fmt_line(lines[n++], "battery: %d mV  keyboard: %s", cp_batt_mv(), cp_kbd_ready() ? "ok" : "not found");
+		if (m->crystal_stored)
+			fmt_line(lines[n++], UI_C_LABEL "clock    " UI_C_TEXT "%+d ppb, saved", m->crystal_ppb);
+		else
+			fmt_line(lines[n++], UI_C_LABEL "clock    " UI_C_TEXT "not measured yet (%d ppb)", m->crystal_ppb);
+		fmt_line(lines[n++], UI_C_LABEL "gain     " UI_C_TEXT "%s", s_gain[0] ? s_gain : "40");
+		fmt_line(lines[n++], UI_C_LABEL "memory   " UI_C_TEXT "%s", s_heap[0] ? s_heap : "-");
+		fmt_line(lines[n++], UI_C_LABEL "build    " UI_C_TEXT "%s", s_stamp[0] ? s_stamp : "cell_scan");
+		fmt_line(lines[n++], UI_C_LABEL "battery  " UI_C_TEXT "%d mV", cp_batt_mv());
+		fmt_line(lines[n++], UI_C_LABEL "keyboard %s", cp_kbd_ready() ? UI_C_TEXT "ok" : UI_C_BAD "not found");
+		fmt_line(lines[n++], UI_C_LABEL "colours  " UI_C_BAD "red " UI_C_WARN "amber " UI_C_GOOD "green " UI_C_LIVE "blue");
 		break;
 	default: break;
 	}
@@ -187,13 +254,17 @@ void cardputer_ui_render(const struct ui_state *s, const struct ui_model *m)
 
 struct ui_event cardputer_ui_event(void)
 {
-	return s_ready ? cp_kbd_poll() : (struct ui_event){UI_KEY_NONE, 0};
+	if (!s_ready) return (struct ui_event){UI_KEY_NONE, 0};
+	if (cp_btn_hit()) return (struct ui_event){UI_KEY_ASCII, 's'};
+	return cp_kbd_poll();
 }
 
 void cardputer_ui_key(struct ui_state *s, struct ui_event e, const struct ui_model *m)
 {
 	switch (ui_state_key(s, e, m)) {
 	case UI_ACT_SCAN: if (s_actions.scan) s_actions.scan(); break;
+	case UI_ACT_NEW: if (s_actions.scan_new) s_actions.scan_new(); break;
+	case UI_ACT_STOP: if (s_actions.stop) s_actions.stop(); break;
 	case UI_ACT_LOCK: if (s_actions.lock) s_actions.lock(); break;
 	case UI_ACT_XTAL: if (s_actions.xtal) s_actions.xtal(); break;
 	case UI_ACT_DIAG: if (s_actions.diag) s_actions.diag(); break;
@@ -225,8 +296,9 @@ void cardputer_ui_diag_info(const char *stamp, const char *heap, const char *gai
 	(void)snprintf(s_gain, sizeof(s_gain), "%s", gain ? gain : "");
 }
 
-void cardputer_ui_summary(const char *line)
+void cardputer_ui_summary(const char *line, enum ui_level level)
 {
+	s_summary_level = level;
 	(void)snprintf(s_summary, sizeof(s_summary), "%s", line ? line : "");
 }
 
@@ -235,6 +307,7 @@ int cardputer_ui_init(const struct ui_actions *actions)
 	if (actions) s_actions = *actions;
 	if (cp_display_init() != 0) return -1;
 	(void)cp_kbd_init();
+	(void)cp_btn_init();
 	(void)cp_batt_init();
 	s_ready = true;
 	return 0;

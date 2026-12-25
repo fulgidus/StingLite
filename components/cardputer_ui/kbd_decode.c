@@ -37,3 +37,18 @@ struct ui_event kbd_decode(struct kbd_mods *mods, uint8_t ev)
 	default: return (struct ui_event){UI_KEY_ASCII, ch};
 	}
 }
+
+/* A low level soon after the button was up is the contacts bouncing, on the way down or up. */
+bool btn_edge(struct btn *b, uint32_t now_ms, bool down)
+{
+	enum { quiet_ms = 30 };
+
+	if (!down) {
+		if (b->down) b->up_ms = now_ms;
+		b->down = false;
+		return false;
+	}
+	const bool press = !b->down && now_ms - b->up_ms >= quiet_ms;
+	b->down = true;
+	return press;
+}

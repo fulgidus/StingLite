@@ -39,6 +39,17 @@ int main(void)
 	CHECK(kbd_decode(&m, 0).key == UI_KEY_NONE && kbd_decode(&m, 0x80).key == UI_KEY_NONE, "no event");
 	CHECK(kbd_decode(&m, 0x80 | 71).key == UI_KEY_NONE && kbd_decode(&m, 0xFF).key == UI_KEY_NONE, "out of range");
 
+	/* the G0 button: one press each, whatever the contacts do */
+	struct btn b = {0};
+	int hits = 0;
+	static const struct { uint32_t ms; bool down; } edge[] = {
+		{1000, true}, {1001, false}, {1002, true}, {1150, false}, {1151, true}, {1152, false}, /* bounces both ways */
+		{1400, false}, {1401, true}, {1500, false},	/* the first edge read too late: already up again */
+		{1700, true}, {1720, false},			/* a very short press */
+	};
+	for (unsigned i = 0; i < sizeof(edge) / sizeof(edge[0]); i++) hits += btn_edge(&b, edge[i].ms, edge[i].down);
+	CHECK(hits == 3, "three presses of G0");
+
 	printf(fail ? "%d FAILED\n" : "kbd decode ok\n", fail);
 	return fail ? 1 : 0;
 }

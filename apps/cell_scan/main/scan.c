@@ -50,7 +50,10 @@ int scan_init(float *mem)
 }
 
 int scan_diag;
-void (*scan_progress)(int32_t khz, int n, const struct cell *seen);
+void (*scan_progress)(int32_t khz, int n, int permille, const struct cell *seen);
+bool (*scan_poll)(void);
+
+static bool stop_asked(void) { return scan_poll && scan_poll(); }
 
 int scan_tune(int32_t khz)
 {
@@ -203,7 +206,7 @@ static int read_mib(struct cell *c, uint64_t *frame_start, struct esp_sdr_rx_bur
 	uint64_t vote_at[6];
 	float vote_cfo[6];
 	int nvote = 0;
-	for (int attempt = 0; attempt < 8; attempt++) {
+	for (int attempt = 0; attempt < 8 && !stop_asked(); attempt++) {
 		int start, fst, sf, start_cp;
 		float coh;
 		uint64_t observed = 0;
@@ -298,7 +301,7 @@ static void keep_sched(struct cell *c, const struct sib1_sched *s)
 static void read_sib1(struct cell *c, uint64_t frame_start, struct esp_sdr_rx_burst *b, struct sib1_sched *sched)
 {
 	const unsigned phase = (unsigned)(c->sfn % 2) * 10U + 5U;
-	for (int attempt = 0; attempt < 8 && !c->sib1; attempt++) {
+	for (int attempt = 0; attempt < 8 && !c->sib1 && !stop_asked(); attempt++) {
 		int start;
 		if (capture_sf(next_sf(frame_start, 20, phase), b, &start, NULL) != 0) continue;
 		const int start_cp = start;
@@ -339,7 +342,7 @@ static void read_sib1_20(struct cell *c, uint64_t frame_start, float cfo)
 		.ref_cycle = frame_start, .sfn0 = (uint16_t)c->sfn, .cfo_hz = cfo, .synced = true,
 		.rate_q16 = (int32_t)(((int64_t)esp_sdr_get_freq_corr_ppb() * (int64_t)LTE20_SF_CYCLES * 65536) / 1000000000),
 	};
-	for (int attempt = 0; attempt < 8 && !c->sib1; attempt++) {
+	for (int attempt = 0; attempt < 8 && !c->sib1 && !stop_asked(); attempt++) {
 		const uint32_t sf = lte20_rx_next(&cell, 20, (unsigned)(c->sfn % 2) * 10U + 5U, 2000);
 		struct lte20_control control = {0};
 		uint8_t payload[256];
@@ -401,6 +404,7 @@ static void read_other_sibs(struct cell *c, const struct sib1_sched *sched, uint
 			const unsigned sf = (phase + i) % period;
 			if ((sf + 10U * (unsigned)(c->sfn % 2)) % 20 == 5) continue; /* SF5 of an even frame carries SIB1 */
 			attempts++;
+			if (stop_asked()) return;
 			uint8_t payload[ESP_SDR_SI_MAX_BYTES];
 			int len;
 			struct lte20_control control = {0};
@@ -556,23 +560,40 @@ static bool scan_stop(int32_t khz, int n, int max)
 
 int scan_run(const int32_t (*ranges)[2], int nranges, int step, int shifts, struct cell *out, int max)
 {
+	int32_t next = 0;
+	return scan_run_from(ranges, nranges, step, shifts, out, 0, max, &next);
+}
+
+int scan_run_from(const int32_t (*ranges)[2], int nranges, int step, int shifts, struct cell *out, int n, int max,
+		  int32_t *next)
+{
 	const int64_t t = esp_timer_get_time();
-	int n = 0, points = 0, unreachable = 0, uncaptured = 0;
+	const int32_t from = *next;
+	int points = 0, unreachable = 0, uncaptured = 0, total = 0, before = 0;
 	bool stopped = false;
+	*next = 0;
+	for (int r = 0; r < nranges; r++) total += (int)((ranges[r][1] - ranges[r][0]) / step) + 1;
 	while (sdr_console_getc() >= 0) { /* what is left of the command line */
 	}
-	for (int r = 0; r < nranges && !stopped; r++) {
-		P("scan: %ld.%ld - %ld.%ld MHz\n", (long)(ranges[r][0] / 1000), (long)(ranges[r][0] % 1000 / 100),
+	for (int r = 0; r < nranges && !stopped; before += (int)((ranges[r][1] - ranges[r][0]) / step) + 1, r++) {
+		if (from > ranges[r][1]) continue; /* done before the stop */
+		const int32_t lo = from > ranges[r][0] ? from : ranges[r][0];
+		P("scan: %ld.%ld - %ld.%ld MHz\n", (long)(lo / 1000), (long)(lo % 1000 / 100),
 		  (long)(ranges[r][1] / 1000), (long)(ranges[r][1] % 1000 / 100));
-		for (int32_t khz = ranges[r][0]; khz <= ranges[r][1]; khz += step, points++) {
-			if ((stopped = scan_stop(khz, n, max))) break;
-			if (scan_progress && points % 5 == 0) scan_progress(khz, n, NULL);
+		for (int32_t khz = lo; khz <= ranges[r][1]; khz += step, points++) {
+			if ((stopped = scan_stop(khz, n, max))) {
+				if (n < max) *next = khz;
+				break;
+			}
+			if (scan_progress && points % 5 == 0)
+				scan_progress(khz, n, (before + (int)((khz - ranges[r][0]) / step)) * 1000 / total, NULL);
 			if (scan_tune(khz) != 0) {
 				unreachable++;
 				continue;
 			}
 			struct cell found[6];
 			const int k = pss_round(shifts, found, 6);
+			bool cut = false;
 			if (k < 0) uncaptured++; /* the radio gave no burst: this point was not searched */
 			for (int i = 0; i < k && n < max; i++) {
 				/* A cell far off the LO shows at two raster points: the one nearer its offset 0 stays. */
@@ -583,6 +604,7 @@ int scan_run(const int32_t (*ranges)[2], int nranges, int step, int shifts, stru
 				found[i].band = scan_band(khz);
 				if (!real_cell(&found[i])) continue; /* an image of a cell 16, 32 or 48 MHz away */
 				details(&found[i]);
+				if ((cut = stop_asked())) break; /* half read: not kept, this point is searched again */
 				if (found[i].weak && !found[i].nprb) continue; /* not confirmed by a MIB */
 				const bool again = j < n;
 				out[j] = found[i];
@@ -594,6 +616,10 @@ int scan_run(const int32_t (*ranges)[2], int nranges, int step, int shifts, stru
 					P("scan: crystal %ld ppb from this cell; offset search now +-15 kHz\n", (long)found[i].ppb);
 				}
 				n += !again;
+			}
+			if (cut && (stopped = scan_stop(khz, n, max))) {
+				*next = khz;
+				break;
 			}
 			if (points % 100 == 99) P("scan: %ld.%ld MHz, %d cells\n", (long)(khz / 1000), (long)(khz % 1000 / 100), n);
 		}
@@ -666,9 +692,9 @@ void scan_lock(int32_t khz, int pci, int shifts)
 			P("lock: PCI %3d signal %6.1f dB (relative) SNR %5.1f dB [%s] offset %+6.0f Hz\n", f[b].pci,
 			  f[b].signal_db, f[b].snr_db, bar, f[b].cfo_hz);
 		}
-		if (scan_progress) scan_progress(khz, -1, b >= 0 && real_cell(&f[b]) ? &f[b] : &(struct cell){.pci = -1});
-		const int64_t left = 1000000 - (esp_timer_get_time() - t);
-		if (left > 0) sdr_sleep_us((uint32_t)left);
+		if (scan_progress) scan_progress(khz, -1, 0, b >= 0 && real_cell(&f[b]) ? &f[b] : &(struct cell){.pci = -1});
+		for (int64_t left; (left = 1000000 - (esp_timer_get_time() - t)) > 0 && !stop_asked();)
+			sdr_sleep_us(scan_poll && left > 50000 ? 50000U : (uint32_t)left);
 	}
 	P("lock: stopped\n");
 }

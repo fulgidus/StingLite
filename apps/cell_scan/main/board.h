@@ -10,8 +10,8 @@
 
 /* Bring up the board's own hardware (display, keyboard, battery on the Cardputer; nothing on the
  * SuperMini). Call once the radio is up. The actions are the quick-action callbacks the keys fire. */
-void board_display_init(void (*scan)(void), void (*lock)(void), void (*xtal)(void), void (*diag)(void),
-			void (*reset)(void));
+struct board_actions { void (*scan)(void), (*scan_new)(void), (*lock)(void), (*xtal)(void), (*diag)(void), (*reset)(void); };
+void board_display_init(const struct board_actions *a);
 
 /* Draw the screen from the model (board_model) and the state (board_state). */
 void board_frame(void);
@@ -22,8 +22,15 @@ void board_model(struct ui_model *m);
 /* A scan finished: its cells, count and worst verdict into the model. */
 void board_scan_done(const struct cell *cells, int n);
 
-/* Around every command: while one runs a key only stops it, and the screen follows scan_progress (scan.h). */
+/* Around every command. While one runs the keys still move through the pages, the stop key ends it, and the screen
+ * follows scan_progress (scan.h). */
 void board_busy(bool busy);
+
+/* A scan begins, a lock begins: what the busy radio does. cells: where the scan puts what it finds. */
+void board_scan_start(const struct cell *cells);
+void board_lock_start(void);
+/* A stopped scan can go on from khz; 0: there is nothing to go on with. */
+void board_paused(int32_t khz);
 
 /* The Overview's verdict line, for a message such as a failed start. */
 void board_message(const char *line);
