@@ -202,6 +202,11 @@ int rach_apply_system_info(struct lte_ue *ue, struct rach_options *options)
 	int ret = rach_tune(ue, "DL", cell_dl_mhz);
 	if (ret == 0) ret = s3_lte_read_system_info(ue, &info);
 	if (ret != 0) return ret;
+	if (info.lte_priority_set || info.legacy_priority_set) {
+		lte_print(ue, "sib: priorities lte %u legacy %u",
+			  info.lte_priority_set ? info.lte_priority : 0u,
+			  info.legacy_priority_set ? info.legacy_priority : 0u);
+	}
 	/* Serving network id for K_ASME: the first (selected) PLMN of SIB1. */
 	if (s3_softsim_set_serving_plmn((unsigned)info.sib1.mcc, (unsigned)info.sib1.mnc, (unsigned)info.sib1.mnc_digits) != 0) {
 		return -EBADMSG;

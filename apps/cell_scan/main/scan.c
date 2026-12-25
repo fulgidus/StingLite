@@ -310,6 +310,64 @@ static void read_sib1_20(struct cell *c, uint64_t frame_start, float cfo)
 	}
 }
 
+/* SIB3/5/6/7 in the SI window after SIB1. Each schedulingInfoList entry is an SI message with its own
+ * period and its own slot (k * window) in the cell's SI period (36.331 5.2.1.2); the payload's sib-TypeAndInfo
+ * list is walked (esp_sdr_si_scan) so a message that bundles SIB2 + SIB3 still yields the priority.
+ * Priorities only: SIB3/SIB5 give the LTE serving/neighbour cellReselectionPriority, SIB6/SIB7 the legacy
+ * 3G/2G one. */
+#define SI_SWEEP_MAX 16 /* capture budget per cell: the sweep must not stall a scan for long */
+static void read_other_sibs(struct cell *c, uint64_t frame_start, struct esp_sdr_rx_burst *b)
+{
+	/* Nothing left to learn: both priorities are already known. */
+	if (c->lte_prio_set && c->legacy_prio_set) return;
+	const unsigned window = c->si.si_window_ms ? c->si.si_window_ms : 1; /* ms -> try each subframe in it */
+	const unsigned n = c->si.n_sched ? c->si.n_sched : 1;
+	/* Which SIBs the schedule promises: the sweep can stop as soon as all of them were decoded. */
+	uint64_t want = 0;
+	for (unsigned k = 0; k < n && k < 32; k++) {
+		const uint64_t mask = c->si.sched_mask[k] ? c->si.sched_mask[k] : (k == 0 ? c->si.sib_schedule_mask : 0);
+		want |= mask & ((1ULL << 3) | (1ULL << 5) | (1ULL << 6) | (1ULL << 7));
+	}
+	if (!want) return;
+	uint64_t seen = 0;
+	unsigned attempts = 0;
+	for (unsigned k = 0; k < n && k < 32 && attempts < SI_SWEEP_MAX; k++) {
+		const uint64_t mask = c->si.sched_mask[k] ? c->si.sched_mask[k] : (k == 0 ? c->si.sib_schedule_mask : 0);
+		if (!mask || !(mask & (want & ~seen))) continue;
+		const unsigned period = esp_sdr_si_period_ms(c->si.sched_period_frames[k]
+								? c->si.sched_period_frames[k]
+								: c->si.si_period_frames);
+		if (!period) continue; /* si-Periodicity 7: no sweep (next_sf divides by the period) */
+		const unsigned slot = esp_sdr_si_slot_ms(k, window); /* the message's start in the SI period */
+		/* Anchor the window on the SFN of the frame we are in (TS 36.331 5.2.1.2, the window for entry k
+		 * starts at SFN floor(k*w/10), subframe k*w mod 10). */
+		const unsigned phase = esp_sdr_si_slot_phase(c->sfn, period / 10U, slot);
+		for (unsigned i = 0; i < window && attempts < SI_SWEEP_MAX; i++) {
+			const unsigned sf = (phase + i) % period;
+			if (sf % 20 == 5) continue; /* SF5 of an even frame carries SIB1 */
+			attempts++;
+			int start;
+			if (capture_sf(next_sf(frame_start, period, sf), b, &start, NULL) != 0) continue;
+			uint8_t payload[ESP_SDR_SI_MAX_BYTES];
+			const int len = esp_sdr_si_from_capture(b->words, (int)b->count, start,
+								(int)(sf % 10), payload, sizeof(payload));
+			if (len <= 0) continue;
+			struct esp_sdr_si_priority si = {0};
+			if (esp_sdr_si_scan(payload, (size_t)len, &si) != 0) continue;
+			seen |= si.seen_mask;
+			if (si.lte_set) {
+				c->lte_prio = si.lte;
+				c->lte_prio_set = true;
+			}
+			if (si.legacy_set) {
+				c->legacy_prio = si.legacy;
+				c->legacy_prio_set = true;
+			}
+			if (!(want & ~seen)) return; /* all scheduled priority SIBs read: done */
+		}
+	}
+}
+
 /* Diagnostic: decode the MIB in several consecutive frames and print the SFN sequence (does the tower's SFN
  * advance? a live-PBCH tower counts; a pinned one repeats 0). frame_start is subframe 0 of some frame. */
 static void read_sfn_diag(struct cell *c, uint64_t frame_start, struct esp_sdr_rx_burst *b)
@@ -391,6 +449,7 @@ static void details(struct cell *c)
 			esp_sdr_dl_set_cfo(c->xtal_ok ? 0.0f : cfo);
 			read_sib1(c, frame_start, &b);
 			if (scan_diag && c->sib1) read_sib2_diag(c, frame_start, &b);
+			if (c->sib1) read_other_sibs(c, frame_start, &b); /* SIB3/5/6/7 priorities from this SIB1's schedule */
 		} else if ((c->nprb == 75 || c->nprb == 100) && c->ports != 1 && !c->sib1_no_mem)
 			read_sib1_20(c, frame_start, c->xtal_ok ? 0.0f : cfo);
 		if (scan_diag) read_sfn_diag(c, frame_start, &b);
@@ -571,6 +630,13 @@ void scan_print(const struct cell *c, int n)
 		} else {
 			snprintf(details, sizeof(details), "no SIB1 (weak?)");
 		}
+		/* cellReselectionPriority of the broadcast SIBs, when decoded (36.331): both shown, no verdict — a
+		 * higher legacy than LTE priority is the 2G-downgrade indicator, decided by the consumer. */
+		if (c->sib1 && (c->lte_prio_set || c->legacy_prio_set)) {
+			size_t at = strlen(details);
+			snprintf(details + at, sizeof(details) - at, " | prio lte %u legacy %u",
+				 c->lte_prio_set ? c->lte_prio : 0u, c->legacy_prio_set ? c->legacy_prio : 0u);
+		}
 		char width[24] = "-";
 		if (c->nprb) snprintf(width, sizeof(width), "%g MHz", c->nprb == 6 ? 1.4 : c->nprb / 5.0);
 		P("%6ld.%ld %4d  %3d  %-4s  %-7s %5s  %21.1f  %8.1f  %s\n", (long)(c->khz / 1000),
@@ -593,6 +659,8 @@ void scan_print(const struct cell *c, int n)
 			       (long)x->ppb);
 		if (x->sib1) P(",\"plmn\":[%s],\"tac\":%u,\"cell_id\":%u,\"barred\":%s", p, x->si.tac, x->si.cell_id,
 			       x->si.barred ? "true" : "false");
+		if (x->lte_prio_set) P(",\"lte_prio\":%u", x->lte_prio);
+		if (x->legacy_prio_set) P(",\"legacy_prio\":%u", x->legacy_prio);
 		P("}\n");
 	}
 }

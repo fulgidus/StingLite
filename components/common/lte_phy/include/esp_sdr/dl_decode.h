@@ -133,8 +133,47 @@ struct esp_sdr_sib1_cell {
 	int mcc, mnc, mnc_digits, nplmn, barred;
 	unsigned si_period_frames, si_window_ms, si_value_tag, band;
 	bool tdd;
+	/* SibTypeAndInfo in SIB1's schedulingInfoList (36.331 5.2.1.2): one bit per announced SIB type, the
+	 * position is the sib-Type value (3 SIB3, 5 SIB5, 6 SIB6, 7 SIB7, ...), 0 for an empty list. */
+	uint64_t sib_schedule_mask;
 };
 int esp_sdr_sib1_parse(const uint8_t* sib1, int nbytes, struct esp_sdr_sib1_cell* c);
+/* Cell reselection priorities of the broadcast SIBs (36.331 6.3.1, UPER):
+ * SIB3 serving cell, SIB5 inter-frequency LTE neighbours, SIB6/SIB7 legacy (UTRA/GSM) neighbours.
+ * The priority is the 3-bit cellReselectionPriority (0..7), 0 when the list entry carries none. */
+struct esp_sdr_sib_priority {
+	bool present;
+	unsigned priority;
+};
+/* Largest SI transport block a cell can send: real SIB5 payloads run 97-141 bytes (field capture),
+ * a wide SIB1 a few hundred; the 96-byte buffer missed most SIB5 messages. */
+#define ESP_SDR_SI_MAX_BYTES 320
+/* SI window sweep period in milliseconds (si-Periodicity frames * 10). 0 when the cell's si-Periodicity
+ * is not supported (the 3-bit field can carry 7, which a cell should not send): the sweep must skip it
+ * instead of dividing by zero. */
+unsigned esp_sdr_si_period_ms(unsigned si_period_frames);
+/* Start offset (subframes) of SI message `entry` (0-based schedulingInfoList index) inside the cell's SI
+ * period: TS 36.331 5.2.1.2, x = entry * w (the window length w is the same for every entry). */
+unsigned esp_sdr_si_slot_ms(unsigned entry, unsigned window_ms);
+/* Phase (ms) from the frame with SFN `sfn` to the start of the SI window for slot `slot_ms`, in a period
+ * of `period_frames` frames: the sweep must anchor its windows on the cell's SFN, not on 0. */
+unsigned esp_sdr_si_slot_phase(unsigned sfn, unsigned period_frames, unsigned slot_ms);
+int esp_sdr_sib3_parse(const uint8_t *si, size_t size, struct esp_sdr_sib_priority *out);
+int esp_sdr_sib5_parse(const uint8_t *si, size_t size, struct esp_sdr_sib_priority *out);
+int esp_sdr_sib6_parse(const uint8_t *si, size_t size, struct esp_sdr_sib_priority *out);
+int esp_sdr_sib7_parse(const uint8_t *si, size_t size, struct esp_sdr_sib_priority *out);
+/* The priorities carried by one SystemInformation message (sib-TypeAndInfo list): every entry is walked
+ * (a real cell bundles SIB2 + SIB3 in the same message, SIB5 in a later window of its own period). The
+ * highest LTE priority (SIB3 serving, SIB5 neighbour) and the highest legacy one (SIB6 UTRA, SIB7 GERAN)
+ * are reported; seen_mask has one bit per SIB number 2..11 that was decoded. Returns 0, -ENOMSG when the
+ * payload is not SystemInformation-r8, or -ENOTSUP when an entry cannot be walked (unknown SIB or an
+ * extension): the caller keeps what was collected before it (out is still filled). */
+struct esp_sdr_si_priority {
+	bool lte_set, legacy_set;
+	unsigned lte, legacy;
+	uint64_t seen_mask;
+};
+int esp_sdr_si_scan(const uint8_t *si, size_t size, struct esp_sdr_si_priority *out);
 struct esp_sdr_sib2_rach {
 	uint16_t root, n1pucch;
 	uint8_t prach_index, prach_rb, zcz, group_a_preambles;

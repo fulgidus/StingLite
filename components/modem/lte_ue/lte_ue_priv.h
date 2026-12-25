@@ -380,9 +380,16 @@ struct s3_lte_system_info {
 	uint64_t frame_start;
 	unsigned sfn;
 	float cfo;	/* the MIB sync's DL CFO estimate (Hz) */
+/* cellReselectionPriority of the broadcast SIBs (phy10_si.c read_other_sibs): the LTE serving/neighbour
+	 * priority (SIB3/SIB5) and the highest legacy 3G/2G neighbour priority (SIB6/SIB7), 0 when unset. */
+	unsigned lte_priority, legacy_priority;
+	bool lte_priority_set, legacy_priority_set;
 };
 
 int s3_lte_read_system_info(struct lte_ue *ue, struct s3_lte_system_info *info);
+/* Opt-in for the priority SIB sweep in s3_lte_read_system_info: off by default (it adds a second
+ * SI window sweep, extra captures, before every attach). */
+void s3_lte_set_priority_read(bool on);
 
 #include "phy10_priv.h"
 
