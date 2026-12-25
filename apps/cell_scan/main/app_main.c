@@ -306,7 +306,6 @@ static void scan_task(void *arg)
 		if (why == ESP_RST_PANIC || why == ESP_RST_INT_WDT || why == ESP_RST_TASK_WDT || why == ESP_RST_BROWNOUT)
 			board_message(why == ESP_RST_BROWNOUT ? "restarted: low battery" : "restarted after a crash");
 	}
-	board_frame();
 	board_started();
 	board_frame();
 	static const struct lab_shell shell = {build_stamp, no_sim, sim_none, sim_clear, run};

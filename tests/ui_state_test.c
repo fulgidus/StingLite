@@ -176,8 +176,7 @@ int main(void)
 	s.page = UI_PAGE_SETTINGS;
 	fail = chk(strcmp(ui_state_title(&s), "Settings") == 0, "title settings", fail);
 	s.set = 0;
-	ui_state_key(&s, key(UI_KEY_DOWN), &m);
-	ui_state_key(&s, key(UI_KEY_DOWN), &m);
+	for (int i = 0; i <= UI_SET_COUNT; i++) ui_state_key(&s, key(UI_KEY_DOWN), &m);
 	fail = chk(s.set == UI_SET_COUNT - 1, "down stops at the last setting", fail);
 	m.run = UI_RUN_SCAN;
 	fail = chk(ui_state_key(&s, key(UI_KEY_ENTER), &m) == UI_ACT_SETTING, "enter changes a setting, also in a scan", fail);

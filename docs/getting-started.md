@@ -102,9 +102,10 @@ surface and the keys drive it; the USB console stays as it is.
   `r` restarts, `?` or `h` shows the keys. Typed commands (`scan 3`) go through the USB console, as on the other boards.
 - **After a restart** a full scan that was not finished can go on (G0): its cells and place are kept in flash, for the
   same firmware build only. It does not start by itself. A finished scan, or a new one, removes them.
-- **Settings** (kept in flash): *sound* (default on: a tune at the start, two beeps for a hint, an alarm for a
+- **Settings** (kept in flash): *sound* (default on: a tune with the splash screen, two beeps for a hint, an alarm for a
   suspicious cell); *log on SD* (default off); *15/20 MHz* (default read; "skip" leaves these cells at their MIB).
-  Next to *sound* the page says when the last one could not play, and why.
+  *audio test* plays the start tune, also with the sounds off or during a scan. The page says when a sound could not
+  play, and why.
 - **Log on the SD card** (FAT, folder `stinglite`; the card is never formatted). *anon* adds one line per scan to
   `anon.csv` with counts of verdicts only: no cell, network, frequency, time or signal. *full* adds a line per cell to
   `full.csv` and the followed cell's levels to `follow.csv`: **it tells where you were**, so do not share it. The

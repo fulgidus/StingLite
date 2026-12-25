@@ -270,6 +270,9 @@ static void setting(enum ui_setting which)
 		g_model.sound = !g_model.sound;
 		(void)board_value_store("ui_sound", g_model.sound);
 		if (g_model.sound) g_model.sound_state = cardputer_ui_sound_start();
+	} else if (which == UI_SET_TEST) { /* also with the sounds off */
+		g_model.sound_state = cardputer_ui_sound_start();
+		g_model.sound_tested = true;
 	} else if (which == UI_SET_WIDE) {
 		g_model.wide = scan_wide = !scan_wide;
 		(void)board_value_store("ui_wide", scan_wide);
@@ -283,14 +286,17 @@ static void setting(enum ui_setting which)
 
 void board_started(void)
 {
+	const int64_t splash_end = esp_timer_get_time() + 3000000;
 	int32_t v;
 
+	cardputer_ui_splash();
 	g_boot = (unsigned)esp_random();
 	g_model.sound = board_value_load("ui_sound", &v) != 0 || v != 0; /* on until switched off */
 	g_model.log = board_value_load("ui_log", &v) == 0 && v > UI_LOG_OFF && v < UI_LOG_COUNT ? (enum ui_log)v : UI_LOG_OFF;
 	g_model.wide = scan_wide = board_value_load("ui_wide", &v) != 0 || v != 0;
 	if (g_model.sound) g_model.sound_state = cardputer_ui_sound_start();
 	log_card();
+	while (esp_timer_get_time() < splash_end && cardputer_ui_event().key == UI_KEY_NONE) sdr_sleep_us(20000);
 }
 
 void board_message(const char *line) { cardputer_ui_summary(line, UI_LVL_BAD); }

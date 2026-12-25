@@ -35,7 +35,7 @@ void board_lock_start(void);
 void board_paused(int32_t khz);
 /* At the start: the scan that a restart cut, into cells; its next point and *n, or 0. */
 int32_t board_scan_restore(struct cell *cells, int max, int *n);
-/* After board_display_init(): the settings, the start sound. */
+/* After board_display_init(): the settings and the start sound behind a splash of 3 s; a key ends it sooner. */
 void board_started(void);
 
 /* The Overview's verdict line, for a message such as a failed start. */

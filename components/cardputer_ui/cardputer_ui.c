@@ -251,6 +251,8 @@ void cardputer_ui_render(const struct ui_state *s, const struct ui_model *m)
 						    UI_C_BAD "on, did not play"};
 
 		fmt_line(lines[n++], "sound        %s", m->sound ? sound[m->sound_state] : UI_C_LABEL "off");
+		fmt_line(lines[n++], "audio test   %s", !m->sound_tested ? UI_C_LABEL "enter plays the tune"
+			 : m->sound_state == UI_SOUND_OK ? UI_C_GOOD "played" : sound[m->sound_state] + strlen(UI_C_BAD "on, "));
 		fmt_line(lines[n++], "log on SD    %s", log[m->log]);
 		fmt_line(lines[n++], "15/20 MHz    %s", m->wide ? UI_C_GOOD "read" : UI_C_LABEL "skip");
 		lines[n++][0] = '\0';
@@ -325,6 +327,21 @@ void cardputer_ui_summary(const char *line, enum ui_level level)
 {
 	s_summary_level = level;
 	(void)snprintf(s_summary, sizeof(s_summary), "%s", line ? line : "");
+}
+
+void cardputer_ui_splash(void)
+{
+	char row[LINE];
+
+	if (!s_ready) return;
+	for (int i = 0; i < UI_ROWS; i++) {
+		row[0] = '\0';
+		if (i == 3) fmt_line(row, "%15s" UI_C_LIVE "StingLite", "");
+		if (i == 5) fmt_line(row, "%8spassive LTE cell scanner", "");
+		if (i == 6) fmt_line(row, UI_C_LABEL "%8sreceives only, never sends", "");
+		if (i == 9) fmt_line(row, UI_C_LABEL "%*s%s", (UI_COLS - (int)strlen(s_stamp)) / 2, "", s_stamp);
+		cp_row_text(i, row, false);
+	}
 }
 
 int cardputer_ui_init(const struct ui_actions *actions)
