@@ -5,3 +5,6 @@ CONFIG_VERDICT_LED_GPIO=-1
 CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y
 CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
 CONFIG_ESPTOOLPY_FLASHFREQ_80M=y
+# No PSRAM on the ESP32-S3FN8, and sdkconfig.defaults' octal PSRAM would claim GPIO33-37: the display's pins
+# (cardputer_pins.h: RST 33, DC 34, MOSI 35, SCK 36, CS 37).
+# CONFIG_SPIRAM is not set
