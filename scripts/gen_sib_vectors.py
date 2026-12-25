@@ -123,6 +123,35 @@ def sib2_sib3_bundle() -> str:
         'messagePowerOffsetGroupB': 'minusinfinity'}
     sib3 = _fill(SPEC.types['SystemInformationBlockType3']._type)
     sib3['cellReselectionServingFreqInfo']['cellReselectionPriority'] = 4
+    sib3['intraFreqCellReselectionInfo']['neighCellConfig'] = (b'\x00', 2)
+    return _bundle([('sib2', sib2), ('sib3', sib3)])
+
+
+def sib3_sib5_bundle() -> str:
+    """SIB3 (all optional fields of intraFreqCellReselectionInfo present, so the optional bitmap order is
+    exercised) followed by SIB5 in the same sib-TypeAndInfo list: the walk must land on SIB5 after SIB3 and
+    report the max LTE priority (SIB5's 6)."""
+    sib3 = _fill(SPEC.types['SystemInformationBlockType3']._type)
+    sib3['cellReselectionServingFreqInfo']['cellReselectionPriority'] = 4
+    sib3['intraFreqCellReselectionInfo'].update({
+        'p-Max': -10, 's-IntraSearch': 12, 'allowedMeasBandwidth': 'mbw25',
+        'neighCellConfig': (b'\x00', 2),
+        't-ReselectionEUTRA-SF': {'sf-Medium': 'oDot5', 'sf-High': 'lDot0'}})
+    sib5 = _fill(SPEC.types['SystemInformationBlockType5']._type)
+    sib5['interFreqCarrierFreqList'][0].update({
+        'dl-CarrierFreq': 3000, 'cellReselectionPriority': 6, 'neighCellConfig': (b'\xc0', 2)})
+    return _bundle([('sib3', sib3), ('sib5', sib5)])
+
+
+def sib2_mbsfn_sib3_bundle() -> str:
+    """SIB2 with an mbsfn-SubframeConfigList (a real cell can send it) followed by SIB3: the SIB2 walk must
+    consume the MBSFN list and still reach SIB3 (was returning -ENOTSUP and losing the rest of the list)."""
+    sib2 = _fill(SPEC.types['SystemInformationBlockType2']._type)
+    sib2['mbsfn-SubframeConfigList'] = [{'radioframeAllocationPeriod': 'n4',
+                                         'radioframeAllocationOffset': 1,
+                                         'subframeAllocation': ('oneFrame', (b'\x04', 6))}]
+    sib3 = _fill(SPEC.types['SystemInformationBlockType3']._type)
+    sib3['cellReselectionServingFreqInfo']['cellReselectionPriority'] = 4
     return _bundle([('sib2', sib2), ('sib3', sib3)])
 
 
@@ -162,5 +191,7 @@ if __name__ == '__main__':
             name = kind
         print(f'("{name}", "{encode(kind, value)}", {prio}),')
     print('sib2_sib3_bundle', sib2_sib3_bundle())
+    print('sib3_sib5_bundle', sib3_sib5_bundle())
+    print('sib2_mbsfn_sib3_bundle', sib2_mbsfn_sib3_bundle())
     print('sib1', sib1_wrapped())
     print('sib1_two_entries', sib1_wrapped(SIB1_TWO_ENTRIES))

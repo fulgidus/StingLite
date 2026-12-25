@@ -111,7 +111,15 @@ static int sib2_body(struct rrc_bits *in, struct esp_sdr_sib2_rach *out)
 	 *   freqInfo: optional bitmap (ul-CarrierFreq, ul-Bandwidth) + optional fields +
 	 *             additionalSpectrumEmission (1..32);
 	 *   timeAlignmentTimerCommon: 3 bits. */
-	if (fields & 1) return -ENOTSUP; /* mbsfn-SubframeConfigList present: cannot walk it */
+	if (fields & 1) { /* mbsfn-SubframeConfigList: 1..8 MBSFN-SubframeConfig (no extension marker) */
+		unsigned m = rrc_read(in, 3) + 1;
+		for (unsigned j = 0; j < m; j++) {
+			(void)rrc_read(in, 3); /* radioframeAllocationPeriod ENUM(0..5) */
+			(void)rrc_read(in, 3); /* radioframeAllocationOffset 0..7 */
+			bool four = rrc_read(in, 1); /* subframeAllocation CHOICE: 0 oneFrame(6), 1 fourFrames(24) */
+			(void)rrc_read(in, four ? 24 : 6);
+		}
+	}
 	(void)rrc_read(in, 19); /* ue-TimersAndConstants */
 	unsigned fopt = rrc_read(in, 2); /* freqInfo optional bitmap */
 	if (fopt & 2) (void)rrc_read(in, 16); /* ul-CarrierFreq (0..65535) */
@@ -172,10 +180,10 @@ static int si_entry_first(struct rrc_bits *in, unsigned want_key)
 static int sib3_body(struct rrc_bits *in, struct esp_sdr_sib_priority *out)
 {
 	*out = (struct esp_sdr_sib_priority){0};
-	(void)rrc_read(in, 1); /* SIB3's own ext marker */
-	/* cellReselectionInfoCommon:: has q-Hyst then speedStateReselectionPars OPTIONAL: in UPER the
-	 * optional bitmap comes before the components, so the presence bit is read first. */
-	bool speed = rrc_read(in, 1); /* speedStateReselectionPars, OPTIONAL */
+	const bool ext = rrc_read(in, 1) != 0; /* SIB3's own extension bit (the SEQUENCE has ...) */
+	/* cellReselectionInfoCommon: non-extensible SEQUENCE whose optional bitmap (speedStateReselectionPars)
+	 * comes before q-Hyst in UPER. */
+	const bool speed = rrc_read(in, 1); /* speedStateReselectionPars, OPTIONAL */
 	(void)rrc_read(in, 4); /* q-Hyst ENUMERATED(0..15) */
 	if (speed) { /* SpeedStateReselectionPars: MobilityStateParameters + q-HystSF */
 		(void)rrc_read(in, 3); /* t-Evaluation ENUMERATED(0..7) */
@@ -184,29 +192,27 @@ static int sib3_body(struct rrc_bits *in, struct esp_sdr_sib_priority *out)
 		(void)rrc_read(in, 4); /* n-CellChangeHigh INTEGER(1..16) */
 		(void)rrc_read(in, 4); /* q-HystSF: sf-Medium, sf-High, each ENUMERATED(0..3) */
 	}
-	bool s_non_intra = rrc_read(in, 1);
-	if (s_non_intra) (void)rrc_read(in, 5); /* ReselectionThreshold */
+	/* cellReselectionServingFreqInfo: optional bitmap (s-NonIntraSearch) before the components. */
+	const bool s_non_intra = rrc_read(in, 1);
+	if (s_non_intra) (void)rrc_read(in, 5); /* s-NonIntraSearch ReselectionThreshold */
 	(void)rrc_read(in, 5); /* threshServingLow */
 	out->priority = rrc_read(in, 3);
 	out->present = true;
-	/* Finish the SIB so the cursor sits after the SIB (the SI walker continues with the next entry):
-	 * intraFreqCellReselectionInfo: q-RxLevMin, OPTIONAL p-Max/s-IntraSearch/allowedMeasBandwidth,
-	 * presenceAntennaPort1, neighCellConfig, t-ReselectionEUTRA, OPTIONAL t-ReselectionEUTRA-SF, then
-	 * the SEQUENCE extension marker. */
+	/* intraFreqCellReselectionInfo: the optional bitmap (p-Max, s-IntraSearch, allowedMeasBandwidth,
+	 * t-ReselectionEUTRA-SF) comes first, then the components; then nothing more (the SEQUENCE has no
+	 * extension marker). The walker must end exactly after it. */
+	const unsigned opt = rrc_read(in, 4);
 	(void)rrc_read(in, 6); /* q-RxLevMin(-70..-22) */
-	bool pmax = rrc_read(in, 1);
-	if (pmax) (void)rrc_read(in, 6); /* p-Max(-30..33) */
-	bool s_intra = rrc_read(in, 1);
-	if (s_intra) (void)rrc_read(in, 5); /* s-IntraSearch(0..31) */
-	bool band = rrc_read(in, 1);
-	if (band) (void)rrc_read(in, 3); /* allowedMeasBandwidth ENUM(0..5) */
+	if (opt & 8) (void)rrc_read(in, 6); /* p-Max(-30..33) */
+	if (opt & 4) (void)rrc_read(in, 5); /* s-IntraSearch(0..31) */
+	if (opt & 2) (void)rrc_read(in, 3); /* allowedMeasBandwidth ENUM(0..5) */
 	(void)rrc_read(in, 1); /* presenceAntennaPort1 */
-	(void)rrc_read(in, 2); /* neighCellConfig */
+	(void)rrc_read(in, 2); /* neighCellConfig BIT STRING(2) */
 	(void)rrc_read(in, 3); /* t-ReselectionEUTRA(0..7) */
-	bool tsf = rrc_read(in, 1);
-	if (tsf) (void)rrc_read(in, 4); /* t-ReselectionEUTRA-SF: sf-Medium+sf-High, 2 bits each */
-	(void)rrc_read(in, 1); /* SIB3's own extension marker */
-	return in->truncated ? -EBADMSG : 0;
+	if (opt & 1) (void)rrc_read(in, 4); /* t-ReselectionEUTRA-SF: sf-Medium+sf-High, 2 bits each */
+	if (in->truncated) return -EBADMSG;
+	if (ext) return -ENOTSUP; /* extension additions (a newer release): cannot skip them */
+	return 0;
 }
 
 int esp_sdr_sib3_parse(const uint8_t *si, size_t size, struct esp_sdr_sib_priority *out)
@@ -458,4 +464,16 @@ int esp_sdr_si_scan(const uint8_t *si, size_t size, struct esp_sdr_si_priority *
 unsigned esp_sdr_si_slot_ms(unsigned entry, unsigned window_ms)
 {
 	return entry * window_ms;
+}
+
+/* Phase (ms, 0..period-1) from the frame with SFN `sfn` to the subframe where the SI window for slot
+ * `slot_ms` starts in the cell's SI period (TS 36.331 5.2.1.2: the window for entry n starts at SFN
+ * floor(x/10), subframe x mod 10, x = (n-1)*w; the period T = si-Periodicity frames). The sweep is
+ * anchored on the SFN of the frame the MIB was read in, so a window is not missed by an unknown SFN. */
+unsigned esp_sdr_si_slot_phase(unsigned sfn, unsigned period_frames, unsigned slot_ms)
+{
+	if (!period_frames) return 0;
+	const unsigned p = period_frames * 10U;
+	const unsigned now = (sfn % period_frames) * 10U;
+	return (slot_ms % p + p - now % p) % p;
 }

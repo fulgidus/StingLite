@@ -144,6 +144,9 @@ unsigned esp_sdr_si_period_ms(unsigned si_period_frames);
 /* Start offset (subframes) of SI message `entry` (0-based schedulingInfoList index) inside the cell's SI
  * period: TS 36.331 5.2.1.2, x = entry * w (the window length w is the same for every entry). */
 unsigned esp_sdr_si_slot_ms(unsigned entry, unsigned window_ms);
+/* Phase (ms) from the frame with SFN `sfn` to the start of the SI window for slot `slot_ms`, in a period
+ * of `period_frames` frames: the sweep must anchor its windows on the cell's SFN, not on 0. */
+unsigned esp_sdr_si_slot_phase(unsigned sfn, unsigned period_frames, unsigned slot_ms);
 int esp_sdr_sib3_parse(const uint8_t *si, size_t size, struct esp_sdr_sib_priority *out);
 int esp_sdr_sib5_parse(const uint8_t *si, size_t size, struct esp_sdr_sib_priority *out);
 int esp_sdr_sib6_parse(const uint8_t *si, size_t size, struct esp_sdr_sib_priority *out);
