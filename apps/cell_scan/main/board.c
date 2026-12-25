@@ -110,9 +110,13 @@ static void ui_cell_at(int i, struct ui_cell *u)
 
 		if (!c->sib1)
 			snprintf(u->reason, sizeof(u->reason), "%s",
-				 why && scan_details_text(why) ? scan_details_text(why) : "SIB1 not decoded");
+				 why == SCAN_DETAILS_OK && c->sib1_no_mem ? "15/20 MHz: not readable without PSRAM"
+				 : scan_details_text(why));
 	}
-	snprintf(u->verdict, sizeof(u->verdict), "%s", scan_cell_verdict_name(cell_verdict(c)));
+	const enum scan_cell_verdict v = cell_verdict(c);
+	/* Nothing found in a cell whose SIB1 was not read says nothing about it: not "clean". */
+	snprintf(u->verdict, sizeof(u->verdict), "%s",
+		 v == SCAN_CELL_CLEAN && !c->sib1 ? "not read" : scan_cell_verdict_name(v));
 }
 
 void board_cells(const struct cell *cells, int n)
@@ -160,7 +164,12 @@ void board_scan_done(const struct cell *cells, int n)
 	enum scan_cell_verdict cvs[SCAN_CELLS_MAX];
 	const int lim = n < SCAN_CELLS_MAX ? n : SCAN_CELLS_MAX;
 
-	for (int i = 0; i < lim; i++) cvs[i] = cell_verdict(&cells[i]);
+	int unread = 0;
+
+	for (int i = 0; i < lim; i++) {
+		cvs[i] = cell_verdict(&cells[i]);
+		unread += !cells[i].sib1;
+	}
 	g_model.ncells = n;
 	g_model.scan_running = false;
 	g_model.seen_mask = 0;
@@ -183,7 +192,10 @@ void board_scan_done(const struct cell *cells, int n)
 	const enum scan_cell_verdict worst = lim > 0 ? scan_detect_worst(cvs, lim) : SCAN_CELL_CLEAN;
 	char sum[UI_COLS + 1];
 
-	(void)snprintf(sum, sizeof(sum), "%s (%d cells)", scan_cell_verdict_name(worst), n);
+	if (lim <= 0) (void)snprintf(sum, sizeof(sum), "no cells");
+	else if (worst == SCAN_CELL_CLEAN && unread == lim) (void)snprintf(sum, sizeof(sum), "none, no cell was read");
+	else if (unread) (void)snprintf(sum, sizeof(sum), "%s (%d of %d not read)", scan_cell_verdict_name(worst), unread, lim);
+	else (void)snprintf(sum, sizeof(sum), "%s (%d cells)", scan_cell_verdict_name(worst), lim);
 	cardputer_ui_summary(sum);
 	board_cells(cells, lim);
 }
