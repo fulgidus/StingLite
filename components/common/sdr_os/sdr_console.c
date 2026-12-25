@@ -26,7 +26,10 @@ static ALWAYS_INLINE int con_hw_getc(void)
 	return c;
 }
 #else
+#include "esp_private/periph_ctrl.h"
 #include "hal/usb_serial_jtag_ll.h"
+#include "soc/rtc_cntl_struct.h"
+#define CON_USB 1
 static ALWAYS_INLINE bool con_hw_writable(void) { return usb_serial_jtag_ll_txfifo_writable(); }
 static ALWAYS_INLINE void con_hw_write(uint8_t c) { usb_serial_jtag_ll_write_txfifo(&c, 1); }
 static ALWAYS_INLINE void con_hw_flush(void) { usb_serial_jtag_ll_txfifo_flush(); }
@@ -37,6 +40,19 @@ static ALWAYS_INLINE int con_hw_getc(void)
 	return usb_serial_jtag_ll_read_rxfifo(&c, 1) == 1U ? c : -1;
 }
 #endif
+
+void sdr_console_claim(void)
+{
+#if CON_USB
+	if (!RTCCNTL.usb_conf.sw_hw_usb_phy_sel || !RTCCNTL.usb_conf.sw_usb_phy_sel) return;
+	PERIPH_RCC_ATOMIC() {
+		usb_serial_jtag_ll_enable_bus_clock(true);
+		usb_serial_jtag_ll_reset_register();
+	}
+	usb_serial_jtag_ll_phy_enable_external(false);
+	usb_serial_jtag_ll_phy_enable_pad(true);
+#endif
+}
 
 #define CON_PACKET  64U     /* USB full-speed bulk packet = the FIFO size */
 #define CON_GONE_US 500000U /* FIFO full this long: the host is gone */

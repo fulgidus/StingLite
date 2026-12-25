@@ -7,6 +7,7 @@
 #if defined(ESP_PLATFORM)
 
 #include <math.h>
+#include <string.h>
 
 #include "driver/i2c_master.h"
 #include "driver/i2s_std.h"
@@ -34,11 +35,15 @@ int cp_sound_init(void)
 }
 
 /* A sine with 5 ms ramps, so that the notes do not click. */
-static void play(i2s_chan_handle_t tx, const struct note *n)
+static bool play(i2s_chan_handle_t tx, const struct note *n)
 {
 	int16_t out[chunk][2];
 	size_t done;
 
+	/* The codec's analog part has just been switched on: silence until it has settled, or the first notes are lost. */
+	memset(out, 0, sizeof(out));
+	for (int i = 0; i < 300 * (rate / 1000) / chunk; i++)
+		if (i2s_channel_write(tx, out, sizeof(out), &done, 200) != ESP_OK) return false;
 	for (; n->ms; n++) {
 		const int total = rate / 1000 * n->ms, ramp = rate / 200;
 		const float step = 2.0f * (float)M_PI * n->hz / rate;
@@ -53,15 +58,17 @@ static void play(i2s_chan_handle_t tx, const struct note *n)
 				phase += step;
 				if (phase > 2.0f * (float)M_PI) phase -= 2.0f * (float)M_PI;
 			}
-			if (i2s_channel_write(tx, out, sizeof(out), &done, 200) != ESP_OK) return;
+			if (i2s_channel_write(tx, out, sizeof(out), &done, 200) != ESP_OK) return false;
 		}
 	}
 	for (int i = 0; i < chunk; i++) out[i][0] = out[i][1] = 0;
 	for (int i = 0; i < 6; i++) (void)i2s_channel_write(tx, out, sizeof(out), &done, 200); /* what is still in the DMA */
+	return true;
 }
 
-void cp_sound(enum cp_sound_kind kind)
+enum ui_sound cp_sound(enum cp_sound_kind kind)
 {
+	enum ui_sound state = UI_SOUND_ERROR;
 	/* M5Unified's settings for this board: the clock from BCLK (no MCLK pin), the DAC to the amplifier, 0 dB. */
 	static const uint8_t on[][2] = {{0x00, 0x80}, {0x01, 0xB5}, {0x02, 0x18}, {0x0D, 0x01}, {0x12, 0x00}, {0x13, 0x10},
 					{0x32, 0xBF}, {0x37, 0x08}};
@@ -76,13 +83,18 @@ void cp_sound(enum cp_sound_kind kind)
 
 	chan.dma_desc_num = 4;
 	chan.dma_frame_num = chunk;
-	if (s_codec == NULL || i2s_new_channel(&chan, &tx, NULL) != ESP_OK) return; /* no memory: no sound */
-	if (i2s_channel_init_std_mode(tx, &std) == ESP_OK && i2s_channel_enable(tx) == ESP_OK) {
-		if (codec(on, sizeof(on) / sizeof(on[0]))) play(tx, kind == CP_SOUND_START ? start : kind == CP_SOUND_HINT ? hint : alarm);
+	if (s_codec == NULL && cp_sound_init() != 0) return UI_SOUND_CHIP;
+	if (i2s_new_channel(&chan, &tx, NULL) != ESP_OK) return UI_SOUND_MEMORY;
+	const esp_err_t err = i2s_channel_init_std_mode(tx, &std); /* takes the DMA memory */
+	if (err == ESP_ERR_NO_MEM) state = UI_SOUND_MEMORY;
+	if (err == ESP_OK && i2s_channel_enable(tx) == ESP_OK) {
+		if (!codec(on, sizeof(on) / sizeof(on[0]))) state = UI_SOUND_CHIP;
+		else if (play(tx, kind == CP_SOUND_START ? start : kind == CP_SOUND_HINT ? hint : alarm)) state = UI_SOUND_OK;
 		(void)codec(off, sizeof(off) / sizeof(off[0]));
 		(void)i2s_channel_disable(tx);
 	}
 	(void)i2s_del_channel(tx);
+	return state;
 }
 
 #endif

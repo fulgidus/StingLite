@@ -201,8 +201,9 @@ static void ui_diag(void)
 {
 	char heap[48], gain[24];
 	(void)snprintf(gain, sizeof(gain), "40   stack left %u", (unsigned)uxTaskGetStackHighWaterMark(NULL));
-	(void)snprintf(heap, sizeof(heap), "%u free, block %u", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
-		       (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+	/* The block that sound and the SD card can use: the largest internal one is often the 8 KB of RTC RAM, out of DMA's reach. */
+	(void)snprintf(heap, sizeof(heap), "%u free, dma %u/%u", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+		       (unsigned)heap_caps_get_free_size(MALLOC_CAP_DMA), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA));
 	board_diag_info(build_stamp, heap, gain);
 	board_state()->page = UI_PAGE_DIAG;
 }
@@ -265,6 +266,7 @@ static const char *sim_clear(void) { return "no SIM in this firmware"; }
 static void scan_task(void *arg)
 {
 	(void)arg;
+	sdr_console_claim();
 	P("cell_scan %s idf %s reset=%d (receive only)\n", build_stamp, IDF_VER, (int)esp_reset_reason());
 	/* Reserve the 27 KB PUSCH/MIB arena now, on the fresh heap: the S3's internal DRAM fragments after
 	 * esp_sdr_init() and the arena's lazy init (first MIB decode) would then fail to find a contiguous block. */

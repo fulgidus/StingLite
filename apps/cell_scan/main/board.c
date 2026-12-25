@@ -175,7 +175,7 @@ static void new_cell(const struct cell *c, int32_t khz, int n, int permille)
 	}
 	if (g_model.sound && level >= UI_LVL_WARN && !(loud_pci == c->pci && labs(loud_khz - c->khz) <= 300)) {
 		loud_pci = c->pci, loud_khz = c->khz;
-		cardputer_ui_sound_cell(level);
+		g_model.sound_state = cardputer_ui_sound_cell(level);
 	}
 }
 
@@ -269,7 +269,7 @@ static void setting(enum ui_setting which)
 	if (which == UI_SET_SOUND) {
 		g_model.sound = !g_model.sound;
 		(void)board_value_store("ui_sound", g_model.sound);
-		if (g_model.sound) cardputer_ui_sound_start();
+		if (g_model.sound) g_model.sound_state = cardputer_ui_sound_start();
 	} else if (which == UI_SET_WIDE) {
 		g_model.wide = scan_wide = !scan_wide;
 		(void)board_value_store("ui_wide", scan_wide);
@@ -289,7 +289,7 @@ void board_started(void)
 	g_model.sound = board_value_load("ui_sound", &v) != 0 || v != 0; /* on until switched off */
 	g_model.log = board_value_load("ui_log", &v) == 0 && v > UI_LOG_OFF && v < UI_LOG_COUNT ? (enum ui_log)v : UI_LOG_OFF;
 	g_model.wide = scan_wide = board_value_load("ui_wide", &v) != 0 || v != 0;
-	if (g_model.sound) cardputer_ui_sound_start();
+	if (g_model.sound) g_model.sound_state = cardputer_ui_sound_start();
 	log_card();
 }
 

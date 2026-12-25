@@ -260,6 +260,10 @@ int sdr_console_getc(void);
 int sdr_console_input_getc(void);
 void sdr_console_set_getc(int (*fn)(void));
 
+/** Take the chip's USB pins back for the console when a program that ran before (a launcher in USB drive mode) left
+ * them with the USB OTG controller: that choice outlives a software reset. Call once at the start. */
+void sdr_console_claim(void);
+
 /* Init */
 
 /* Registers the per-core tick hooks of sdr_cycles64(); creates nothing else. Call once, early. */

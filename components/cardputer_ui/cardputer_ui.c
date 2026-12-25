@@ -247,7 +247,10 @@ void cardputer_ui_render(const struct ui_state *s, const struct ui_model *m)
 		};
 
 		sel = s->set;
-		fmt_line(lines[n++], "sound        %s", m->sound ? UI_C_GOOD "on" : UI_C_LABEL "off");
+		static const char *const sound[] = {UI_C_GOOD "on", UI_C_BAD "on, chip not answering", UI_C_BAD "on, no memory for it",
+						    UI_C_BAD "on, did not play"};
+
+		fmt_line(lines[n++], "sound        %s", m->sound ? sound[m->sound_state] : UI_C_LABEL "off");
 		fmt_line(lines[n++], "log on SD    %s", log[m->log]);
 		fmt_line(lines[n++], "15/20 MHz    %s", m->wide ? UI_C_GOOD "read" : UI_C_LABEL "skip");
 		lines[n++][0] = '\0';
@@ -336,14 +339,14 @@ int cardputer_ui_init(const struct ui_actions *actions)
 	return 0;
 }
 
-void cardputer_ui_sound_start(void)
+enum ui_sound cardputer_ui_sound_start(void)
 {
-	if (s_ready) cp_sound(CP_SOUND_START);
+	return s_ready ? cp_sound(CP_SOUND_START) : UI_SOUND_ERROR;
 }
 
-void cardputer_ui_sound_cell(enum ui_level level)
+enum ui_sound cardputer_ui_sound_cell(enum ui_level level)
 {
-	if (s_ready && level >= UI_LVL_WARN) cp_sound(level == UI_LVL_BAD ? CP_SOUND_ALARM : CP_SOUND_HINT);
+	return s_ready ? cp_sound(level == UI_LVL_BAD ? CP_SOUND_ALARM : CP_SOUND_HINT) : UI_SOUND_ERROR;
 }
 
 enum ui_sd cardputer_ui_sd_open(void) { return cp_sd_open(); }
