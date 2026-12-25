@@ -3,10 +3,10 @@
 # (it starts with 0xE9, 8 MB flash flavour), not a merged image. Output: cell_scan-cardputer.bin at the
 # repo root (not committed: in .gitignore).
 set -eu
-: "${IDF_PATH:=/opt/data/home/esp-idf-v6.1.1}"
-: "${BUILD_DIR:=/opt/data/build_cardputer}"
+: "${IDF_PATH:?set IDF_PATH to an ESP-IDF v6.1.1 checkout}"
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repo=$(CDPATH= cd -- "$here/.." && pwd)
+: "${BUILD_DIR:=$repo/apps/cell_scan/build/cardputer}"
 . "$IDF_PATH/export.sh" >/dev/null 2>&1
 cd "$repo/apps/cell_scan"
 idf.py -B "$BUILD_DIR" -DCARDPUTER=1 set-target esp32s3 build
