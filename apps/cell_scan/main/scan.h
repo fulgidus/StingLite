@@ -17,6 +17,11 @@ struct sib1_info {
 	} plmn[6];
 	unsigned tac, cell_id;
 	bool barred, tdd;
+};
+
+/* SIB1's schedulingInfoList: only needed while a cell's other SIBs are read, so it stays out of struct cell (the scan
+ * keeps SCAN_CELLS_MAX of those in internal RAM, and the radio start needs a 24 KB block there). */
+struct sib1_sched {
 	/* one bit per sib-Type announced in SIB1's schedulingInfoList (sib-Type value, 3 SIB3 ... 7 SIB7) */
 	uint64_t sib_schedule_mask;
 	unsigned si_period_frames;	/* first schedulingInfoList si-Periodicity, in radio frames */
@@ -27,7 +32,8 @@ struct sib1_info {
 	unsigned sched_period_frames[32];
 	uint64_t sched_mask[32];
 };
-int sib1_cell(const uint8_t *b, int size, struct sib1_info *out);
+/* sched may be NULL. */
+int sib1_cell(const uint8_t *b, int size, struct sib1_info *out, struct sib1_sched *sched);
 
 struct cell {
 	int32_t khz;		/* the raster point */
@@ -44,11 +50,13 @@ struct cell {
 	struct sib1_info si;
 	/* cellReselectionPriority from the broadcast SIBs (36.331): highest LTE neighbour/serving priority and
 	 * highest legacy 3G/2G neighbour priority, set only when the corresponding SIB decoded. */
-	unsigned lte_prio, legacy_prio;
+	uint8_t lte_prio, legacy_prio;
 	bool lte_prio_set, legacy_prio_set;
 };
 
 #define SCAN_CELLS_MAX 32
+/* 32 cells with the SI schedule inside took 14 KB more and scan_init() returned -ENOMEM on the board. */
+_Static_assert(sizeof(struct cell) <= 176, "struct cell: too large for SCAN_CELLS_MAX of them in internal RAM");
 #define SCAN_XTAL_MAX_PPB 25000 /* boards are about 10 ppm off; beyond 25 the raster point may be the wrong one */
 /* Scan [lo, hi] kHz ranges in steps of step kHz (100: the whole raster); the cells (by frequency) into out, their count. The PSS search
  * spans +-shifts x 4.9 kHz (CS_SHIFTS_WIDE: an unknown crystal) and narrows once a MIB gives the crystal. */
