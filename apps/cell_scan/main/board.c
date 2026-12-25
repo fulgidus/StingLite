@@ -20,7 +20,7 @@
 static const struct cell *g_scan_cells;	/* app_main.c's array: converted when drawn, a second copy costs 9 KB of RAM */
 static struct ui_state g_state = {.page = UI_PAGE_OVERVIEW, .sel = 0, .help = false};
 static struct ui_model g_model;
-static int g_ncells;
+static bool g_busy;	/* a command runs: a key only stops it */
 
 /* The detection engine's verdict for one cell (scan_verdict.h): downgrade from the priorities decoded (plus
  * the soft hints the SIB1 schedule gives) and the downlink signals the foreign chain sets. */
@@ -120,19 +120,42 @@ void board_cells(const struct cell *cells, int n)
 	if (n < 0 || !cells) n = 0;
 	if (n > UI_CELLS_MAX) n = UI_CELLS_MAX;
 	g_scan_cells = cells;
-	g_ncells = n;
 	cardputer_ui_set_cells(ui_cell_at, n);
 }
 
-void board_battery_update(int pct, bool charging)
+static int tenths(float db) { return (int)(db * 10.0f + (db < 0 ? -0.5f : 0.5f)); }
+
+/* scan_progress (scan.h): the screen while a scan or a lock runs. */
+static void board_progress(int32_t khz, int n, const struct cell *seen)
 {
-	g_model.batt_pct = pct;
-	g_model.charging = charging;
+	g_model.scan_running = true;
+	g_model.scan_khz = (int)khz;
+	if (n >= 0) g_model.ncells = n;
+	if (seen) {
+		g_model.signal_db = seen->pci >= 0 ? tenths(seen->signal_db) : 0;
+		g_model.snr_db = seen->pci >= 0 ? tenths(seen->snr_db) : 0;
+	}
+	board_frame();
+}
+
+void board_busy(bool busy)
+{
+	g_busy = busy;
+	g_model.scan_running = false;
+	if (!busy) board_frame();
+}
+
+void board_message(const char *line) { cardputer_ui_summary(line); }
+
+void board_crystal(int32_t ppb, bool stored)
+{
+	g_model.crystal_ppb = (int)ppb;
+	g_model.crystal_stored = stored;
 }
 
 /* Update the model from a scan: the cell count, the worst verdict (scan_detect_worst), the crystal, the
  * battery; the summary line of `scan_print`'s verdict for the Overview page. */
-void board_scan_done(const struct cell *cells, int n, bool crystal_stored)
+void board_scan_done(const struct cell *cells, int n)
 {
 	enum scan_cell_verdict cvs[SCAN_CELLS_MAX];
 	const int lim = n < SCAN_CELLS_MAX ? n : SCAN_CELLS_MAX;
@@ -140,20 +163,21 @@ void board_scan_done(const struct cell *cells, int n, bool crystal_stored)
 	for (int i = 0; i < lim; i++) cvs[i] = cell_verdict(&cells[i]);
 	g_model.ncells = n;
 	g_model.scan_running = false;
-	g_model.crystal_stored = crystal_stored;
 	g_model.seen_mask = 0;
 	g_model.lte_set = g_model.legacy_set = false;
 	g_model.lte_prio = g_model.legacy_prio = 0;
 	if (lim > 0) {
-		const struct cell *c = &cells[0];
+		const struct cell *c = &cells[0]; /* the strongest */
 
+		for (int i = 1; i < lim; i++)
+			if (cells[i].signal_db > c->signal_db) c = &cells[i];
 		g_model.seen_mask = c->sib_seen_mask;
 		g_model.lte_set = c->lte_prio_set;
 		g_model.legacy_set = c->legacy_prio_set;
 		g_model.lte_prio = c->lte_prio;
 		g_model.legacy_prio = c->legacy_prio;
-		g_model.signal_db = (int)(c->signal_db * 10.0f + (c->signal_db < 0 ? -0.5f : 0.5f));
-		g_model.snr_db = (int)(c->snr_db * 10.0f + (c->snr_db < 0 ? -0.5f : 0.5f));
+		g_model.signal_db = tenths(c->signal_db);
+		g_model.snr_db = tenths(c->snr_db);
 	}
 	/* the worst verdict is what the Overview names; scan_detect_worst over the cells' verdicts */
 	const enum scan_cell_verdict worst = lim > 0 ? scan_detect_worst(cvs, lim) : SCAN_CELL_CLEAN;
@@ -172,21 +196,8 @@ void board_diag_info(const char *stamp, const char *heap, const char *gain)
 void board_model(struct ui_model *m)
 {
 	if (!m) return;
-	memset(m, 0, sizeof(*m));
-	m->ncells = g_model.ncells;
+	*m = g_model;
 	m->sel = g_state.sel;
-	m->scan_running = g_model.scan_running;
-	m->batt_pct = g_model.batt_pct;
-	m->charging = g_model.charging;
-	m->seen_mask = g_model.seen_mask;
-	m->lte_prio = g_model.lte_prio;
-	m->legacy_prio = g_model.legacy_prio;
-	m->lte_set = g_model.lte_set;
-	m->legacy_set = g_model.legacy_set;
-	m->crystal_ppb = g_model.crystal_ppb;
-	m->crystal_stored = g_model.crystal_stored;
-	m->signal_db = g_model.signal_db;
-	m->snr_db = g_model.snr_db;
 }
 
 void board_frame(void)
@@ -196,7 +207,6 @@ void board_frame(void)
 
 	if (!s) return;
 	board_model(&m);
-	cardputer_ui_poll(s, &m);
 	cardputer_ui_render(s, &m);
 }
 
@@ -205,14 +215,30 @@ void board_display_init(void (*scan)(void), void (*lock)(void), void (*xtal)(voi
 {
 	const struct ui_actions a = {.scan = scan, .lock = lock, .xtal = xtal, .diag = diag, .reset = reset};
 
-	if (cardputer_ui_init(&a) != 0) return;
-	(void)g_ncells;
-	g_state.page = UI_PAGE_OVERVIEW;
+	const int rc = cardputer_ui_init(&a);
+
+	if (rc != 0) {
+		sdr_console_printf("cell_scan: the screen did not start (%d)\n", rc);
+		return;
+	}
+	scan_progress = board_progress;
 }
 
+/* The shell's input: the keys drive the screens, the text comes from the USB console as on the other boards. */
 static int board_getc(void)
 {
-	return cardputer_ui_getc(-1);
+	const struct ui_event e = cardputer_ui_event();
+
+	if (e.key != UI_KEY_NONE) {
+		if (g_busy) return 0x1B; /* any key stops a scan or a lock */
+		struct ui_model m;
+		board_model(&m);
+		cardputer_ui_key(&g_state, e, &m);
+		board_frame();
+	} else if (!g_busy && cardputer_ui_battery(&g_model.batt_pct, &g_model.charging)) {
+		board_frame();
+	}
+	return sdr_console_getc();
 }
 
 int (*board_getc_hook(void))(void)
@@ -232,15 +258,14 @@ struct ui_state *board_state(void)
 
 #else /* SuperMini: no screen, no keyboard. */
 
-void board_battery_update(int pct, bool charging) { (void)pct; (void)charging; }
+void board_busy(bool busy) { (void)busy; }
+void board_message(const char *line) { (void)line; }
+void board_crystal(int32_t ppb, bool stored) { (void)ppb; (void)stored; }
 void board_diag_info(const char *stamp, const char *heap, const char *gain)
 {
 	(void)stamp; (void)heap; (void)gain;
 }
-void board_scan_done(const struct cell *cells, int n, bool crystal_stored)
-{
-	(void)cells; (void)n; (void)crystal_stored;
-}
+void board_scan_done(const struct cell *cells, int n) { (void)cells; (void)n; }
 void board_display_init(void (*scan)(void), void (*lock)(void), void (*xtal)(void), void (*diag)(void),
 			void (*reset)(void))
 {

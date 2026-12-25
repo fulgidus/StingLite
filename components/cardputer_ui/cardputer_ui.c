@@ -9,9 +9,6 @@
 
 #include "cardputer_ui.h"
 #include "cardputer_internal.h"
-#include "esp_timer.h"
-#include "freertos/FreeRTOS.h"
-#include "freertos/task.h"
 #include "ui_layout.h"
 #include "ui_state.h"
 
@@ -92,7 +89,11 @@ void cardputer_ui_render(const struct ui_state *s, const struct ui_model *m)
 	}
 	switch (s->page) {
 	case UI_PAGE_OVERVIEW:
-		fmt_line(lines[n++], "cells: %d  %s", m->ncells, m->scan_running ? "scanning..." : "idle");
+		if (m->scan_running)
+			fmt_line(lines[n++], "cells: %d  scanning %d.%d MHz", m->ncells, m->scan_khz / 1000,
+				 m->scan_khz % 1000 / 100);
+		else
+			fmt_line(lines[n++], "cells: %d  idle", m->ncells);
 		if (s_summary[0]) fmt_line(lines[n++], "verdict: %s", s_summary);
 		fmt_line(lines[n++], "crystal: %d ppb (%s)", m->crystal_ppb,
 			 m->crystal_stored ? "stored" : "not measured");
@@ -101,7 +102,7 @@ void cardputer_ui_render(const struct ui_state *s, const struct ui_model *m)
 			fmt_line(lines[n++], "prio lte %u%s  legacy %u%s", m->lte_prio,
 				 m->lte_set ? "" : " (unset)", m->legacy_prio, m->legacy_set ? "" : " (unset)");
 		fmt_line(lines[n++], "signal %.1f dB  snr %.1f dB", m->signal_db / 10.0, m->snr_db / 10.0);
-		fmt_line(lines[n++], "s scan  l lock  x xtal  d diag  r reset  ? help");
+		fmt_line(lines[n++], "%s", m->scan_running ? "any key stops the scan" : "s scan  l lock  x xtal  d diag  r reset");
 		break;
 	case UI_PAGE_CELLS: {
 		const int first = (s->sel / UI_CONTENT_ROWS) * UI_CONTENT_ROWS;
@@ -158,16 +159,16 @@ void cardputer_ui_render(const struct ui_state *s, const struct ui_model *m)
 	}
 	case UI_PAGE_METER: {
 		char bar[UI_COLS + 1];
-		int nb = (m->signal_db + 1100) / 50;   /* dB x 10: -110 dB -> 0, -55 dB -> 11 bars... */
+		int nb = m->snr_db * UI_COLS / 200;   /* 0..20 dB SNR, as the console's bar */
 
-		fmt_line(lines[n++], "signal: %.1f dB   snr: %.1f dB", m->signal_db / 10.0, m->snr_db / 10.0);
+		fmt_line(lines[n++], "signal %.1f dB  snr %.1f dB", m->signal_db / 10.0, m->snr_db / 10.0);
 		if (nb < 0) nb = 0;
 		if (nb > UI_COLS) nb = UI_COLS;
 		memset(bar, ' ', UI_COLS);
 		for (int i = 0; i < nb; i++) bar[i] = '#';
 		bar[UI_COLS] = '\0';
 		fmt_line(lines[n++], "%s", bar);
-		fmt_line(lines[n++], "enter: lock the strongest cell  <>: other pages");
+		fmt_line(lines[n++], "%s", m->scan_running ? "locked: any key stops" : "enter: lock the strongest cell");
 		break;
 	}
 	case UI_PAGE_DIAG:
@@ -176,7 +177,7 @@ void cardputer_ui_render(const struct ui_state *s, const struct ui_model *m)
 		fmt_line(lines[n++], "gain: %s  ppb: %d", s_gain[0] ? s_gain : "40", m->crystal_ppb);
 		fmt_line(lines[n++], "heap: %s", s_heap[0] ? s_heap : "-");
 		fmt_line(lines[n++], "build: %s", s_stamp[0] ? s_stamp : "cell_scan");
-		fmt_line(lines[n++], "x xtal  r reset  s scan  d diag");
+		fmt_line(lines[n++], "battery: %d mV  keyboard: %s", cp_batt_mv(), cp_kbd_ready() ? "ok" : "not found");
 		break;
 	default: break;
 	}
@@ -184,16 +185,14 @@ void cardputer_ui_render(const struct ui_state *s, const struct ui_model *m)
 	draw_screen(s, m, lp, n, sel);
 }
 
-void cardputer_ui_poll(struct ui_state *s, const struct ui_model *m)
+struct ui_event cardputer_ui_event(void)
 {
-	struct ui_event e;
-	enum ui_action a;
+	return s_ready ? cp_kbd_poll() : (struct ui_event){UI_KEY_NONE, 0};
+}
 
-	if (!s_ready || !s || !m) return;
-	e = cp_kbd_poll();
-	if (e.key == UI_KEY_NONE) return;
-	a = ui_state_key(s, e, m);
-	switch (a) {
+void cardputer_ui_key(struct ui_state *s, struct ui_event e, const struct ui_model *m)
+{
+	switch (ui_state_key(s, e, m)) {
 	case UI_ACT_SCAN: if (s_actions.scan) s_actions.scan(); break;
 	case UI_ACT_LOCK: if (s_actions.lock) s_actions.lock(); break;
 	case UI_ACT_XTAL: if (s_actions.xtal) s_actions.xtal(); break;
@@ -201,21 +200,14 @@ void cardputer_ui_poll(struct ui_state *s, const struct ui_model *m)
 	case UI_ACT_RESET: if (s_actions.reset) s_actions.reset(); break;
 	default: break;
 	}
-	cardputer_ui_render(s, m);
 }
 
-int cardputer_ui_getc(int timeout_ms)
+bool cardputer_ui_battery(int *pct, bool *charging)
 {
-	const int64_t t0 = esp_timer_get_time();
-
-	for (;;) {
-		const struct ui_event e = cp_kbd_poll();
-
-		if (e.key == UI_KEY_ASCII) return (unsigned char)e.ch;
-		if (e.key == UI_KEY_ENTER) return '\r';
-		if (timeout_ms >= 0 && (esp_timer_get_time() - t0) / 1000 >= timeout_ms) return -1;
-		vTaskDelay(pdMS_TO_TICKS(5));
-	}
+	if (!s_ready || !cp_batt_tick()) return false;
+	*pct = cp_batt_pct();
+	*charging = cp_batt_charging();
+	return true;
 }
 
 void cardputer_ui_set_cells(void (*at)(int i, struct ui_cell *out), int n)

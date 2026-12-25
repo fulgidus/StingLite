@@ -93,6 +93,7 @@ static void cmd_scan(char **w, int n)
 	g_n = scan_run(ranges, count, 100, g_stored ? 3 : CS_SHIFTS_WIDE, g_cells, SCAN_CELLS_MAX);
 	scan_print(g_cells, g_n);
 	calibrate();
+	board_scan_done(g_cells, g_n);
 }
 
 /* xtal: show stored crystal; xtal set <ppb>: store and apply; xtal clear: forget it. */
@@ -151,36 +152,43 @@ static bool needs_radio(const char *c)
 	       !strcmp(c, "diag") || !strcmp(c, "gain");
 }
 
+static bool run(char **w, int n);
+
 /* The quick actions the screen's keys fire (Cardputer): the same commands as the console. */
 static void ui_scan(void)
 {
 	char *w[] = {"scan"};
-	cmd_scan(w, 1);
-	board_scan_done(g_cells, g_n, g_stored);
-	board_frame();
+	board_state()->page = UI_PAGE_OVERVIEW; /* it shows the progress */
+	(void)run(w, 1);
 }
 
 static void ui_lock(void)
 {
-	/* lock the strongest cell of the last scan, or the band centre when there is none yet */
-	const int32_t khz = g_n > 0 ? g_cells[0].khz : 2140000;
-	scan_lock(khz, g_n > 0 ? g_cells[0].pci : -1, g_stored ? 3 : CS_SHIFTS_WIDE);
+	/* the strongest cell of the last scan, or the band 1 centre when there is none yet */
+	int best = 0;
+	if (g_start_rc != 0) return;
+	for (int i = 1; i < g_n; i++)
+		if (g_cells[i].signal_db > g_cells[best].signal_db) best = i;
+	board_state()->page = UI_PAGE_METER;
+	board_busy(true);
+	scan_lock(g_n > 0 ? g_cells[best].khz : 2140000, g_n > 0 ? g_cells[best].pci : -1, g_stored ? 3 : CS_SHIFTS_WIDE);
+	board_busy(false);
 }
 
 static void ui_xtal(void)
 {
 	char *w[] = {"xtal"};
-	cmd_xtal(w, 1);
-	board_frame();
+	board_state()->page = UI_PAGE_DIAG;
+	(void)run(w, 1);
 }
 
 static void ui_diag(void)
 {
-	char heap[48] = "";
-
-	(void)snprintf(heap, sizeof(heap), "free %u", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+	char heap[48];
+	(void)snprintf(heap, sizeof(heap), "%u free, block %u", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+		       (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
 	board_diag_info(build_stamp, heap, "40");
-	board_frame();
+	board_state()->page = UI_PAGE_DIAG;
 }
 
 static void ui_reset(void)
@@ -188,7 +196,7 @@ static void ui_reset(void)
 	esp_restart();
 }
 
-static bool run(char **w, int n)
+static bool run_command(char **w, int n)
 {
 	if (g_start_rc != 0 && needs_radio(w[0])) { /* a failed start leaves the buffers NULL: say so, don't crash */
 		P("%s: not available, the start failed (%d); see the lines printed after reset\n", w[0], g_start_rc);
@@ -220,6 +228,15 @@ static bool run(char **w, int n)
 	return true;
 }
 
+static bool run(char **w, int n)
+{
+	board_busy(true);
+	const bool known = run_command(w, n);
+	board_crystal(esp_sdr_get_freq_corr_ppb(), g_stored);
+	board_busy(false);
+	return known;
+}
+
 static int no_sim(const char *hex, size_t len) { (void)hex; (void)len; return -1; }
 static bool sim_none(void) { return false; }
 static const char *sim_clear(void) { return "no SIM in this firmware"; }
@@ -242,14 +259,21 @@ static void scan_task(void *arg)
 	if (rc == 0) rc = scan_init(NULL);
 	if (rc == 0) verdict_led_init();
 	g_start_rc = rc;
-	if (rc == 0) board_display_init(ui_scan, ui_lock, ui_xtal, ui_diag, ui_reset);
-	if (rc == 0 && board_getc_hook()) sdr_console_set_getc(board_getc_hook());
+	/* After the scan's buffers, which need the heap in one piece; also after a failed start, to show it. */
+	board_display_init(ui_scan, ui_lock, ui_xtal, ui_diag, ui_reset);
+	if (board_getc_hook()) sdr_console_set_getc(board_getc_hook());
 	if (rc != 0) P("cell_scan: start failed (%d)\n", rc);
 	else P("cell_scan: ready; crystal %ld ppb (%s). Commands: scan [band | from to], nr [band | MHz], lock <MHz> [PCI], "
 	       "xtal [set <ppb> | clear], selftest, diag <MHz>\n", (long)ppb, g_stored ? "stored" : "not measured yet");
 	if (rc == 0) verdict_led_startup(); /* the fast rainbow once the console is up */
-	if (rc == 0) board_diag_info(build_stamp, "", "40");
-	if (rc == 0) board_frame();
+	if (rc != 0) {
+		char why[32];
+		(void)snprintf(why, sizeof(why), "start failed (%d)", rc);
+		board_message(why);
+	}
+	board_crystal(ppb, g_stored);
+	board_diag_info(build_stamp, "press d", "40");
+	board_frame();
 	static const struct lab_shell shell = {build_stamp, no_sim, sim_none, sim_clear, run};
 	lab_shell_run(&shell);
 }

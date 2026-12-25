@@ -13,17 +13,23 @@
 void board_display_init(void (*scan)(void), void (*lock)(void), void (*xtal)(void), void (*diag)(void),
 			void (*reset)(void));
 
-/* Draw one frame of the screens from the model (board_model) and the state (board_state). */
+/* Draw the screen from the model (board_model) and the state (board_state). */
 void board_frame(void);
 
 /* Fill the model from the last scan (g_cells/g_n via board_cells), the battery and the current state. */
 void board_model(struct ui_model *m);
 
-/* A scan finished: update the model (count, crystal, battery, worst verdict) and redraw. */
-void board_scan_done(const struct cell *cells, int n, bool crystal_stored);
+/* A scan finished: its cells, count and worst verdict into the model. */
+void board_scan_done(const struct cell *cells, int n);
 
-/* Refresh the battery fields of the model (cheap: read the sampler's last value). */
-void board_battery_update(int pct, bool charging);
+/* Around every command: while one runs a key only stops it, and the screen follows scan_progress (scan.h). */
+void board_busy(bool busy);
+
+/* The Overview's verdict line, for a message such as a failed start. */
+void board_message(const char *line);
+
+/* The crystal correction in use. */
+void board_crystal(int32_t ppb, bool stored);
 
 /* The Diag page's extra lines: build stamp, heap, gain. */
 void board_diag_info(const char *stamp, const char *heap, const char *gain);
@@ -31,7 +37,7 @@ void board_diag_info(const char *stamp, const char *heap, const char *gain);
 /* Convert + store the scan cells for the screens (n <= UI_CELLS_MAX). */
 void board_cells(const struct cell *cells, int n);
 
-/* The keyboard as the shell's input: next character, -1 when none is waiting. NULL on the SuperMini. */
+/* The shell's input on a board with keys: it also runs the screens (keys, battery). NULL on the SuperMini. */
 int (*board_getc_hook(void))(void);
 
 /* The state the keys drive; NULL on the SuperMini. */

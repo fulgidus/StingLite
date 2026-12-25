@@ -115,6 +115,8 @@ enum ui_action ui_state_key(struct ui_state *s, struct ui_event e, const struct 
 			s->page = UI_PAGE_DETAILS;
 		else if (s->page == UI_PAGE_DETAILS)
 			s->page = UI_PAGE_CELLS;
+		else if (s->page == UI_PAGE_METER)
+			act = UI_ACT_LOCK;
 		break;
 	case UI_KEY_ESC:
 		s->page = UI_PAGE_OVERVIEW;
@@ -159,18 +161,18 @@ const char *ui_state_title(const struct ui_state *s)
 const char *ui_state_hint(const struct ui_state *s)
 {
 	if (s && s->help)
-		return "? legend: any key closes  s scan  l lock  x xtal  d diag  r reset";
+		return "any key closes";
 	switch (s ? s->page : UI_PAGE_OVERVIEW) {
 	case UI_PAGE_OVERVIEW:
 		return "<> pages  enter scan  ? help";
 	case UI_PAGE_CELLS:
-		return "up/down select  enter details  <> pages  ? help";
+		return "^v select  enter details  <> pages";
 	case UI_PAGE_DETAILS:
-		return "enter back  esc overview  <> pages  ? help";
+		return "enter list  esc overview  <> pages";
 	case UI_PAGE_CAPTURE:
 		return "<> pages  esc overview  ? help";
 	case UI_PAGE_METER:
-		return "<> pages  s scan  esc overview  ? help";
+		return "enter lock  esc overview  <> pages";
 	case UI_PAGE_DIAG:
 		return "<> pages  x xtal  r reset  ? help";
 	default:

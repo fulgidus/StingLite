@@ -33,7 +33,7 @@ struct ui_event { enum ui_key key; char ch; };            /* ch only for UI_KEY_
 
 struct ui_model {                                          /* the data the screens show */
 	int ncells, sel;                                         /* list selection (0..ncells-1) */
-	bool scan_running; int batt_pct; bool charging;
+	bool scan_running; int scan_khz; int batt_pct; bool charging;
 	uint64_t seen_mask; int lte_prio, legacy_prio; bool lte_set, legacy_set;
 	int crystal_ppb; bool crystal_stored;
 	int signal_db, snr_db;
@@ -47,7 +47,6 @@ enum ui_action {
 	UI_ACT_DIAG,
 	UI_ACT_RESET,
 	UI_ACT_HELP,
-	UI_ACT_REFERENCE,
 };
 
 struct ui_state { enum ui_page page; int sel; bool help; };

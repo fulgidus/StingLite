@@ -50,6 +50,7 @@ int scan_init(float *mem)
 }
 
 int scan_diag;
+void (*scan_progress)(int32_t khz, int n, const struct cell *seen);
 
 int scan_tune(int32_t khz)
 {
@@ -546,7 +547,7 @@ static bool scan_stop(int32_t khz, int n, int max)
 	if (n >= max)
 		P("scan: the cell table is full (%d cells): stopped at %ld.%ld MHz\n", max, (long)(khz / 1000),
 		  (long)(khz % 1000 / 100));
-	else if (sdr_console_getc() >= 0)
+	else if (sdr_console_input_getc() >= 0)
 		P("scan: stopped at %ld.%ld MHz (key pressed)\n", (long)(khz / 1000), (long)(khz % 1000 / 100));
 	else
 		return false;
@@ -565,6 +566,7 @@ int scan_run(const int32_t (*ranges)[2], int nranges, int step, int shifts, stru
 		  (long)(ranges[r][1] / 1000), (long)(ranges[r][1] % 1000 / 100));
 		for (int32_t khz = ranges[r][0]; khz <= ranges[r][1]; khz += step, points++) {
 			if ((stopped = scan_stop(khz, n, max))) break;
+			if (scan_progress && points % 5 == 0) scan_progress(khz, n, NULL);
 			if (scan_tune(khz) != 0) {
 				unreachable++;
 				continue;
@@ -644,7 +646,7 @@ void scan_lock(int32_t khz, int pci, int shifts)
 	P("lock: %ld.%ld MHz, a line about every second; any key stops\n", (long)(khz / 1000), (long)(khz % 1000 / 100));
 	while (sdr_console_getc() >= 0) {
 	}
-	for (int s = 0; s < 600 && sdr_console_getc() < 0; s++) {
+	for (int s = 0; s < 600 && sdr_console_input_getc() < 0; s++) {
 		const int64_t t = esp_timer_get_time();
 		struct cell f[6];
 		const int n = pss_round(shifts, f, 6);
@@ -664,6 +666,7 @@ void scan_lock(int32_t khz, int pci, int shifts)
 			P("lock: PCI %3d signal %6.1f dB (relative) SNR %5.1f dB [%s] offset %+6.0f Hz\n", f[b].pci,
 			  f[b].signal_db, f[b].snr_db, bar, f[b].cfo_hz);
 		}
+		if (scan_progress) scan_progress(khz, -1, b >= 0 && real_cell(&f[b]) ? &f[b] : &(struct cell){.pci = -1});
 		const int64_t left = 1000000 - (esp_timer_get_time() - t);
 		if (left > 0) sdr_sleep_us((uint32_t)left);
 	}

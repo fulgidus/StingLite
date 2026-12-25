@@ -1,15 +1,12 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
-/* The Cardputer ADV keyboard: a TCA8418 keypad controller at 0x34 on the system I2C (SDA=G8, SCL=G9).
- * The TCA8418 is an 8x10 matrix: KEY_LCK_EC holds how many events are queued, KEY_EVENT_A holds them
- * (bit 7 = press/release, bits 6..0 = keycode = row*10 + col). The Cardputer's 4x14 keyboard sits on
- * matrix rows 0..3; the keymap below is the M5Cardputer library's `keymap` (Keyboard.cpp). The Fn layer
- * (TCA8418 bit 6 in the event byte) turns `;` `,` `.` `/` into the arrows. ESC is the physical top-left
- * `` ` `` key. Every key not in the map is dropped. */
+/* The Cardputer ADV keyboard: a TCA8418 keypad controller at 0x34 on the system I2C (SDA=G8, SCL=G9), polled.
+ * KEY_LCK_EC holds how many events are queued, KEY_EVENT_A hands them out; kbd_decode.c turns them into keys. */
 #include <stdbool.h>
 #include <stdint.h>
 
 #include "cardputer_internal.h"
 #include "cardputer_pins.h"
+#include "kbd_decode.h"
 
 #if defined(ESP_PLATFORM)
 
@@ -24,20 +21,12 @@ enum {
 	TCA_REG_INT_STAT = 0x02,
 	TCA_REG_KEY_LCK_EC = 0x03,
 	TCA_REG_KEY_EVENT_A = 0x04,
-	TCA_CFG_VALUE = 0x1B,        /* keypad matrix 8x10, INT on key events */
-	TCA_INT_KEY_EVENT = 1 << 0,
-	TCA_EV_PRESS = 0x80,
-	TCA_EV_FN = 0x40,
+	TCA_REG_KP_GPIO1 = 0x1D,     /* the matrix: rows, columns 0-7, columns 8-9 */
+	TCA_REG_GPI_EM1 = 0x20,      /* pins outside the matrix that queue events: none */
+	TCA_CFG_VALUE = 0x01,        /* INT on key events */
 };
 
-/* M5Cardputer Keyboard.cpp keymap: 4 rows x 14 columns on TCA8418 matrix rows 0..3. */
-static const char kbd_map[4][14] = {
-	{'`', '1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '-', '=', 0},
-	{'t', 'q', 'w', 'e', 'r', 'y', 'u', 'i', 'o', 'p', '[', ']', '\\', 0},
-	{'a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l', ';', '\'', '\n', 0, 0},
-	{'z', 'x', 'c', 'v', 'b', 'n', 'm', ',', '.', '/', 0, 0, 0, 0},
-};
-
+static struct kbd_mods s_mods;
 static i2c_master_bus_handle_t s_bus;
 static i2c_master_dev_handle_t s_dev;
 static bool s_ready;
@@ -78,69 +67,38 @@ int cp_kbd_init(void)
 		return -3;
 	}
 	if (reg_write(TCA_REG_CFG, TCA_CFG_VALUE) != ESP_OK) return -4;
+	/* 7 rows x 8 columns; the chip starts with every pin a GPIO, and the launcher may leave its own setup. */
+	static const uint8_t setup[][2] = {
+		{TCA_REG_KP_GPIO1, 0x7F}, {TCA_REG_KP_GPIO1 + 1, 0xFF}, {TCA_REG_KP_GPIO1 + 2, 0},
+		{TCA_REG_GPI_EM1, 0}, {TCA_REG_GPI_EM1 + 1, 0}, {TCA_REG_GPI_EM1 + 2, 0},
+	};
+	for (unsigned i = 0; i < sizeof(setup) / sizeof(setup[0]); i++)
+		if (reg_write(setup[i][0], setup[i][1]) != ESP_OK) return -4;
+	uint8_t old = 1;
+	for (int i = 0; i < 16 && old; i++)        /* keys pressed before the start */
+		if (reg_read(TCA_REG_KEY_EVENT_A, &old, 1) != ESP_OK) break;
 	(void)reg_write(TCA_REG_INT_STAT, 0xFF);   /* clear pending */
 	s_ready = true;
 	return 0;
 }
 
-static struct ui_event decode(uint8_t ev)
-{
-	struct ui_event out = {UI_KEY_NONE, 0};
-	const bool press = (ev & TCA_EV_PRESS) != 0;
-	const bool fn = (ev & TCA_EV_FN) != 0;
-	const uint8_t code = ev & 0x3F;
-	const int row = code / 10, col = code % 10;
-	char ch;
-
-	if (!press || row < 0 || row >= 4 || col < 0 || col >= 14) return out;
-	ch = kbd_map[row][col];
-	if (!ch) return out;
-	if (fn) {
-		switch (ch) {
-		case ';': out.key = UI_KEY_LEFT; return out;
-		case ',': out.key = UI_KEY_RIGHT; return out;
-		case '.': out.key = UI_KEY_UP; return out;
-		case '/': out.key = UI_KEY_DOWN; return out;
-		default: break;
-		}
-	}
-	if (ch == '`') {
-		out.key = UI_KEY_ESC;
-		return out;
-	}
-	if (ch == '\n') {
-		out.key = UI_KEY_ENTER;
-		return out;
-	}
-	out.key = UI_KEY_ASCII;
-	out.ch = ch;
-	return out;
-}
-
 struct ui_event cp_kbd_poll(void)
 {
-	struct ui_event none = {UI_KEY_NONE, 0};
-	uint8_t st = 0, lck = 0;
-	int n;
+	const struct ui_event none = {UI_KEY_NONE, 0};
+	uint8_t queued = 0;
 
-	if (!s_ready) return none;
-	if (reg_read(TCA_REG_INT_STAT, &st, 1) != ESP_OK) return none;
-	if (!(st & TCA_INT_KEY_EVENT)) return none;
-	if (reg_read(TCA_REG_KEY_LCK_EC, &lck, 1) != ESP_OK) lck = 1;
-	n = lck & 0x0F;
-	for (int i = 0; i < n && i < 16; i++) {
+	if (!s_ready || reg_read(TCA_REG_KEY_LCK_EC, &queued, 1) != ESP_OK) return none;
+	for (int n = queued & 0x0F; n > 0; n--) {
 		uint8_t ev = 0;
 
 		if (reg_read(TCA_REG_KEY_EVENT_A, &ev, 1) != ESP_OK) break;
-		const struct ui_event e = decode(ev);
-		if (e.key != UI_KEY_NONE) {
-			(void)reg_write(TCA_REG_INT_STAT, (uint8_t)TCA_INT_KEY_EVENT);
-			return e;
-		}
+		const struct ui_event e = kbd_decode(&s_mods, ev);
+		if (e.key != UI_KEY_NONE) return e; /* the rest stays queued */
 	}
-	(void)reg_write(TCA_REG_INT_STAT, (uint8_t)TCA_INT_KEY_EVENT);
 	return none;
 }
+
+bool cp_kbd_ready(void) { return s_ready; }
 
 #else /* !ESP_PLATFORM */
 

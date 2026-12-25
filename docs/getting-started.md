@@ -74,7 +74,7 @@ starts with a ±50 kHz search (any board), then narrows to ±15 kHz once the cry
 
 The same scanner also runs on the **M5Stack Cardputer ADV** (ESP32-S3FN8, 8 MB flash, no PSRAM: a 240x135
 ST7789V2 screen, a TCA8418 keyboard on the system I²C, a battery on ADC1). The screen becomes the verdict
-surface and the keyboard drives the same shell; the USB-CDC console stays as it is.
+surface and the keys drive it; the USB console stays as it is.
 
 - **Board choice:** `CONFIG_CELL_SCAN_BOARD_CARDPUTER` (menuconfig → cell_scan → Board → "M5Stack Cardputer
   ADV"), or build with `CARDPUTER=1`. `sdkconfig.cardputer.defaults` sets 8 MB flash, QIO and
@@ -93,19 +93,19 @@ surface and the keyboard drives the same shell; the USB-CDC console stays as it 
   per cell; up/down selects), **Details** (the selected cell: PLMN, TAC, cell, priorities, verdict),
   **Capture** (the DL chain's view: prach-ConfigIndex/RA-RNTI, null cipher, redirect, IMSI request, seen SIBs),
   **Meter** (signal/SNR bar), **Diag** (crystal, gain, heap, build stamp).
-- **Keys** (porkchop-style): `←/→` pages (Fn + `;` `,` left/right, Fn + `.` `/` up/down), `↑/↓` list selection,
-  `Enter` acts (scan on Overview, opens the selected cell, locks on Meter), `ESC` = the top-left `` ` `` key
-  goes back to Overview, letters are quick actions (`s` scan, `l` lock, `x` xtal, `d` diag, `r` reset) and `?`
-  shows the legend (any key closes it). The keyboard is also the shell's input (the prompt is printed on the
-  USB console, a typed line shows up there).
+- **Keys:** the four arrow keys (`;` up, `.` down, `,` left, `/` right, with or without Fn): left/right change the
+  page, up/down select a cell. `Enter` acts (scan on Overview, opens the selected cell, locks on Meter), `ESC` =
+  the top-left `` ` `` key goes back to Overview, letters are quick actions (`s` scan, `l` lock, `x` xtal, `d`
+  diag, `r` reset) and `?` or `h` shows the legend (any key closes it). While a scan or a lock runs, any key stops
+  it. Typed commands (`scan 3`) go through the USB console, as on the other boards.
 - **Battery icon:** three cells at the top right plus a bolt while charging. There is no charger-status pin on
   the ADV: the bolt is a heuristic (the voltage rose by ≥30 mV over the last ~30 s), so it can be wrong near a
-  full or flat battery. The percentage is a linear 3.3–4.2 V map of the divider voltage; the divider ratio
+  full or flat battery. The Diag page shows the voltage. The percentage is a linear 3.3–4.2 V map of the divider voltage; the divider ratio
   (`BATT_RATIO_X2`) is a board constant to measure.
 - **Untested on hardware:** the orientation (mirror_x + swap_xy, gap 40/53), the keymap, the divider ratio and
   the charging heuristic come from M5Stack's docs and the xiaozhi-esp32 board file; they have not been tried
   on a board yet. If the picture is rotated, flip the two calls in `cardputer_display.c`; if a key is wrong,
-  the map is `kbd_map` in `cardputer_kbd.c`.
+  the map is `keys` in `kbd_decode.c`.
 
 ## With a lab
 

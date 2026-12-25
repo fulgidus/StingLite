@@ -20,6 +20,8 @@
 #include "esp_lcd_panel_st7789.h"
 
 #define CP_STRIP_ROWS 8
+#define CP_ROW_PITCH 12 /* 11 text rows of 12 lines: 132 of the 135 */
+#define CP_ROW_TOP 3
 
 /* RGB565. The panel is inverted at init (invert_color(true)), so white = 0xFFFF, black = 0x0000. */
 #define COL_BG 0x0000
@@ -27,7 +29,7 @@
 
 static esp_lcd_panel_io_handle_t s_io;
 static esp_lcd_panel_handle_t s_panel;
-static uint16_t s_strip[CP_LCD_W * CP_STRIP_ROWS];
+static uint16_t s_strip[CP_LCD_W * CP_STRIP_ROWS] __attribute__((aligned(4)));
 static bool s_ready;
 static bool s_bus_init;
 
@@ -97,10 +99,17 @@ static void strip_text(int col, const char *s, bool inv)
 	}
 }
 
+/* The strip to the panel at line y. draw_bitmap only queues it: wait until it is out, the next row reuses the buffer. */
+static void strip_send(int y, int h)
+{
+	esp_lcd_panel_draw_bitmap(s_panel, 0, y, CP_LCD_W, y + h, s_strip);
+	esp_lcd_panel_io_tx_param(s_io, -1, NULL, 0);
+}
+
 static void strip_push(int row)
 {
 	if (!s_ready || row < 0 || row >= UI_ROWS) return;
-	esp_lcd_panel_draw_bitmap(s_panel, 0, row * CP_STRIP_ROWS, CP_LCD_W, (row + 1) * CP_STRIP_ROWS, s_strip);
+	strip_send(CP_ROW_TOP + row * CP_ROW_PITCH, CP_STRIP_ROWS);
 }
 
 int cp_display_init(void)
@@ -142,6 +151,10 @@ int cp_display_init(void)
 	esp_lcd_panel_mirror(s_panel, true, false);
 	esp_lcd_panel_swap_xy(s_panel, true);
 	esp_lcd_panel_set_gap(s_panel, 40, 53);
+	/* The panel's memory still holds the last firmware's picture, also between the text rows. */
+	strip_clear();
+	for (int y = 0; y < CP_LCD_H; y += CP_STRIP_ROWS)
+		strip_send(y, CP_LCD_H - y < CP_STRIP_ROWS ? CP_LCD_H - y : CP_STRIP_ROWS);
 	esp_lcd_panel_disp_on_off(s_panel, true);
 	/* Backlight (also the RGB LED power enable): leave it high. */
 	gpio_config_t bl = {.pin_bit_mask = 1ULL << CP_LCD_BL, .mode = GPIO_MODE_OUTPUT};

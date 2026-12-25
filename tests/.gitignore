@@ -19,3 +19,4 @@ mib_accept_test
 si_reader_test
 ui_layout_test
 ui_state_test
+kbd_decode_test

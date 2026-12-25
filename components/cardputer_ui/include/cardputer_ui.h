@@ -58,10 +58,12 @@ void cardputer_ui_diag_info(const char *stamp, const char *heap, const char *gai
 void cardputer_ui_summary(const char *line);
 /* Draw the current state with the model given. */
 void cardputer_ui_render(const struct ui_state *s, const struct ui_model *m);
-/* Read keys (non-blocking), route them through ui_state_key (updating s_state), run the action and redraw. */
-void cardputer_ui_poll(struct ui_state *s, const struct ui_model *m);
-/* Blocking getc for the shell: the next ASCII character, or -1 after timeout_ms. */
-int cardputer_ui_getc(int timeout_ms);
+/* The next key pressed, UI_KEY_NONE when none is waiting. */
+struct ui_event cardputer_ui_event(void);
+/* One key through ui_state_key(), and the action it fires. The caller redraws. */
+void cardputer_ui_key(struct ui_state *s, struct ui_event e, const struct ui_model *m);
+/* Every 2 s: samples the battery and returns true. Not while the radio records. */
+bool cardputer_ui_battery(int *pct, bool *charging);
 /* The help overlay (the `?` legend). */
 void cardputer_ui_show_help(const struct ui_model *m);
 

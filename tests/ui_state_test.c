@@ -1,6 +1,7 @@
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
+#include "ui_layout.h"
 #include "ui_state.h"
 
 static int chk(int cond, const char *what, int fail)
@@ -79,6 +80,15 @@ int main(void)
 	s.page = UI_PAGE_OVERVIEW;
 	act = ui_state_key(&s, key(UI_KEY_ENTER), &m);
 	fail = chk(act == UI_ACT_SCAN && s.page == UI_PAGE_OVERVIEW, "enter on overview -> scan", fail);
+
+	s.page = UI_PAGE_METER;
+	act = ui_state_key(&s, key(UI_KEY_ENTER), &m);
+	fail = chk(act == UI_ACT_LOCK && s.page == UI_PAGE_METER, "enter on meter -> lock", fail);
+	/* the hints fit the row */
+	for (int p = 0; p < UI_PAGE_COUNT; p++) {
+		s.page = (enum ui_page)p;
+		fail = chk(strlen(ui_state_hint(&s)) <= UI_COLS, "hint fits", fail);
+	}
 
 	/* esc -> overview */
 	s.page = UI_PAGE_DETAILS;

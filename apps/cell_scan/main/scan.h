@@ -91,6 +91,9 @@ void scan_lock(int32_t khz, int pci, int shifts);
 void scan_selftest(void);
 /* Non-zero: the scan prints each burst (power, PSS per root), each SSS verdict and each MIB try (`diag`). */
 extern int scan_diag;
+/* A board's screen, or NULL: during a scan the point and the cells so far (seen NULL), during a lock what is heard
+ * (n -1; seen->pci -1: nothing). Between captures, on the caller's task. */
+extern void (*scan_progress)(int32_t khz, int n, const struct cell *seen);
 /* Memory and the PHY worker. mem: SCAN_FLOATS of the caller's, aligned to 8 bytes, or NULL (the heap). 0 or -errno. */
 #define SCAN_FLOATS (2 * CS_PSS_FLOATS + 4 * 1024)
 int scan_init(float *mem);
