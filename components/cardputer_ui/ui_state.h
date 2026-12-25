@@ -14,6 +14,7 @@ enum ui_page {
 	UI_PAGE_DETAILS,    /* the selected cell's fields + priority verdict */
 	UI_PAGE_CAPTURE,    /* what the DL chain saw: RA-RNTI, null cipher, redirect, IMSI request */
 	UI_PAGE_METER,      /* the lock's signal, else the strongest cells */
+	UI_PAGE_SETTINGS,   /* sound, log on the SD card, 15/20 MHz cells */
 	UI_PAGE_DIAG,       /* clock correction, gain, heap, version, battery */
 	UI_PAGE_COUNT,
 };
@@ -33,6 +34,10 @@ struct ui_event { enum ui_key key; char ch; };            /* ch only for UI_KEY_
 
 enum ui_run { UI_RUN_IDLE, UI_RUN_SCAN, UI_RUN_LOCK };     /* what the radio does now */
 
+enum ui_log { UI_LOG_OFF, UI_LOG_ANON, UI_LOG_FULL, UI_LOG_COUNT };
+enum ui_sd { UI_SD_UNUSED, UI_SD_OK, UI_SD_NONE, UI_SD_ERROR, UI_SD_MEMORY };
+enum ui_setting { UI_SET_SOUND, UI_SET_LOG, UI_SET_WIDE, UI_SET_COUNT };
+
 struct ui_model {                                          /* the data the screens show */
 	int ncells, sel;                                         /* list selection (0..ncells-1) */
 	enum ui_run run; int scan_khz, permille;                 /* permille: how much of the scan is done */
@@ -40,6 +45,7 @@ struct ui_model {                                          /* the data the scree
 	bool stopping;                                           /* asked, not stopped yet */
 	unsigned tick;                                           /* moves the icon while the radio works */
 	int batt_pct; bool charging;
+	bool sound, wide; enum ui_log log; enum ui_sd sd;
 	uint64_t seen_mask; int lte_prio, legacy_prio; bool lte_set, legacy_set;
 	int crystal_ppb; bool crystal_stored;
 	int signal_db, snr_db;                                   /* the strongest cell of the last scan */
@@ -56,9 +62,10 @@ enum ui_action {
 	UI_ACT_DIAG,
 	UI_ACT_RESET,
 	UI_ACT_HELP,
+	UI_ACT_SETTING,     /* the next value of setting ui_state.set */
 };
 
-struct ui_state { enum ui_page page; int sel; bool help; };
+struct ui_state { enum ui_page page; int sel; bool help; int set; };
 
 /* Apply a key: page switching, selection, help toggle, quick-action letters. Fills *act.
  * While help is open any key closes it (act stays UI_ACT_NONE, the page does not move).

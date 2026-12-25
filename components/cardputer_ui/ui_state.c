@@ -10,12 +10,13 @@
 
 /* The page ring. The plan's walk says left from the overview lands on Details (the last page
  * before the overview in the ring) and right lands on Cells, so the ring is
- * Overview -> Cells -> Capture -> Meter -> Diag -> Details -> Overview. */
+ * Overview -> Cells -> Capture -> Meter -> Settings -> Diag -> Details -> Overview. */
 static const enum ui_page pagering[UI_PAGE_COUNT] = {
 	UI_PAGE_OVERVIEW,
 	UI_PAGE_CELLS,
 	UI_PAGE_CAPTURE,
 	UI_PAGE_METER,
+	UI_PAGE_SETTINGS,
 	UI_PAGE_DIAG,
 	UI_PAGE_DETAILS,
 };
@@ -125,13 +126,19 @@ enum ui_action ui_state_key(struct ui_state *s, struct ui_event e, const struct 
 	case UI_KEY_UP:
 		if (s->page == UI_PAGE_CELLS)
 			s->sel = clamp_sel(s->sel - 1, ncells);
+		else if (s->page == UI_PAGE_SETTINGS)
+			s->set = clamp_sel(s->set - 1, UI_SET_COUNT);
 		break;
 	case UI_KEY_DOWN:
 		if (s->page == UI_PAGE_CELLS)
 			s->sel = clamp_sel(s->sel + 1, ncells);
+		else if (s->page == UI_PAGE_SETTINGS)
+			s->set = clamp_sel(s->set + 1, UI_SET_COUNT);
 		break;
 	case UI_KEY_ENTER:
-		if (s->page == UI_PAGE_OVERVIEW)
+		if (s->page == UI_PAGE_SETTINGS)
+			act = UI_ACT_SETTING;
+		else if (s->page == UI_PAGE_OVERVIEW)
 			act = UI_ACT_SCAN;
 		else if (s->page == UI_PAGE_CELLS)
 			s->page = UI_PAGE_DETAILS;
@@ -173,6 +180,8 @@ const char *ui_state_title(const struct ui_state *s)
 		return "Capture";
 	case UI_PAGE_METER:
 		return "Meter";
+	case UI_PAGE_SETTINGS:
+		return "Settings";
 	case UI_PAGE_DIAG:
 		return "Diag";
 	default:
@@ -205,6 +214,8 @@ const char *ui_state_hint(const struct ui_state *s, const struct ui_model *m)
 		if (run == UI_RUN_SCAN)
 			return "G0 stop scan  < > pages  ? help";
 		return "enter follow strongest  < > pages";
+	case UI_PAGE_SETTINGS:
+		return "^ v select  enter change  < > pages";
 	case UI_PAGE_DIAG:
 		return "r restart  < > pages  ? help";
 	default:

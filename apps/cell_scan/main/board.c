@@ -4,6 +4,7 @@
  * verdicts (scan_verdict.h) into the model, so cardputer_ui stays free of the scanner's headers. */
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "sdkconfig.h"
@@ -14,14 +15,22 @@
 
 #if CONFIG_CELL_SCAN_BOARD_CARDPUTER
 
+#include "board_xtal.h"
 #include "cardputer_ui.h"
+#include "esp_random.h"
 #include "esp_timer.h"
+#include "scan_log.h"
+#include "scan_saved.h"
 #include "sdr_os.h"
 
 static const struct cell *g_scan_cells;	/* app_main.c's array: converted when drawn, a second copy costs 9 KB of RAM */
 static struct ui_state g_state = {.page = UI_PAGE_OVERVIEW, .sel = 0, .help = false};
 static struct ui_model g_model;
 static bool g_busy;	/* a command runs */
+static bool g_keep;	/* the scan that runs is kept in flash */
+static int g_kept_permille;
+static unsigned g_boot;
+static bool g_anon_due;	/* a scan ran since the last anonymous line */
 static bool g_stop;	/* the stop key: kept until the scan or the lock takes it */
 
 /* The detection engine's verdict for one cell (scan_verdict.h): downgrade from the priorities decoded (plus
@@ -117,8 +126,7 @@ static void ui_cell_at(int i, struct ui_cell *u)
 
 		if (!c->sib1)
 			snprintf(u->reason, sizeof(u->reason), "%s",
-				 why == SCAN_DETAILS_OK && c->sib1_no_mem ? "15/20 MHz: not readable without PSRAM"
-				 : scan_details_text(why));
+				 why == SCAN_DETAILS_OK ? scan_sib1_why(c) : scan_details_text(why));
 	}
 	const enum scan_cell_verdict v = cell_verdict(c);
 	/* Nothing found in a cell whose SIB1 was not read says nothing about it: not "clean". */
@@ -137,6 +145,40 @@ void board_cells(const struct cell *cells, int n)
 
 static int tenths(float db) { return (int)(db * 10.0f + (db < 0 ? -0.5f : 0.5f)); }
 
+/* A line on the card. Without a card the scan goes on; it is looked for again at the next scan or on Settings. */
+static void log_line(const char *name, const char *head, const char *line)
+{
+	if (g_model.sd == UI_SD_OK && !cardputer_ui_sd_add(name, head, line)) g_model.sd = UI_SD_ERROR;
+}
+
+static void log_card(void)
+{
+	g_model.sd = g_model.log == UI_LOG_OFF ? UI_SD_UNUSED : cardputer_ui_sd_open();
+}
+
+/* A cell just found or read better: kept, logged, heard. */
+static void new_cell(const struct cell *c, int32_t khz, int n, int permille)
+{
+	static int32_t loud_khz;
+	static int loud_pci = -1;
+	const enum scan_cell_verdict v = cell_verdict(c);
+	const enum ui_level level = v == SCAN_CELL_CLEAN ? UI_LVL_GOOD : verdict_level(v);
+
+	if (g_keep && g_scan_cells) {
+		(void)scan_saved_cell((int)(c - g_scan_cells), c);
+		(void)scan_saved_place(&(struct scan_place){.next_khz = khz, .n = (int16_t)n, .permille = (int16_t)permille});
+	}
+	if (g_model.log == UI_LOG_FULL) {
+		char line[400];
+		if (scan_log_full(line, sizeof(line), c, v, g_boot, (unsigned)(esp_timer_get_time() / 1000000)) > 0)
+			log_line("full.csv", scan_log_full_head, line);
+	}
+	if (g_model.sound && level >= UI_LVL_WARN && !(loud_pci == c->pci && labs(loud_khz - c->khz) <= 300)) {
+		loud_pci = c->pci, loud_khz = c->khz;
+		cardputer_ui_sound_cell(level);
+	}
+}
+
 /* scan_progress (scan.h): the screen while a scan or a lock runs. */
 static void board_progress(int32_t khz, int n, int permille, const struct cell *seen)
 {
@@ -145,11 +187,25 @@ static void board_progress(int32_t khz, int n, int permille, const struct cell *
 		g_model.ncells = n;
 		g_model.permille = permille;
 		if (g_scan_cells) board_cells(g_scan_cells, n);
+		board_frame();
+		if (seen) {
+			new_cell(seen, khz, n, permille);
+		} else if (g_keep && permille - g_kept_permille >= 20) { /* about every 2 % */
+			g_kept_permille = permille;
+			(void)scan_saved_place(&(struct scan_place){.next_khz = khz, .n = (int16_t)n, .permille = (int16_t)permille});
+		}
+		return;
 	}
 	if (seen) {
 		g_model.heard = seen->pci >= 0;
 		g_model.lock_signal_db = tenths(seen->signal_db);
 		g_model.lock_snr_db = tenths(seen->snr_db);
+		if (g_model.log == UI_LOG_FULL && g_model.heard) {
+			char line[80];
+			(void)snprintf(line, sizeof(line), "%08x,%u,%ld.%ld,%d,%.1f,%.1f\n", g_boot, (unsigned)(esp_timer_get_time() / 1000000),
+				       (long)(khz / 1000), (long)(khz % 1000 / 100), seen->pci, (double)seen->signal_db, (double)seen->snr_db);
+			log_line("follow.csv", "boot,uptime_s,mhz,pci,signal_db,snr_db\n", line);
+		}
 	}
 	board_frame();
 }
@@ -162,8 +218,13 @@ void board_busy(bool busy)
 	if (!busy) board_frame();
 }
 
-void board_scan_start(const struct cell *cells)
+void board_scan_start(const struct cell *cells, bool keep, bool resume)
 {
+	if (!resume) scan_saved_clear();
+	g_keep = keep;
+	g_anon_due = true;
+	g_kept_permille = resume ? g_model.permille : 0;
+	log_card();
 	g_scan_cells = cells;
 	g_model.run = UI_RUN_SCAN;
 	g_model.paused = false;
@@ -172,6 +233,7 @@ void board_scan_start(const struct cell *cells)
 
 void board_lock_start(void)
 {
+	log_card();
 	g_model.run = UI_RUN_LOCK;
 	g_model.heard = false;
 }
@@ -180,6 +242,55 @@ void board_paused(int32_t khz)
 {
 	g_model.paused = khz != 0;
 	if (khz) g_model.scan_khz = (int)khz;
+	if (!g_keep) return;
+	g_keep = false;
+	if (!khz) {
+		scan_saved_clear();
+		return;
+	}
+	for (int i = 0; i < g_model.ncells && g_scan_cells; i++) (void)scan_saved_cell(i, &g_scan_cells[i]); /* sorted now */
+	(void)scan_saved_place(&(struct scan_place){.next_khz = khz, .n = (int16_t)g_model.ncells, .permille = (int16_t)g_model.permille});
+}
+
+int32_t board_scan_restore(struct cell *cells, int max, int *n)
+{
+	struct scan_place p;
+
+	if (!scan_saved_load(cells, max, &p)) return 0;
+	*n = p.n;
+	g_model.permille = p.permille;
+	board_paused(p.next_khz);
+	board_scan_done(cells, p.n);
+	return p.next_khz;
+}
+
+static void setting(enum ui_setting which)
+{
+	if (which == UI_SET_SOUND) {
+		g_model.sound = !g_model.sound;
+		(void)board_value_store("ui_sound", g_model.sound);
+		if (g_model.sound) cardputer_ui_sound_start();
+	} else if (which == UI_SET_WIDE) {
+		g_model.wide = scan_wide = !scan_wide;
+		(void)board_value_store("ui_wide", scan_wide);
+	} else if (which == UI_SET_LOG) {
+		g_model.log = (enum ui_log)((g_model.log + 1) % UI_LOG_COUNT);
+		(void)board_value_store("ui_log", g_model.log);
+		if (g_model.log == UI_LOG_OFF) cardputer_ui_sd_close();
+		log_card();
+	}
+}
+
+void board_started(void)
+{
+	int32_t v;
+
+	g_boot = (unsigned)esp_random();
+	g_model.sound = board_value_load("ui_sound", &v) != 0 || v != 0; /* on until switched off */
+	g_model.log = board_value_load("ui_log", &v) == 0 && v > UI_LOG_OFF && v < UI_LOG_COUNT ? (enum ui_log)v : UI_LOG_OFF;
+	g_model.wide = scan_wide = board_value_load("ui_wide", &v) != 0 || v != 0;
+	if (g_model.sound) cardputer_ui_sound_start();
+	log_card();
 }
 
 void board_message(const char *line) { cardputer_ui_summary(line, UI_LVL_BAD); }
@@ -204,6 +315,11 @@ void board_scan_done(const struct cell *cells, int n)
 		unread += !cells[i].sib1;
 	}
 	g_model.ncells = n;
+	if (g_model.log == UI_LOG_ANON && g_anon_due) {
+		char line[96];
+		if (scan_log_anon(line, sizeof(line), cells, cvs, lim, !g_model.paused) > 0) log_line("anon.csv", scan_log_anon_head, line);
+	}
+	g_anon_due = false;
 	g_model.seen_mask = 0;
 	g_model.lte_set = g_model.legacy_set = false;
 	g_model.lte_prio = g_model.legacy_prio = 0;
@@ -302,7 +418,7 @@ static int board_getc(void)
 void board_display_init(const struct board_actions *b)
 {
 	const struct ui_actions a = {.scan = b->scan, .scan_new = b->scan_new, .stop = stop_running, .lock = b->lock,
-				     .xtal = b->xtal, .diag = b->diag, .reset = b->reset};
+				     .xtal = b->xtal, .diag = b->diag, .reset = b->reset, .setting = setting};
 
 	const int rc = cardputer_ui_init(&a);
 
@@ -333,20 +449,18 @@ struct ui_state *board_state(void)
 
 void board_busy(bool busy) { (void)busy; }
 void board_message(const char *line) { (void)line; }
-void board_scan_start(const struct cell *cells) { (void)cells; }
+void board_scan_start(const struct cell *cells, bool keep, bool resume) { (void)cells; (void)keep; (void)resume; }
 void board_lock_start(void) {}
 void board_paused(int32_t khz) { (void)khz; }
+int32_t board_scan_restore(struct cell *cells, int max, int *n) { (void)cells; (void)max; (void)n; return 0; }
+void board_started(void) {}
 void board_crystal(int32_t ppb, bool stored) { (void)ppb; (void)stored; }
 void board_diag_info(const char *stamp, const char *heap, const char *gain)
 {
 	(void)stamp; (void)heap; (void)gain;
 }
 void board_scan_done(const struct cell *cells, int n) { (void)cells; (void)n; }
-void board_display_init(void (*scan)(void), void (*lock)(void), void (*xtal)(void), void (*diag)(void),
-			void (*reset)(void))
-{
-	(void)scan; (void)lock; (void)xtal; (void)diag; (void)reset;
-}
+void board_display_init(const struct board_actions *a) { (void)a; }
 void board_frame(void) {}
 void board_cells(const struct cell *cells, int n) { (void)cells; (void)n; }
 void board_model(struct ui_model *m) { if (m) memset(m, 0, sizeof(*m)); }

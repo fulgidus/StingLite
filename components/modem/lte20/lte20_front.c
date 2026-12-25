@@ -51,6 +51,31 @@ void *l20_alloc(size_t n)
 	return heap_caps_aligned_alloc(16, n, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
 }
 
+#if CONFIG_LTE_PHY_ANY_CELL
+/* The caller's memory, in use while lent[0] is set. */
+static uint8_t *lent[3];
+
+void lte20_lend(void *a, void *b, void *c)
+{
+	lte20_give_back();
+	lent[0] = a, lent[1] = b, lent[2] = c;
+}
+
+void lte20_give_back(void)
+{
+	if (lent[0] == NULL) return;
+	lent[0] = NULL;
+	l20 = (struct l20_mem){0};
+	l20_cs_mem = NULL;
+	l20_regs.pdcch[0] = l20_regs.pdcch[1] = l20_regs.pdcch[2] = NULL;
+}
+
+uint16_t *l20_lent_regs(void)
+{
+	return lent[0] != NULL ? (uint16_t *)(lent[1] + LTE20_LEND_B - L20_REGS_BYTES) : NULL;
+}
+#endif
+
 int lte20_init(void)
 {
 	if (l20.w != NULL) return 0;
@@ -66,6 +91,18 @@ int lte20_init(void)
 #endif
 	uint8_t *block[L20_BUFS + 2];
 
+#if CONFIG_LTE_PHY_ANY_CELL
+	_Static_assert(L20_BUFS * 2U * L20_NFFT * sizeof(int16_t) <= LTE20_LEND_A, "lent a");
+	_Static_assert(L20_NFFT * sizeof(int16_t) + sizeof(l20_resamp_groups) + sizeof(l20_resamp_step) + L20_TRACE_BYTES +
+		       L20_REGS_BYTES <= LTE20_LEND_B, "lent b");
+	_Static_assert(((L20_NSC_MAX * sizeof(uint16_t) + L20_PDCCH_BITS + L20_PDCCH_BITS / 8 + 15U) & ~(size_t)15U) +
+		       2U * L20_NCRS_MAX * sizeof(cf) + sizeof(struct l20_control_state) <= LTE20_LEND_C, "lent c");
+	if (lent[0] != NULL) {
+		for (int i = 0; i < L20_BUFS; i++) block[i] = lent[0] + (size_t)i * fft_bytes;
+		block[L20_BUFS] = lent[1];
+		block[L20_BUFS + 1] = lent[2];
+	} else
+#endif
 	for (int i = 0; i < L20_BUFS + 2; i++) {
 		block[i] = l20_alloc((i < L20_BUFS ? fft_bytes : (i == L20_BUFS ? tables : rest)) + 15U);
 		if (block[i] == NULL) {

@@ -89,22 +89,34 @@ surface and the keys drive it; the USB console stays as it is.
 - **Install from the M5 Launcher:** copy `cell_scan-cardputer.bin` to the SD card (or upload it through the
   launcher's WebUI), open **Install** in the launcher and pick the file. The launcher writes it to an app slot
   it manages; the stored crystal value lives in NVS and survives an install (erasing the flash removes it).
-- **Screens** (left/right cycle, wrapping): **Overview** (cells, verdict, crystal, battery), **Cells** (one row
-  per cell; up/down selects), **Details** (the selected cell: PLMN, TAC, cell, priorities, verdict),
-  **Capture** (the DL chain's view: prach-ConfigIndex/RA-RNTI, null cipher, redirect, IMSI request, seen SIBs),
-  **Meter** (signal/SNR bar), **Diag** (crystal, gain, heap, build stamp).
-- **Keys:** the four arrow keys (`;` up, `.` down, `,` left, `/` right, with or without Fn): left/right change the
-  page, up/down select a cell. `Enter` acts (scan on Overview, opens the selected cell, locks on Meter), `ESC` =
-  the top-left `` ` `` key goes back to Overview, letters are quick actions (`s` scan, `l` lock, `x` xtal, `d`
-  diag, `r` reset) and `?` or `h` shows the legend (any key closes it). While a scan or a lock runs, any key stops
-  it. Typed commands (`scan 3`) go through the USB console, as on the other boards.
+- **Screens** (left/right cycle, wrapping): **Overview** (progress, cells, verdict), **Cells** (one row per cell;
+  up/down selects), **Capture** (prach-ConfigIndex/RA-RNTI, null cipher, redirect, IMSI request, seen SIBs),
+  **Meter** (the strongest cells during a scan, or the followed cell's level), **Settings**, **Diag** (clock
+  correction, gain, memory, stack left, build stamp, battery voltage), **Details** (the selected cell). Green is
+  clean, amber a hint, red suspicious, grey not read. The title bar shows an icon while a scan runs, is stopped, or a
+  cell is followed.
+- **Keys:** the **G0** button on the edge, or `s`, starts the scan, stops it, and goes on from where it stopped; `n`
+  starts from the beginning. The scan goes on while the pages change. The arrow keys (`;` up, `.` down, `,` left, `/`
+  right, with or without Fn) move, `Enter` acts (opens a cell, follows it on Meter, changes a setting), `ESC` (the
+  top-left `` ` `` key) goes back to Overview, `l` follows the strongest cell, `x` measures the clock, `d` opens Diag,
+  `r` restarts, `?` or `h` shows the keys. Typed commands (`scan 3`) go through the USB console, as on the other boards.
+- **After a restart** a full scan that was not finished can go on (G0): its cells and place are kept in flash, for the
+  same firmware build only. It does not start by itself. A finished scan, or a new one, removes them.
+- **Settings** (kept in flash): *sound* (default on: a tune at the start, two beeps for a hint, an alarm for a
+  suspicious cell); *log on SD* (default off); *15/20 MHz* (default read; "skip" leaves these cells at their MIB).
+- **Log on the SD card** (FAT, folder `stinglite`; the card is never formatted). *anon* adds one line per scan to
+  `anon.csv` with counts of verdicts only: no cell, network, frequency, time or signal. *full* adds a line per cell to
+  `full.csv` and the followed cell's levels to `follow.csv`: **it tells where you were**, so do not share it. The
+  columns `sib1`, `sib1_tries` and `sib1_rc` say if SIB1 was read, in how many captures, and why not.
+- **15 and 20 MHz cells without PSRAM:** the decoder works in memory the scan and the capture already own, so it needs
+  no free heap. Not tried on this board yet. A cell that is not read shows "not read", never "clean".
 - **Battery icon:** three cells at the top right plus a bolt while charging. There is no charger-status pin on
   the ADV: the bolt is a heuristic (the voltage rose by ≥30 mV over the last ~30 s), so it can be wrong near a
   full or flat battery. The Diag page shows the voltage. The percentage is a linear 3.3–4.2 V map of the divider voltage; the divider ratio
   (`BATT_RATIO_X2`) is a board constant to measure.
-- **Untested on hardware:** the orientation (mirror_x + swap_xy, gap 40/53), the keymap, the divider ratio and
-  the charging heuristic come from M5Stack's docs and the xiaozhi-esp32 board file; they have not been tried
-  on a board yet. If the picture is rotated, flip the two calls in `cardputer_display.c`; if a key is wrong,
+- **Untested on hardware:** the orientation (mirror_x + swap_xy, gap 40/53), the keymap, the divider ratio, the
+  speaker, the SD card and the charging heuristic come from M5Stack's docs and the xiaozhi-esp32 board file; not all were tried
+  on a board. If the picture is rotated, flip the two calls in `cardputer_display.c`; if a key is wrong,
   the map is `keys` in `kbd_decode.c`.
 
 ## With a lab

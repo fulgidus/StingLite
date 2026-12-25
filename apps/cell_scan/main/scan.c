@@ -30,6 +30,7 @@ static const uint32_t cyc_ms = 240000U;
 static const double cyc_per_dl = 240.0 / 15.36;	/* cycles per 15.36 MS/s sample (the decoder's grid) */
 static const uint32_t pss_in_sf = 104000U;	/* the PSS's useful part 433.3 us into its subframe (FDD, normal CP) */
 float *scan_work[2];
+static float *g_refs; /* pss_init()'s p */
 static float *g_x0, *g_x1;			/* a burst at 1 MS/s, both phases */
 static const float raster_half_hz = 50000.0f;
 
@@ -40,8 +41,9 @@ int scan_init(float *mem)
 	/* The S3 FFT kernel's 64-bit loads drop the low address bits: its buffers must be 8-byte aligned (malloc: 4). */
 	float *p = mem ? mem : aligned_alloc(16, sizeof(float) * CS_PSS_FLOATS);
 	float *w = mem ? mem + CS_PSS_FLOATS : aligned_alloc(16, sizeof(float) * CS_PSS_FLOATS);
-	g_x0 = mem ? mem + 2 * CS_PSS_FLOATS : malloc(sizeof(float) * 4 * 1024);
+	g_x0 = mem ? mem + 2 * CS_PSS_FLOATS : aligned_alloc(16, sizeof(float) * 4 * 1024);
 	if (!p || !w || !g_x0) return -ENOMEM;
+	g_refs = p;
 	scan_work[0] = w;
 	scan_work[1] = g_x0;
 	g_x1 = g_x0 + 2 * 1024;
@@ -50,6 +52,7 @@ int scan_init(float *mem)
 }
 
 int scan_diag;
+bool scan_wide = true;
 void (*scan_progress)(int32_t khz, int n, int permille, const struct cell *seen);
 bool (*scan_poll)(void);
 
@@ -190,6 +193,33 @@ static uint64_t next_sf(uint64_t frame_start, unsigned period, unsigned phase)
 	return frame_start + k * cyc_ms;
 }
 
+#if CONFIG_LTE_PHY_ANY_CELL
+static bool g_lent; /* the search's memory is with the 15/20 MHz decoder, until wide_done() */
+
+/* The 15/20 MHz decoder set for this cell (c->nprb; other widths: nothing to do). Without PSRAM it works in the
+ * search's memory, which nothing uses while a cell is read. false: no memory for it. */
+static bool wide_cell(const struct cell *c, int ports, int phich_res, bool phich_ext)
+{
+	if ((c->nprb != 75 && c->nprb != 100) || ports == 1 || !scan_wide) return true;
+	if (heap_caps_get_total_size(MALLOC_CAP_SPIRAM) == 0) {
+		_Static_assert(sizeof(float) * CS_PSS_FLOATS >= LTE20_LEND_A && sizeof(float) * CS_PSS_FLOATS >= LTE20_LEND_B &&
+			       sizeof(float) * 4 * 1024 >= LTE20_LEND_C, "the search's memory holds the decoder's");
+		lte20_lend(g_refs, scan_work[0], scan_work[1]);
+		g_lent = true;
+	}
+	return lte20_cell_set(c->pci, ports, phich_res, phich_ext, c->nprb) == 0;
+}
+
+/* The search's memory back, its references made again. */
+static void wide_done(void)
+{
+	if (!g_lent) return;
+	lte20_give_back();
+	pss_init(g_refs, scan_work[0]);
+	g_lent = false;
+}
+#endif
+
 /* Subframe 0 of the cell: the MIB, and the offset left (*cfo) when the CRS sync is sure of it (*precise: 50 PRB of
  * CRS, coherence >= 0.8 as phy10's read_mib; else the PSS's estimate stands). Subframe 0 from the CRS sync is tried
  * at that start even below 0.8: a 4-port cell often lands near 0.5-0.7, and the PSS time can sit ~210 samples off.
@@ -247,11 +277,7 @@ static int read_mib(struct cell *c, uint64_t *frame_start, struct esp_sdr_rx_bur
 			if (mib.nprb == 50 && mib.ports != 1 &&
 			    esp_sdr_cell_regs_build(c->pci, mib.phich_res, mib.phich_ext) != 0)
 				return -EINVAL;
-			/* The 15/20 MHz decoder only with PSRAM: without it, its ~40 KB would come from internal RAM. */
-			if ((mib.nprb == 75 || mib.nprb == 100) && mib.ports != 1 &&
-			    (heap_caps_get_total_size(MALLOC_CAP_SPIRAM) == 0 ||
-			     lte20_cell_set(c->pci, mib.ports, mib.phich_res, mib.phich_ext, mib.nprb) != 0))
-				c->sib1_no_mem = true;
+			if (!wide_cell(c, mib.ports, mib.phich_res, mib.phich_ext)) c->sib1_no_mem = true;
 #endif
 			return 1;
 		}
@@ -277,10 +303,7 @@ static int read_mib(struct cell *c, uint64_t *frame_start, struct esp_sdr_rx_bur
 			if (out.nprb == 50 && out.ports != 1 &&
 			    esp_sdr_cell_regs_build(c->pci, out.phich_res, out.phich_ext) != 0)
 				return -EINVAL;
-			if ((out.nprb == 75 || out.nprb == 100) && out.ports != 1 &&
-			    (heap_caps_get_total_size(MALLOC_CAP_SPIRAM) == 0 ||
-			     lte20_cell_set(c->pci, out.ports, out.phich_res, out.phich_ext, out.nprb) != 0))
-				c->sib1_no_mem = true;
+			if (!wide_cell(c, out.ports, out.phich_res, out.phich_ext)) c->sib1_no_mem = true;
 #endif
 			return 1;
 		}
@@ -320,6 +343,8 @@ static void read_sib1(struct cell *c, uint64_t frame_start, struct esp_sdr_rx_bu
 			len = esp_sdr_si_from_capture(b->words, (int)b->count, start_cp, 5, payload, sizeof(payload));
 		}
 		const int parsed = len > 0 ? sib1_cell(payload, len, &c->si, sched) : -1;
+		c->sib1_tries++;
+		c->sib1_rc = (int16_t)len;
 		if (scan_diag) {
 			int cfi = 0;
 			float pcfich = 0;
@@ -351,6 +376,8 @@ static void read_sib1_20(struct cell *c, uint64_t frame_start, float cfo)
 		if (scan_diag)
 			P("diag   SIB1 20 MHz try %d: %d (CFI %d, PCFICH %.2f, SNR %.1f dB)\n", attempt, len, control.cfi,
 			  control.pcfich_quality, control.snr_db);
+		c->sib1_tries++;
+		c->sib1_rc = (int16_t)len;
 		c->sib1 = len > 0 && sib1_cell(payload, len, &c->si, &sched) == 0;
 		if (c->sib1) keep_sched(c, &sched);
 		if (c->sib1) read_other_sibs(c, &sched, frame_start, NULL, &cell);
@@ -530,12 +557,15 @@ static void details(struct cell *c)
 			if (c->sib1) keep_sched(c, &sched);
 			if (scan_diag && c->sib1) read_sib2_diag(c, frame_start, &b);
 			if (c->sib1) read_other_sibs(c, &sched, frame_start, &b, NULL); /* SIB3/5/6/7 priorities from this SIB1's schedule */
-		} else if ((c->nprb == 75 || c->nprb == 100) && c->ports != 1 && !c->sib1_no_mem)
+		} else if ((c->nprb == 75 || c->nprb == 100) && c->ports != 1 && !c->sib1_no_mem && scan_wide)
 			read_sib1_20(c, frame_start, c->xtal_ok ? 0.0f : cfo);
 		if (scan_diag) read_sfn_diag(c, frame_start, &b);
 #endif
 	}
 out:
+#if CONFIG_LTE_PHY_ANY_CELL
+	wide_done();
+#endif
 	(void)esp_sdr_set_freq_corr_ppb(ppb_was);
 }
 
@@ -616,6 +646,8 @@ int scan_run_from(const int32_t (*ranges)[2], int nranges, int step, int shifts,
 					P("scan: crystal %ld ppb from this cell; offset search now +-15 kHz\n", (long)found[i].ppb);
 				}
 				n += !again;
+				if (scan_progress)
+					scan_progress(khz, n, (before + (int)((khz - ranges[r][0]) / step)) * 1000 / total, &out[j]);
 			}
 			if (cut && (stopped = scan_stop(khz, n, max))) {
 				*next = khz;
@@ -753,10 +785,9 @@ void scan_print(const struct cell *c, int n)
 			snprintf(details, sizeof(details), "PLMN %s TAC %u cell %u%s", p, c->si.tac, c->si.cell_id,
 				 c->si.barred ? " barred" : "");
 		} else if (why == SCAN_DETAILS_OK && c->sib1_no_mem) {
-			/* 15/20 MHz: the decoder needs ~40 KB of internal RAM on a board without PSRAM. */
-			snprintf(details, sizeof(details), "details: 15/20 MHz cells need a board with PSRAM");
+			snprintf(details, sizeof(details), "details: no memory to read this 15/20 MHz cell");
 		} else {
-			snprintf(details, sizeof(details), "%s", scan_details_text(why));
+			snprintf(details, sizeof(details), "%s", why == SCAN_DETAILS_OK ? scan_sib1_why(c) : scan_details_text(why));
 		}
 		/* cellReselectionPriority of the broadcast SIBs, when decoded (36.331): both numbers and the verdict
 		 * (scan_verdict.c) — a higher legacy than LTE priority is the 2G-downgrade indicator. */

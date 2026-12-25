@@ -1,0 +1,79 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* The Cardputer ADV's microSD card (SPI3): lines added to files in /stinglite. Each write opens and closes its file, so
+ * switching off loses nothing. The card is never formatted. */
+#include "cardputer_internal.h"
+#include "cardputer_pins.h"
+
+#if defined(ESP_PLATFORM)
+
+#include <stdio.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include "driver/sdspi_host.h"
+#include "driver/spi_common.h"
+#include "esp_vfs_fat.h"
+#include "sdmmc_cmd.h"
+
+static const char mount[] = "/sd";
+static sdmmc_card_t *s_card;
+static bool s_bus;
+
+static void unmount(void)
+{
+	if (s_card) (void)esp_vfs_fat_sdcard_unmount(mount, s_card);
+	s_card = NULL;
+}
+
+enum ui_sd cp_sd_open(void)
+{
+	if (s_card) {
+		if (sdmmc_get_status(s_card) == ESP_OK) return UI_SD_OK;
+		unmount();
+	}
+	if (!s_bus) {
+		const spi_bus_config_t bus = {.mosi_io_num = CP_SD_MOSI, .miso_io_num = CP_SD_MISO, .sclk_io_num = CP_SD_SCK,
+					      .quadwp_io_num = -1, .quadhd_io_num = -1, .max_transfer_sz = 4096};
+		if (spi_bus_initialize(SPI3_HOST, &bus, SPI_DMA_CH_AUTO) != ESP_OK) return UI_SD_ERROR;
+		s_bus = true;
+	}
+	sdmmc_host_t host = SDSPI_HOST_DEFAULT();
+	sdspi_device_config_t slot = SDSPI_DEVICE_CONFIG_DEFAULT();
+	const esp_vfs_fat_mount_config_t cfg = {.format_if_mount_failed = false, .max_files = 1};
+
+	host.slot = SPI3_HOST;
+	slot.host_id = SPI3_HOST;
+	slot.gpio_cs = CP_SD_CS;
+	const esp_err_t err = esp_vfs_fat_sdspi_mount(mount, &host, &slot, &cfg, &s_card);
+
+	if (err != ESP_OK) {
+		s_card = NULL;
+		return err == ESP_ERR_NO_MEM ? UI_SD_MEMORY : err == ESP_FAIL ? UI_SD_ERROR : UI_SD_NONE; /* ESP_FAIL: no FAT on it */
+	}
+	(void)mkdir("/sd/stinglite", 0775);
+	return UI_SD_OK;
+}
+
+void cp_sd_close(void) { unmount(); }
+
+bool cp_sd_add(const char *name, const char *head, const char *line)
+{
+	char path[40];
+
+	if (!s_card) return false;
+	(void)snprintf(path, sizeof(path), "/sd/stinglite/%s", name);
+	FILE *f = fopen(path, "a");
+	bool ok = f != NULL;
+
+	if (f) {
+		(void)fseek(f, 0, SEEK_END);
+		if (ftell(f) == 0) ok = fputs(head, f) >= 0;
+		ok = fputs(line, f) >= 0 && ok;
+		ok = fclose(f) == 0 && ok;
+	}
+	if (!ok) unmount(); /* taken out, or full */
+	return ok;
+}
+
+#endif

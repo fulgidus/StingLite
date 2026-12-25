@@ -94,7 +94,7 @@ static void cmd_scan(char **w, int n)
 	}
 	int32_t next = n == 1 && g_resume ? g_next_khz : 0;
 	g_next_khz = 0;
-	board_scan_start(g_cells);
+	board_scan_start(g_cells, n == 1, next != 0);
 	g_n = scan_run_from(ranges, count, 100, g_stored ? 3 : CS_SHIFTS_WIDE, g_cells, next ? g_n : 0, SCAN_CELLS_MAX, &next);
 	if (n == 1) g_next_khz = next;
 	scan_print(g_cells, g_n);
@@ -231,7 +231,7 @@ static bool run_command(char **w, int n)
 		scan_diag = 1;
 		g_next_khz = 0; /* it uses the same table of cells */
 		board_paused(0);
-		board_scan_start(g_cells);
+		board_scan_start(g_cells, false, false);
 		P("diag: ppb %ld\n", (long)esp_sdr_get_freq_corr_ppb());
 		g_n = scan_run(r, 1, 100, CS_SHIFTS_WIDE, g_cells, SCAN_CELLS_MAX);
 		scan_diag = 0;
@@ -296,6 +296,16 @@ static void scan_task(void *arg)
 	}
 	board_crystal(ppb, g_stored);
 	board_diag_info(build_stamp, "press d", "40");
+	if (rc == 0) {
+		int kept = -1;
+		g_next_khz = board_scan_restore(g_cells, SCAN_CELLS_MAX, &kept);
+		if (g_next_khz) g_n = kept;
+		const esp_reset_reason_t why = esp_reset_reason();
+		if (why == ESP_RST_PANIC || why == ESP_RST_INT_WDT || why == ESP_RST_TASK_WDT || why == ESP_RST_BROWNOUT)
+			board_message(why == ESP_RST_BROWNOUT ? "restarted: low battery" : "restarted after a crash");
+	}
+	board_frame();
+	board_started();
 	board_frame();
 	static const struct lab_shell shell = {build_stamp, no_sim, sim_none, sim_clear, run};
 	lab_shell_run(&shell);

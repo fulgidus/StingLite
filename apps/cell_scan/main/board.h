@@ -26,11 +26,17 @@ void board_scan_done(const struct cell *cells, int n);
  * follows scan_progress (scan.h). */
 void board_busy(bool busy);
 
-/* A scan begins, a lock begins: what the busy radio does. cells: where the scan puts what it finds. */
-void board_scan_start(const struct cell *cells);
+/* A scan begins, a lock begins: what the busy radio does. cells: where the scan puts what it finds; keep: the
+ * whole scan, kept in flash as it goes so that a restart does not lose it;
+ * resume: the kept one goes on. */
+void board_scan_start(const struct cell *cells, bool keep, bool resume);
 void board_lock_start(void);
 /* A stopped scan can go on from khz; 0: there is nothing to go on with. */
 void board_paused(int32_t khz);
+/* At the start: the scan that a restart cut, into cells; its next point and *n, or 0. */
+int32_t board_scan_restore(struct cell *cells, int max, int *n);
+/* After board_display_init(): the settings, the start sound. */
+void board_started(void);
 
 /* The Overview's verdict line, for a message such as a failed start. */
 void board_message(const char *line);

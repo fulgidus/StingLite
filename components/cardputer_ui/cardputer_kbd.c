@@ -117,6 +117,13 @@ int cp_kbd_init(void)
 	return 0;
 }
 
+bool cp_i2c_add(uint8_t addr, i2c_master_dev_handle_t *dev)
+{
+	const i2c_device_config_t cfg = {.dev_addr_length = I2C_ADDR_BIT_LEN_7, .device_address = addr, .scl_speed_hz = 400000};
+
+	return s_bus && i2c_master_probe(s_bus, addr, 50) == ESP_OK && i2c_master_bus_add_device(s_bus, &cfg, dev) == ESP_OK;
+}
+
 struct ui_event cp_kbd_poll(void)
 {
 	const struct ui_event none = {UI_KEY_NONE, 0};

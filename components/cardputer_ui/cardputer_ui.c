@@ -234,6 +234,27 @@ void cardputer_ui_render(const struct ui_state *s, const struct ui_model *m)
 		if (!k) fmt_line(lines[n++], UI_C_LABEL "%s", m->run == UI_RUN_SCAN ? "no cells so far" : "no cells: G0 starts a scan");
 		break;
 	}
+	case UI_PAGE_SETTINGS: {
+		static const char *const log[] = {UI_C_LABEL "off", UI_C_GOOD "anon", UI_C_WARN "full"};
+		static const char *const log_what[] = {
+			"nothing is written",
+			"counts only, no cell or place",
+			"everything, shows where you are",
+		};
+		static const char *const card[] = {
+			UI_C_LABEL "not used", UI_C_GOOD "ready, folder stinglite", UI_C_BAD "not found",
+			UI_C_BAD "not readable (FAT only)", UI_C_BAD "no memory for it",
+		};
+
+		sel = s->set;
+		fmt_line(lines[n++], "sound        %s", m->sound ? UI_C_GOOD "on" : UI_C_LABEL "off");
+		fmt_line(lines[n++], "log on SD    %s", log[m->log]);
+		fmt_line(lines[n++], "15/20 MHz    %s", m->wide ? UI_C_GOOD "read" : UI_C_LABEL "skip");
+		lines[n++][0] = '\0';
+		fmt_line(lines[n++], UI_C_LABEL "log: %s", log_what[m->log]);
+		fmt_line(lines[n++], UI_C_LABEL "SD card      %s", card[m->sd]);
+		break;
+	}
 	case UI_PAGE_DIAG:
 		if (m->crystal_stored)
 			fmt_line(lines[n++], UI_C_LABEL "clock    " UI_C_TEXT "%+d ppb, saved", m->crystal_ppb);
@@ -269,6 +290,7 @@ void cardputer_ui_key(struct ui_state *s, struct ui_event e, const struct ui_mod
 	case UI_ACT_XTAL: if (s_actions.xtal) s_actions.xtal(); break;
 	case UI_ACT_DIAG: if (s_actions.diag) s_actions.diag(); break;
 	case UI_ACT_RESET: if (s_actions.reset) s_actions.reset(); break;
+	case UI_ACT_SETTING: if (s_actions.setting) s_actions.setting((enum ui_setting)s->set); break;
 	default: break;
 	}
 }
@@ -308,7 +330,22 @@ int cardputer_ui_init(const struct ui_actions *actions)
 	if (cp_display_init() != 0) return -1;
 	(void)cp_kbd_init();
 	(void)cp_btn_init();
+	(void)cp_sound_init();
 	(void)cp_batt_init();
 	s_ready = true;
 	return 0;
 }
+
+void cardputer_ui_sound_start(void)
+{
+	if (s_ready) cp_sound(CP_SOUND_START);
+}
+
+void cardputer_ui_sound_cell(enum ui_level level)
+{
+	if (s_ready && level >= UI_LVL_WARN) cp_sound(level == UI_LVL_BAD ? CP_SOUND_ALARM : CP_SOUND_HINT);
+}
+
+enum ui_sd cardputer_ui_sd_open(void) { return cp_sd_open(); }
+void cardputer_ui_sd_close(void) { cp_sd_close(); }
+bool cardputer_ui_sd_add(const char *name, const char *head, const char *line) { return cp_sd_add(name, head, line); }

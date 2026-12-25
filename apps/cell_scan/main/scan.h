@@ -49,7 +49,9 @@ struct cell {
 	bool xtal_ok;		/* ppb from the CRS sync (precise), not only the PSS */
 	bool weak;		/* a weak SSS: kept only with a MIB */
 	bool sib1;
-	bool sib1_no_mem; /* 15/20 MHz: no memory for the decoder (no PSRAM) */
+	bool sib1_no_mem; /* 15/20 MHz: no memory for the decoder */
+	uint8_t sib1_tries;	/* SIB1 subframes captured */
+	int16_t sib1_rc;	/* the last one: its bytes, or -errno (scan_sib1_why) */
 	struct sib1_info si;
 	/* cellReselectionPriority from the broadcast SIBs (36.331): highest LTE neighbour/serving priority and
 	 * highest legacy 3G/2G neighbour priority, set only when the corresponding SIB decoded. */
@@ -95,8 +97,12 @@ void scan_lock(int32_t khz, int pci, int shifts);
 void scan_selftest(void);
 /* Non-zero: the scan prints each burst (power, PSS per root), each SSS verdict and each MIB try (`diag`). */
 extern int scan_diag;
+/* false: 15 and 20 MHz cells stay at their MIB (a board's setting). */
+extern bool scan_wide;
+/* Why SIB1 was not read, from a cell's sib1_rc; "read" when it was. */
+const char *scan_sib1_why(const struct cell *c);
 /* A board's screen, or NULL: during a scan the point, how much of the ranges is done (0..1000) and the cells so far
- * (seen NULL), during a lock what is heard (n -1; seen->pci -1: nothing). Between captures, on the caller's task. */
+ * (seen NULL, or the cell in the scan's table that was just added or read better), during a lock what is heard (n -1; seen->pci -1: nothing). Between captures, on the caller's task. */
 extern void (*scan_progress)(int32_t khz, int n, int permille, const struct cell *seen);
 /* A board's keys, or NULL: called often between captures, also while a cell is being read. True: stop now; the reading
  * is dropped and sdr_console_input_getc() gives the stop to the scan or the lock. */

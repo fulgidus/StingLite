@@ -22,6 +22,17 @@
 #define CP_KBD_INT  11
 #define CP_KBD_ADDR 0x34
 
+/* The ES8311 codec (address on the system I2C) and its I2S; from M5Unified and M5Cardputer, as the microSD's pins. */
+#define CP_CODEC_ADDR 0x18
+#define CP_I2S_BCLK 41
+#define CP_I2S_WS   43
+#define CP_I2S_DOUT 42
+
+#define CP_SD_SCK   40
+#define CP_SD_MISO  39
+#define CP_SD_MOSI  14
+#define CP_SD_CS    12
+
 #define CP_BTN_G0   0    /* the side button, low when pressed; the boot strap at reset only */
 
 #define CP_BATT_ADC 10   /* battery voltage divider (ADC1 ch 10) */

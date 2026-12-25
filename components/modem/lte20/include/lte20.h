@@ -59,6 +59,15 @@ unsigned lte20_ul_mhz(unsigned band, unsigned dl_mhz);
  * other builds make theirs in lte20_rx_sync(). 0, -EINVAL, -ENOTSUP, -ENOMEM. */
 int lte20_cell_set(int pci, int ports, int phich_res, bool phich_ext, int nprb);
 
+/* Without PSRAM the decoder's 60 KB do not fit in the free heap. The caller lends three pieces it does not use between
+ * lte20_cell_set() and the last read of a cell, aligned to 16 bytes, and takes them back after it: lte20_give_back()
+ * drops what was made there (a second call does nothing). With PSRAM they are not needed. */
+#define LTE20_LEND_A 24576U
+#define LTE20_LEND_B 24576U
+#define LTE20_LEND_C 16384U
+void lte20_lend(void *a, void *b, void *c);
+void lte20_give_back(void);
+
 /* One-time tables (FFT twiddles, bin map) and the work buffers: about 31 KB of heap. 0 or -ENOMEM. */
 int lte20_init(void);
 

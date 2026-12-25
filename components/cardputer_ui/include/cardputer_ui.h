@@ -20,6 +20,7 @@ struct ui_actions {
 	void (*xtal)(void);
 	void (*diag)(void);
 	void (*reset)(void);
+	void (*setting)(enum ui_setting which);  /* its next value */
 };
 
 enum { UI_CELLS_MAX = 32 };
@@ -70,6 +71,13 @@ struct ui_event cardputer_ui_event(void);
 void cardputer_ui_key(struct ui_state *s, struct ui_event e, const struct ui_model *m);
 /* Every 2 s: samples the battery and returns true. Not while the radio records. */
 bool cardputer_ui_battery(int *pct, bool *charging);
+/* The speaker: a short tune at the start, and for a cell whose verdict is not clean. Returns when it has played. */
+void cardputer_ui_sound_start(void);
+void cardputer_ui_sound_cell(enum ui_level level);
+/* The microSD card: looks for it (UI_SD_OK: it can be written), lets it go, adds a line to /stinglite/<name>. */
+enum ui_sd cardputer_ui_sd_open(void);
+void cardputer_ui_sd_close(void);
+bool cardputer_ui_sd_add(const char *name, const char *head, const char *line);
 /* The help overlay (the `?` legend). */
 void cardputer_ui_show_help(const struct ui_model *m);
 

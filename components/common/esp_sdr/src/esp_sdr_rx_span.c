@@ -190,6 +190,13 @@ int esp_sdr_rx_capture_span_at(enum esp_sdr_rate rate, size_t count, uint64_t at
 	return ret;
 }
 
+void *esp_sdr_rx_span_work(size_t *bytes)
+{
+	/* Banks 0 and 1 of the engine, back to back (DUMP_BANK0_ADDR). */
+	*bytes = 2U * RING_WORDS * sizeof(uint32_t);
+	return __esp_sdr_bank0_start;
+}
+
 void esp_sdr_rx_span_copy(const struct esp_sdr_rx_span *span, size_t from, size_t count,
 			  uint32_t *out)
 {

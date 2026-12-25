@@ -41,6 +41,7 @@ int main(void)
 	s.page = UI_PAGE_OVERVIEW;
 	s.sel = 0;
 	s.help = false;
+	s.set = 0;
 
 	/* left from overview wraps to the last page in the ring (Details) */
 	act = ui_state_key(&s, key(UI_KEY_LEFT), &m);
@@ -172,6 +173,15 @@ int main(void)
 	fail = chk(strcmp(ui_state_title(&s), "Capture") == 0, "title capture", fail);
 	s.page = UI_PAGE_METER;
 	fail = chk(strcmp(ui_state_title(&s), "Meter") == 0, "title meter", fail);
+	s.page = UI_PAGE_SETTINGS;
+	fail = chk(strcmp(ui_state_title(&s), "Settings") == 0, "title settings", fail);
+	s.set = 0;
+	ui_state_key(&s, key(UI_KEY_DOWN), &m);
+	ui_state_key(&s, key(UI_KEY_DOWN), &m);
+	fail = chk(s.set == UI_SET_COUNT - 1, "down stops at the last setting", fail);
+	m.run = UI_RUN_SCAN;
+	fail = chk(ui_state_key(&s, key(UI_KEY_ENTER), &m) == UI_ACT_SETTING, "enter changes a setting, also in a scan", fail);
+	m.run = UI_RUN_IDLE;
 	s.page = UI_PAGE_DIAG;
 	fail = chk(strcmp(ui_state_title(&s), "Diag") == 0, "title diag", fail);
 	s.page = UI_PAGE_OVERVIEW;

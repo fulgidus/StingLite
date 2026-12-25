@@ -36,6 +36,21 @@ bool cp_kbd_ready(void);
 int cp_btn_init(void);
 bool cp_btn_hit(void);
 
+/* Another device on the keyboard's I2C bus (400 kHz). */
+struct i2c_master_dev_t;
+bool cp_i2c_add(uint8_t addr, struct i2c_master_dev_t **dev);
+
+/* cardputer_sound.c: plays to the end. */
+enum cp_sound_kind { CP_SOUND_START, CP_SOUND_HINT, CP_SOUND_ALARM };
+int cp_sound_init(void);
+void cp_sound(enum cp_sound_kind kind);
+
+/* cardputer_sd.c. cp_sd_open() mounts the card, or checks that it is still there; cp_sd_add() adds a line to
+ * /stinglite/<name>, after head in a new file. */
+enum ui_sd cp_sd_open(void);
+void cp_sd_close(void);
+bool cp_sd_add(const char *name, const char *head, const char *line);
+
 /* cardputer_batt.c: 0 on success. cp_batt_tick() samples when 2 s have passed: true with a new value. */
 int cp_batt_init(void);
 bool cp_batt_tick(void);

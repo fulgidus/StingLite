@@ -211,13 +211,15 @@ static struct pusch_workspace turbo_workspace(void **heap, int K)
 	*heap = NULL;
 #if CONFIG_LTE_PHY_ANY_CELL
 	/* Receive-only builds keep off the DAC banks' API: the same 128 KB (the decoder's own buffers come from it too)
-	 * from the heap, PSRAM on boards that have it. */
-	const size_t bytes = 128U * 1024U;
+	 * from PSRAM on boards that have it, else the capture's own banks, whose samples are demapped by now. */
+	size_t bytes = 128U * 1024U;
 
 	(void)K;
-	*heap = l20_alloc(bytes);
-	w.data = *heap;
-	w.capacity = *heap ? (uint32_t)bytes : 0U;
+#if CONFIG_SPIRAM
+	*heap = heap_caps_aligned_alloc(16, bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+#endif
+	w.data = *heap != NULL ? *heap : esp_sdr_rx_span_work(&bytes);
+	w.capacity = (uint32_t)bytes;
 	return w;
 #else
 	(void)K;
