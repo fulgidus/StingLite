@@ -218,21 +218,37 @@ static void read_sib1(struct cell *c, uint64_t frame_start, struct esp_sdr_rx_bu
  * list is walked (esp_sdr_si_scan) so a message that bundles SIB2 + SIB3 still yields the priority.
  * Priorities only: SIB3/SIB5 give the LTE serving/neighbour cellReselectionPriority, SIB6/SIB7 the legacy
  * 3G/2G one. */
+#define SI_SWEEP_MAX 16 /* capture budget per cell: the sweep must not stall a scan for long */
 static void read_other_sibs(struct cell *c, uint64_t frame_start, struct esp_sdr_rx_burst *b)
 {
+	/* Nothing left to learn: both priorities are already known. */
+	if (c->lte_prio_set && c->legacy_prio_set) return;
 	const unsigned window = c->si.si_window_ms ? c->si.si_window_ms : 1; /* ms -> try each subframe in it */
 	const unsigned n = c->si.n_sched ? c->si.n_sched : 1;
+	/* Which SIBs the schedule promises: the sweep can stop as soon as all of them were decoded. */
+	uint64_t want = 0;
 	for (unsigned k = 0; k < n && k < 32; k++) {
 		const uint64_t mask = c->si.sched_mask[k] ? c->si.sched_mask[k] : (k == 0 ? c->si.sib_schedule_mask : 0);
-		if (!mask) continue;
+		want |= mask & ((1ULL << 3) | (1ULL << 5) | (1ULL << 6) | (1ULL << 7));
+	}
+	if (!want) return;
+	uint64_t seen = 0;
+	unsigned attempts = 0;
+	for (unsigned k = 0; k < n && k < 32 && attempts < SI_SWEEP_MAX; k++) {
+		const uint64_t mask = c->si.sched_mask[k] ? c->si.sched_mask[k] : (k == 0 ? c->si.sib_schedule_mask : 0);
+		if (!mask || !(mask & (want & ~seen))) continue;
 		const unsigned period = esp_sdr_si_period_ms(c->si.sched_period_frames[k]
 								? c->si.sched_period_frames[k]
 								: c->si.si_period_frames);
 		if (!period) continue; /* si-Periodicity 7: no sweep (next_sf divides by the period) */
 		const unsigned slot = esp_sdr_si_slot_ms(k, window); /* the message's start in the SI period */
-		for (unsigned i = 0; i < window; i++) {
-			const unsigned sf = (slot + i) % period;
+		/* Anchor the window on the SFN of the frame we are in (TS 36.331 5.2.1.2, the window for entry k
+		 * starts at SFN floor(k*w/10), subframe k*w mod 10). */
+		const unsigned phase = esp_sdr_si_slot_phase(c->sfn, period / 10U, slot);
+		for (unsigned i = 0; i < window && attempts < SI_SWEEP_MAX; i++) {
+			const unsigned sf = (phase + i) % period;
 			if (sf % 20 == 5) continue; /* SF5 of an even frame carries SIB1 */
+			attempts++;
 			int start;
 			if (capture_sf(next_sf(frame_start, period, sf), b, &start) != 0) continue;
 			uint8_t payload[ESP_SDR_SI_MAX_BYTES];
@@ -240,7 +256,8 @@ static void read_other_sibs(struct cell *c, uint64_t frame_start, struct esp_sdr
 								(int)(sf % 10), payload, sizeof(payload));
 			if (len <= 0) continue;
 			struct esp_sdr_si_priority si = {0};
-			(void)esp_sdr_si_scan(payload, (size_t)len, &si);
+			if (esp_sdr_si_scan(payload, (size_t)len, &si) != 0) continue;
+			seen |= si.seen_mask;
 			if (si.lte_set) {
 				c->lte_prio = si.lte;
 				c->lte_prio_set = true;
@@ -249,6 +266,7 @@ static void read_other_sibs(struct cell *c, uint64_t frame_start, struct esp_sdr
 				c->legacy_prio = si.legacy;
 				c->legacy_prio_set = true;
 			}
+			if (!(want & ~seen)) return; /* all scheduled priority SIBs read: done */
 		}
 	}
 }
