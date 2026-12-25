@@ -290,8 +290,9 @@ enum scan_details_reason scan_mib_accept(int nprb, int ports, enum cs_layout lay
 	if (layout == CS_TDD_NORMAL || layout == CS_TDD_EXT) return SCAN_DETAILS_TDD;
 	if (layout == CS_FDD_EXT) return SCAN_DETAILS_EXT_CP;
 	if (nprb <= 0) return SCAN_DETAILS_NO_MIB;
-	if (nprb != 50) return SCAN_DETAILS_WIDTH;
-	if (ports != 2) return SCAN_DETAILS_PORTS;
+	/* 10 MHz (50 PRB) any 2/4 ports; 15/20 MHz (75/100 PRB) any 2/4 ports (needs PSRAM, checked by the caller). */
+	if (nprb != 50 && nprb != 75 && nprb != 100) return SCAN_DETAILS_WIDTH;
+	if (ports == 1) return SCAN_DETAILS_PORTS;
 	return SCAN_DETAILS_OK;
 }
 
@@ -301,8 +302,8 @@ const char *scan_details_text(enum scan_details_reason r)
 	case SCAN_DETAILS_TDD: return "TDD: not supported";
 	case SCAN_DETAILS_EXT_CP: return "extended CP: not supported";
 	case SCAN_DETAILS_NO_MIB: return "no MIB (weak?)";
-	case SCAN_DETAILS_WIDTH: return "details: 10 MHz cells only for now";
-	case SCAN_DETAILS_PORTS: return "details: 2-port cells only for now";
+	case SCAN_DETAILS_WIDTH: return "details: 10, 15 and 20 MHz cells only for now";
+	case SCAN_DETAILS_PORTS: return "details: 2- and 4-port cells only for now";
 	case SCAN_DETAILS_OK: return "no SIB1 (weak?)";
 	}
 	return "no SIB1 (weak?)";

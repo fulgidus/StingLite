@@ -1,4 +1,4 @@
-/* Foreign UE DL chain (components/lte_ue/s3_lte_dl.c, s3_lte_foreign_dl_mac): MAC demux -> CCCH
+/* Foreign UE DL chain (components/modem/lte_ue/s3_lte_dl.c, s3_lte_foreign_dl_mac): MAC demux -> CCCH
  * (RRC DL-CCCH, RRCConnectionSetup) or SRB1 -> RLC AM (free-running, first PDU sets VR(R)) -> PDCP ->
  * RRC DL-DCCH header. Host-side, no ESP-IDF and no radio.
  *
@@ -13,7 +13,7 @@
  * AMD PDU 10-bit SN 1, D/C=1, E=0: header 0x80 0x01; PDCP SRB header 0x00 (SN 0).
  *
  * Build and run (from the repo root, no ESP-IDF and no radio):
- *   cc -std=c11 -O0 -Wall -Wextra -I components/lte_ue tests/foreign_dl_test.c components/lte_ue/s3_lte_dl.c \
+ *   cc -std=c11 -O0 -Wall -Wextra -I components/modem/lte_ue tests/foreign_dl_test.c components/modem/lte_ue/s3_lte_dl.c \
  *      -o /tmp/foreign_dl_test && /tmp/foreign_dl_test
  */
 #include <stdbool.h>

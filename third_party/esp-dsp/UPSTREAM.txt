@@ -1,5 +1,5 @@
 Upstream: https://github.com/espressif/esp-dsp
 Commit: 3c8ac0fdfec83740b783e200862c8d0c056de0ad (v1.8.2-1); licence Apache-2.0 (LICENSE)
-Files: the two ESP32-S3 FFT kernels components/lte_phy calls (modules/fft/float/dsps_fft4r_fc32_aes3_.S,
+Files: the two ESP32-S3 FFT kernels components/common/lte_phy calls (modules/fft/float/dsps_fft4r_fc32_aes3_.S,
 modules/fft/fixed/dsps_fft2r_sc16_aes3.S) and the three headers they include, copied byte-identical with
 their upstream paths on 2026-12-09. Built with CONFIG_DSP_OPTIMIZED=1. Do not edit; re-copy from a new pin.

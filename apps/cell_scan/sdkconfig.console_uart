@@ -1,0 +1,5 @@
+# The console on UART0 (GPIO43 TX, GPIO44 RX, 115200 baud), for boards whose USB port is a USB-UART bridge (CH343,
+# CP2102) and not the S3's native USB. Used with idf.py -D CONSOLE_UART=1 (CMakeLists.txt).
+CONFIG_ESP_CONSOLE_UART_DEFAULT=y
+# CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG is not set
+CONFIG_ESP_CONSOLE_SECONDARY_NONE=y

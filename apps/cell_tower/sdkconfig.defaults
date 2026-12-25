@@ -1,0 +1,14 @@
+# cell_tower: on top of components/modem/lte_netif/sdkconfig.lte.
+# one factory image filling the flash (partitions.csv)
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+# flash: dio (sdkconfig.lte sets qio): works on any WROOM module
+CONFIG_ESPTOOLPY_FLASHMODE_DIO=y
+# CONFIG_ESPTOOLPY_FLASHMODE_QIO is not set
+# heap for the M4 receive path: 16 KB caches (the tower's hot loops are small: IRAM or PIE kernels), and the
+# heap/FreeRTOS/ringbuffer code in flash (none of it runs while a burst is timed)
+CONFIG_ESP32S3_INSTRUCTION_CACHE_16KB=y
+CONFIG_ESP32S3_DATA_CACHE_16KB=y
+CONFIG_HEAP_PLACE_FUNCTION_INTO_FLASH=y
+CONFIG_FREERTOS_PLACE_FUNCTIONS_INTO_FLASH=y
+CONFIG_RINGBUF_PLACE_FUNCTIONS_INTO_FLASH=y

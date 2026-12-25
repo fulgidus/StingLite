@@ -6,6 +6,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include <esp_sdr/esp_sdr_rx.h>
+
 #include "cell_search.h"
 
 struct sib1_info {
@@ -20,11 +22,13 @@ struct sib1_info {
 	int tdd_sa, tdd_ssp;
 	/* one bit per sib-Type announced in SIB1's schedulingInfoList (sib-Type value, 3 SIB3 ... 7 SIB7) */
 	uint64_t sib_schedule_mask;
-	unsigned n_sched;		/* number of schedulingInfoList entries (SI messages) */
-	unsigned sched_period_frames[32]; /* si-Periodicity of each entry, radio frames (0: unset) */
-	uint64_t sched_mask[32];	/* SIBs announced by each entry (bit = SIB number) */
 	unsigned si_period_frames;	/* first schedulingInfoList si-Periodicity, in radio frames */
 	unsigned si_window_ms;		/* si-WindowLength, ms */
+	/* Per schedulingInfoList entry (SI message): its own si-Periodicity (frames, 0: unsupported) and the
+	 * SIBs it announces. A cell can put SIB5 in a later entry with a longer period and its own slot. */
+	unsigned n_sched;		/* number of entries, 1..32 */
+	unsigned sched_period_frames[32];
+	uint64_t sched_mask[32];
 };
 int sib1_cell(const uint8_t *b, int size, struct sib1_info *out);
 
@@ -39,6 +43,7 @@ struct cell {
 	bool xtal_ok;		/* ppb from the CRS sync (precise), not only the PSS */
 	bool weak;		/* a weak SSS: kept only with a MIB */
 	bool sib1;
+	bool sib1_no_mem; /* 15/20 MHz: no memory for the decoder (no PSRAM) */
 	struct sib1_info si;
 	/* cellReselectionPriority from the broadcast SIBs (36.331): highest LTE neighbour/serving priority and
 	 * highest legacy 3G/2G neighbour priority, set only when the corresponding SIB decoded. */
@@ -66,16 +71,26 @@ struct cell {
  * is a few hundred bytes; the 10 MHz buffer of 128 was only growing with schedulingInfoList). */
 #define SCAN_SIB1_MAX_BYTES 320
 #define SCAN_XTAL_MAX_PPB 25000 /* boards are about 10 ppm off; beyond 25 the raster point may be the wrong one */
-/* Scan [lo, hi] kHz ranges on the 100 kHz raster; the cells (by frequency) into out, their count. The PSS search
+/* Scan [lo, hi] kHz ranges in steps of step kHz (100: the whole raster); the cells (by frequency) into out, their count. The PSS search
  * spans +-shifts x 4.9 kHz (CS_SHIFTS_WIDE: an unknown crystal) and narrows once a MIB gives the crystal. */
-int scan_run(const int32_t (*ranges)[2], int nranges, int shifts, struct cell *out, int max);
+int scan_run(const int32_t (*ranges)[2], int nranges, int step, int shifts, struct cell *out, int max);
 /* Signal meter: a line per PSS round (about a second) for cell pci (-1: the strongest) at khz until a key comes. */
 void scan_lock(int32_t khz, int pci, int shifts);
 /* Synthetic cells through the search on the chip: wrong ones, time per burst. */
 void scan_selftest(void);
 /* Non-zero: the scan prints each burst (power, PSS per root), each SSS verdict and each MIB try (`diag`). */
 extern int scan_diag;
-int scan_init(void);
+/* Memory and the PHY worker. mem: SCAN_FLOATS of the caller's, aligned to 8 bytes, or NULL (the heap). 0 or -errno. */
+#define SCAN_FLOATS (2 * CS_PSS_FLOATS + 4 * 1024)
+int scan_init(float *mem);
+/* pss_init()'s w (CS_PSS_FLOATS) and 4 * 1024 floats: free between scans. */
+extern float *scan_work[2];
+int scan_tune(int32_t khz);
+/* A burst at the first at + k * period_ms at least 2 ms ahead, on a clock that runs ppb high; *t0: its start (cycles).
+ * 0 or -errno. */
+int scan_capture(enum esp_sdr_rate rate, uint64_t at, uint32_t period_ms, int32_t ppb, struct esp_sdr_rx_burst *b, uint64_t *t0);
+/* The 5G NR cells of a band (0: every band in reach) or at khz (0: the band): SSB, PCI, MIB; printed. */
+void nr_scan(int band, int32_t khz, bool xtal_known);
 /* The band of a downlink frequency (the common one when bands overlap), 0 if none. */
 int scan_band(int32_t khz);
 

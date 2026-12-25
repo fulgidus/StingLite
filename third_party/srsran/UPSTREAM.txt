@@ -1,5 +1,5 @@
 Upstream: https://github.com/srsran/srsRAN_4G
 Commit: cc8f48a78464c4f1ac70201073279296caa827fd; licence AGPL-3.0 (LICENSE)
-Files: the 22 headers of lib/include/srsran/ that components/lte_phy includes (closure checked with gcc -MM),
+Files: the 22 headers of lib/include/srsran/ that components/common/lte_phy includes (closure checked with gcc -MM),
 copied byte-identical to include/srsran/ on 2026-12-09 (the checkout's patches touch only .c files, not these
 headers). Do not edit; re-copy from a new pin instead.

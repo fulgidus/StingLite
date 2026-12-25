@@ -25,21 +25,25 @@ struct pss_hit {
 	int best;
 };
 
-/* PSS subcarrier n (0..61): offset from the carrier (Hz) and value; the decimator's response at f. */
+/* PSS subcarrier n (0..61): offset from the carrier (Hz) and value; the decimator's (CIC2 / d) response at f. */
 float cs_tone_hz(int n);
 void cs_pss_value(int nid2, int n, float *re, float *im);
-float cs_cic(float f);
+float cs_cic_by(float f, int d);
+#define cs_cic(f) cs_cic_by(f, CS_DEC)
 
-int pss_init(void);	/* 0, -1 (memory) */
-void pss_free(void);
+#define CS_PSS_FLOATS 6144	/* two blocks of 24 KB, aligned to 8 bytes: the references' spectra (p) and work (w) */
+void pss_init(float *p, float *w);
+void pss_refs(bool nr);	/* the references: LTE's (pss_init) or 5G NR's */
 /* Raw receive words (I bits 19:10, Q 9:0) from sample phase: mean removed, CIC2 / 16; complex (re, im) pairs. */
 int cs_decimate_by(const uint32_t *words, int n, int d, int phase, float *out); /* CIC2 / d */
 #define cs_decimate(words, n, phase, out) cs_decimate_by(words, n, CS_DEC, phase, out)
 /* The best PSS metric of root nid2 at offset cfo_hz over all positions of x (1 MS/s). */
 float cs_pss_peak(const float *x, int n, int nid2, float cfo_hz);
-/* Every lag of n (<= 1024) samples, all roots, offsets up to +-shifts x 4.88 kHz (CS_SHIFTS_WIDE: +-53.7 kHz). */
+/* Every lag of n (<= 1024) samples, all roots, offsets up to +-shifts x 4.88 kHz (CS_SHIFTS_WIDE: +-53.7 kHz);
+ * _at: offsets center + s x step in FFT bins. */
 #define CS_SHIFTS_WIDE 11
-void pss_search(const float *x, int n, int shifts, struct pss_hit *hit);
+void pss_search_at(const float *x, int n, int center, int step, int shifts, struct pss_hit *hit);
+#define pss_search(x, n, shifts, hit) pss_search_at(x, n, 0, 5, shifts, hit)
 /* The candidate at pos +-2 and its offset to tens of Hz (metric 0: out of the burst). */
 void pss_refine(const float *x, int n, struct pss_cand *c);
 
@@ -68,6 +72,24 @@ struct cs_ident {
 };
 int cs_identify(const float *x0, int n0, const float *x1, int n1, const struct pss_cand *cands,
 		struct cs_ident *out);
+
+/* 5G NR (nr.c), in units of 15 kHz subcarriers: with 30 kHz ones (u = 2) half the decimation, every offset x 2. */
+#define NR_DEC 6
+#define NR_FS (CS_RAW_HZ / NR_DEC)
+#define NR_PSS_LEN 177
+struct nr_cell {
+	int pci, ssb, sfn;	/* ssb: the block's index (beam) */
+	int kssb, scs, coreset0, ss0;	/* the MIB; scs: of SIB1 (kHz); kssb >= 24: no SIB1 here */
+	bool barred, mib;	/* mib: the PBCH's CRC agrees (else only pci and sss count) */
+	float sss, cfo_hz, signal_db, snr_db;	/* cfo_hz: SSB centre - expected */
+};
+void nr_mseq(int8_t x[127], int tap, unsigned init);	/* x(i + 7) = x(i + tap) + x(i), as +-1 */
+int nr_pss_value(int nid2, int n);	/* +-1, on tone n - 64 from the SSB's centre */
+/* Raw words from sample from, moved by -hz, mean removed, CIC2 / d: up to max complex samples; their count. */
+int nr_mix(const uint32_t *words, int n, int from, int d, float hz, float *out, int max);
+/* The SSB hz off the LO whose PSS (root nid2) starts near raw sample at (+-2500 / u): offset and time refined, SSS, PBCH.
+ * mem: scan_work (all used). 0: no SSS; 1: SSS; 2: MIB. */
+int nr_ssb(const uint32_t *words, int n, int at, int nid2, float hz, int u, float *mem[2], struct nr_cell *out);
 
 /* Test bursts (16 MS/s words): PSS and SSS of cell pci (frame half sf 0/5, FDD normal CP) with the PSS's useful
  * part at sample at, offset cfo_hz, amplitude amp, complex white noise of rms noise per component. */

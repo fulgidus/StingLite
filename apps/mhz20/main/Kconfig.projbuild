@@ -8,6 +8,13 @@ menu "mhz20"
             cell you are authorized to use and permission to transmit on its band. With no,
             `a20 attach` refuses and nothing is ever sent (as CONFIG_LTE_NETIF_ALLOW_TX for lte_netif).
 
+    config MHZ20_JOIN_KHZ
+        string "Cells the attach may join without being named (downlink kHz, comma separated)"
+        default ""
+        help
+            `a20 attach` without dl_mhz finds cells by itself; it joins only those listed here (the lab cells
+            you may use). Empty: it joins none of them and prints each, to be given to the command as dl_mhz.
+
     config MHZ20_XTAL_PPB
         int "Board: crystal correction at the start (parts per billion, 0: auto)"
         default 0

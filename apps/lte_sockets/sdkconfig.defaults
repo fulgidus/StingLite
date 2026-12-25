@@ -1,4 +1,4 @@
-# lte_sockets: this app's own settings, on top of components/lte_netif/sdkconfig.lte.
+# lte_sockets: this app's own settings, on top of components/modem/lte_netif/sdkconfig.lte.
 # one factory image that fills the flash (partitions.csv, as the lab firmware)
 CONFIG_PARTITION_TABLE_CUSTOM=y
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"

@@ -1,0 +1,49 @@
+# Checks every pull request (and main): the four apps build with ESP-IDF 6.1.1, and the host tests pass.
+# cell_scan's build also runs no_tx.cmake, so a receive-only scanner that links transmit code fails here.
+# No lab builds, nothing from private/, no secrets: read-only.
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: espressif/idf:v6.1.1
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [cell_scan, lte_sockets, mhz20, cell_tower]
+    steps:
+      - uses: actions/checkout@v4
+      - name: "Build apps/${{ matrix.app }} (esp32s3)"
+        shell: bash
+        run: |
+          . "$IDF_PATH/export.sh"
+          cd "apps/${{ matrix.app }}"
+          idf.py -B build set-target esp32s3
+          idf.py -B build build
+  host-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: "cell_scan: candidate priority (scan_keep)"
+        working-directory: apps/cell_scan
+        run: |
+          cc -std=c11 -Wall -Wextra -Imain -I../../components/common/esp_sdr/include tests/candidates_test.c -o "$RUNNER_TEMP/candidates"
+          "$RUNNER_TEMP/candidates"
+      - name: "lte_phy: any-cell PDCCH REG tables vs srsRAN (cell_regs)"
+        run: |
+          mkdir -p "$RUNNER_TEMP/sdk" && : > "$RUNNER_TEMP/sdk/sdkconfig.h"
+          cc -std=c11 -Wall -Wextra -Icomponents/common/lte_phy -Icomponents/common/lte_phy/include -I"$RUNNER_TEMP/sdk" \
+            scripts/test_cell_regs.c components/common/lte_phy/cell_regs.c -o "$RUNNER_TEMP/cell_regs"
+          "$RUNNER_TEMP/cell_regs"
+      - name: "lte20: PDSCH resource elements on odd PRB grids"
+        run: |
+          cc -std=c11 -Wall -Wextra -Icomponents/modem/lte20 scripts/test_lte20_grid.c -o "$RUNNER_TEMP/lte20_grid"
+          "$RUNNER_TEMP/lte20_grid"

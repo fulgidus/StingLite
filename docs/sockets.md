@@ -1,6 +1,6 @@
 # Sockets over LTE
 
-`components/lte_netif` makes the LTE link a normal ESP-IDF network interface. Bring it up almost like Wi-Fi,
+`components/modem/lte_netif` makes the LTE link a normal ESP-IDF network interface. Bring it up almost like Wi-Fi,
 wait for the "got IP" event, then use ordinary sockets: `getaddrinfo`, `socket`, `sendto`, `recvfrom`,
 `connect`, `send`, `recv`. 10 MHz cell only. Lab use only (see the [README](../README.md)).
 
@@ -29,13 +29,13 @@ Once per project:
 
 1. **Project settings.** The radio needs a 240 MHz CPU, a 1000 Hz tick, both cores, lwIP on core 0 and a few
    more options, all in one file. In your project's `CMakeLists.txt`, before `project.cmake`:
-   `set(SDKCONFIG_DEFAULTS "<repo>/components/lte_netif/sdkconfig.lte" "sdkconfig.defaults")`.
+   `set(SDKCONFIG_DEFAULTS "<repo>/components/modem/lte_netif/sdkconfig.lte" "sdkconfig.defaults")`.
    The five that matter most are checked: a wrong one stops the build with a message that names it.
    The app partition must be 1.5 MB or more.
 2. **Permission to transmit.** In `menuconfig` → "Component config" → "LTE network interface", tick "The radio may transmit" only in
    an authorized, cabled lab. Without it `lte_netif_start` returns `ESP_ERR_NOT_ALLOWED` and nothing is sent.
 3. **Components.** `REQUIRES lte_netif esp_netif esp_event lwip` in `main/CMakeLists.txt`, and the repo's
-   `components/` folder in `EXTRA_COMPONENT_DIRS`.
+   `components/common` and `components/modem` folders in `EXTRA_COMPONENT_DIRS`.
 
 The full example is `apps/lte_sockets`.
 
@@ -54,7 +54,7 @@ The full example is `apps/lte_sockets`.
 
 ## The calls
 
-All in `components/lte_netif/include/lte_netif.h`; all may be called from any task, but `lte_netif_start` and `lte_netif_set_sim*` not from an
+All in `components/modem/lte_netif/include/lte_netif.h`; all may be called from any task, but `lte_netif_start` and `lte_netif_set_sim*` not from an
 event handler.
 
 | Call | What it does | Errors |
@@ -96,10 +96,10 @@ after the next "got IP".
 
 | Topic | Limit |
 |---|---|
-| Cell | One: the 10 MHz cell the build is made for ([your cell](getting-started.md#your-cell)). Others are refused ("this tower type is not supported"). |
+| Cell | A 10 MHz cell on the build's frequency ([your cell](getting-started.md#your-cell)). Other frequencies are refused ("this tower type is not supported"). |
 | Packet size | MTU 80 bytes: keep UDP payloads to 52 bytes. lwIP cuts TCP data into 40-byte pieces. |
 | Speed | A small packet takes 0.4 to 2 s to go up. |
-| Link life | About 60 s or 20 uplink packets, then a new sign-in (the address usually stays the same, don't rely on it). |
+| Link life | Until the cell lets go or a packet is lost for good, then a new sign-in (the address usually stays the same, don't rely on it). |
 | Reliability | Expect lost packets: retry UDP; TCP retries by itself while the link lasts. |
 | IP | IPv4 only. |
 | CPU | The radio task owns core 1 during a sign-in and a link; run your tasks on core 0. |

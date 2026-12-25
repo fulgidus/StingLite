@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ESP32-S3 LTE cell scanner: flash from the browser</title>
-<script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
+<script type="module" src="https://unpkg.com/esp-web-tools@10.5.2/dist/web/install-button.js?module"></script>
 <style>
 body { font-family: system-ui, sans-serif; max-width: 42em; margin: 2em auto; padding: 0 1em; line-height: 1.5; }
 code, pre { background: #f2f2f2; padding: 0 .3em; }
@@ -19,13 +19,21 @@ measures the board's crystal. No SIM, no lab. The firmware contains no transmit 
 <ol>
 <li>Use Chrome or Edge on a computer. Plug the board into its native USB port (often marked "USB").</li>
 <li>Press the button and pick the board's port.</li>
-<li>Then press "Logs &amp; console" (or open any serial terminal) and type <code>scan</code> at the <code>lte&gt;</code> prompt.</li>
+<li>Then press "Logs &amp; console" (or open any serial terminal) and type <code>scan</code> at the <code>lte&gt;</code> prompt
+(<code>nr</code> looks for 5G cells; new, little tested).</li>
 </ol>
 <esp-web-install-button manifest="manifest.json">
   <span slot="unsupported">This browser cannot flash boards: use Chrome or Edge on a computer.</span>
   <span slot="not-allowed">Flashing needs a secure page (https).</span>
 </esp-web-install-button>
+<p>Firmware: <b id="version">latest main</b>, built automatically from the project's main branch.</p>
+<script type="module">
+const m = await (await fetch("manifest.json", { cache: "no-store" })).json();
+document.getElementById("version").textContent = m.version;
+</script>
 <p>When it asks whether to erase the device, leave the box unticked: the crystal value measured earlier then stays.</p>
+<p>Board with only a USB-UART port (a CH343 or CP2102 chip, no native USB)? It flashes fine, but this build has
+its prompt on the native USB: build it yourself with <code>idf.py -D CONSOLE_UART=1 set-target esp32s3</code> (README).</p>
 <p class="note">🔒 A scan tells where you are (cell identity, area code and operator). Hide them before you post one.</p>
 <p>Source, docs and the firmware for a lab: the project's repository (README). Licence AGPL-3.0.</p>
 </body>

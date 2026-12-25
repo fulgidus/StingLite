@@ -4,6 +4,7 @@
 #define MHZ20_CONSOLE_H_
 
 #include <stdarg.h>
+#include <stdint.h>
 
 #include "lab_shell.h"
 
@@ -19,7 +20,16 @@ extern const char mhz20_build_stamp[];
 /* The console's commands (lab_shell_run). */
 extern const struct lab_shell mhz20_shell;
 
-/* attach20.c: n attach attempts on the 20 MHz cell; gain: the TX gain step; window_ms: one attempt's time. */
-void a20_attach(unsigned attempts, int gain, unsigned window_ms);
+/* attach20.c, on the downlink LTE20_DL_MHZ: n attach attempts on the 20 MHz cell; gain: the TX gain step; window_ms:
+ * one attempt's time; queries: DNS queries one after another on the bearer (0 stops at the bearer, 1 normally, more
+ * a link test); the funnel line ends with the queries sent since boot. Returns the bearers. */
+unsigned a20_attach(unsigned attempts, int gain, unsigned window_ms, unsigned queries);
+/* The cell the command names (kHz, 0 none): a20_attach joins only that one and the lab build's MHZ20_JOIN_KHZ. */
+void a20_allow(int32_t khz);
+/* find20.c: the downlink for the next commands. */
+void a20_carrier(int32_t khz);
+/* a20_attach on the cell at dl_khz; 0: on the last good cell, then on the 20 MHz cells of a scan (the strongest first)
+ * until one gives a bearer. */
+void a20_join(int32_t dl_khz, unsigned attempts, int gain, unsigned window_ms, unsigned queries);
 
 #endif /* MHZ20_CONSOLE_H_ */

@@ -1,0 +1,33 @@
+# Sends a Telegram message to the maintainer for each new PR (telegram.yml does issues, comments and reviews).
+# pull_request_target, because a fork's pull_request run gets no secrets. GitHub blocks that event on public repos by
+# default: Settings > Actions > Policies must allow it for this file. It holds secrets, so it must never check out or
+# run anything from the PR, and PR text only goes through env vars into jq, never into the shell.
+name: telegram-prs
+on:
+  pull_request_target:
+    types: [opened]
+permissions: {}
+jobs:
+  notify:
+    # Skip the maintainer's own PRs and bots.
+    if: github.event.sender.login != github.repository_owner && github.event.sender.type != 'Bot'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Send
+        env:
+          TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          CHAT: ${{ secrets.TELEGRAM_CHAT_ID }}
+          WHO: ${{ github.event.sender.login }}
+          NUM: ${{ github.event.pull_request.number }}
+          TITLE: ${{ github.event.pull_request.title }}
+          BODY: ${{ github.event.pull_request.body }}
+          LINK: ${{ github.event.pull_request.html_url }}
+        run: |
+          set -euo pipefail
+          if [ -z "$TOKEN" ] || [ -z "$CHAT" ]; then echo "Telegram secrets not set, skipping"; exit 0; fi
+          jq -n --arg c "$CHAT" --arg h "🔀 PR #$NUM by $WHO" --arg t "$TITLE" --arg b "$BODY" --arg l "$LINK" '
+            [$h, $t, ($b | gsub("\r"; "") | if length > 400 then .[0:400] + "…" else . end), $l]
+            | {chat_id: $c, text: (map(select(length > 0)) | join("\n\n")), disable_web_page_preview: true}' |
+            curl -sS --fail-with-body -o /dev/null -H 'Content-Type: application/json' -d @- \
+              "https://api.telegram.org/bot$TOKEN/sendMessage"

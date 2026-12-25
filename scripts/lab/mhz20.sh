@@ -8,16 +8,16 @@
 #   collect [attempts=24] [dir]   attach attempts on the 20 MHz cell (cabled lab link only) in blocks: SIM profile loaded
 #           if the board has none, logs in dir (default .build/runs/mhz20/collect_<time>), the summed funnel and the
 #           heap printed. Takes the board lock itself (not with BOARD_LOCK_HELD=1). The image must be flashed before.
-#           WINDOW: the attempt window in ms (10000).
-#   run     under the board lock: flash, collect N (8) attempts, flash the goal-1 image (.build/lte_test_goal1) back.
+#           WINDOW: the attempt window in ms (10000). DL_MHZ: the cell's downlink (default: the board looks for it).
+#   run     under the board lock: flash, collect N (8) attempts, flash the image RESTORE (default .build/lte_test_goal1, as fly.sh) back.
 #   verdict <dir>...   the 20 MHz goal (>= 90 % of >= 100 bearers get a DNS reply) over collect dirs.
 set -u
 LAB=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd); ROOT=$(cd "$LAB/../.." && pwd)
 B=${MHZ20_BUILD_DIR:-$ROOT/.build/mhz20}
 die() { echo "mhz20.sh: STOP: $*"; exit 1; }
-# Only an image of the lab cell flies (not the example cell): built by `build` (MHZ20_LAB=1).
-lab_image() { grep -qx 'CONFIG_LTE_CELL_DIR="private/lab_cell"' "$B/sdkconfig" 2>/dev/null ||
-	die "$B is not built for the lab cell (no CONFIG_LTE_CELL_DIR=\"private/lab_cell\" in its sdkconfig)"; }
+# Only an image that may transmit flies: built by `build` (MHZ20_LAB=1).
+lab_image() { grep -qx 'CONFIG_MHZ20_ALLOW_TX=y' "$B/sdkconfig" 2>/dev/null ||
+	die "$B is not a lab build (no CONFIG_MHZ20_ALLOW_TX=y in its sdkconfig)"; }
 case "${1:-}" in
 build)
 	MHZ20_LAB=1 bash "$LAB/build.sh" "$ROOT" mhz20 "$B" > /dev/null || die "build failed (see $B.ninja.log)"
@@ -35,7 +35,7 @@ collect)
 		if shell "softsim status" | grep -q "SoftSIM profile empty"; then
 			(cd "$ROOT" && .venv/bin/python -I "$LAB/board.py" sim private/sim/profile.txt > /dev/null 2>&1) || die "SIM load failed"
 		fi
-		shell "a20 attach $((n - done < per ? n - done : per)) 4 $w i-am-cabled" >> "$out/attach.log"
+		shell "a20 attach $((n - done < per ? n - done : per)) 4 $w ${DL_MHZ:-} i-am-cabled" >> "$out/attach.log"
 	done
 	shell heap | grep -a "int_free" | tee "$out/heap.txt"
 	grep -a "a20: attempt" "$out/attach.log" | grep -ao "stage=[a-z_0-9]*" | sort | uniq -c
@@ -47,7 +47,7 @@ run)
 	exec 9> /tmp/lte_board.lock; flock 9
 	bash "$LAB/flash.sh" "$B" > /tmp/m20_flash.log 2>&1; echo "flash rc $?"
 	BOARD_LOCK_HELD=1 bash "$LAB/mhz20.sh" collect "${N:-8}" "$B"_collect_$(date +%H%M%S) 2>&1 | tail -15
-	bash "$LAB/flash.sh" .build/lte_test_goal1 > /tmp/m20_restore.log 2>&1; sleep 5
+	bash "$LAB/flash.sh" "${RESTORE:-.build/lte_test_goal1}" > /tmp/m20_restore.log 2>&1; sleep 5
 	echo "restored: $(.venv/bin/python -I "$LAB/board.py" cmd version | grep -o '^[0-9a-f]\{12\}')"
 	;;
 verdict)

@@ -1,12 +1,23 @@
-# Builds the receive-only cell scanner (apps/cell_scan) and attaches it to a GitHub release. Only the scanner:
-# no lab builds, nothing from private/. Runs by hand (Actions tab) or on a tag v*.
+# Builds the receive-only cell scanner (apps/cell_scan). Every change of it on main goes to the browser flasher (GitHub
+# Pages); a tag v* makes a GitHub release. Only the scanner: no lab builds, nothing from private/. Also by hand (Actions
+# tab). A failed build (no_tx.cmake: transmit code in the image) publishes nothing.
 name: release cell_scan
 on:
   workflow_dispatch:
   push:
+    branches: [main]
     tags: ["v*"]
+    paths: # for main; tags always run
+      - "apps/cell_scan/**"
+      - "apps/lab_shell.*"
+      - "components/**"
+      - "third_party/**"
+      - "docs/flash/**"
+      - ".github/workflows/release.yml"
 permissions:
   contents: write
+concurrency:
+  group: release-${{ github.ref }}
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -29,7 +40,8 @@ jobs:
           (cd $b && python -m esptool --chip esp32s3 merge-bin -o ../../../out/cell_scan-merged.bin @flash_args)
           cp $b/bootloader/bootloader.bin $b/partition_table/partition-table.bin $b/cell_scan.bin out/
           cp docs/flash/index.html docs/flash/manifest.json out/
-          sed -i "s/\"version\": \"dev\"/\"version\": \"${GITHUB_REF_NAME}\"/" out/manifest.json
+          version="${GITHUB_REF_NAME} $(date -u +%F) ${GITHUB_SHA::7}"
+          sed -i "s|\"version\": \"dev\"|\"version\": \"$version\"|" out/manifest.json
           (cd out && sha256sum *.bin > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
@@ -50,10 +62,10 @@ jobs:
             One file: `esptool.py --chip esp32s3 write_flash 0x0 cell_scan-merged.bin` (this also clears the stored
             crystal value; the next scan measures it again). Or the three parts at 0x0, 0x8000 and 0x10000.
   # The browser flasher (docs/flash with the images) on GitHub Pages: only when the owner has enabled Pages and set
-  # the repository variable FLASH_PAGES to true.
+  # the repository variable FLASH_PAGES to true. From main only (the github-pages environment's rule).
   pages:
     needs: build
-    if: vars.FLASH_PAGES == 'true'
+    if: vars.FLASH_PAGES == 'true' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       pages: write

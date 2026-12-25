@@ -7,8 +7,8 @@
  *
  * Build and run (from the repo root, no ESP-IDF and no radio):
  *   gcc -std=c11 -O0 -Wall -Wextra -fno-strict-aliasing -I tests \
- *       -I components/lte_phy/include -I components/lte_phy \
- *       tests/sib_golden_test.c components/lte_phy/system_info.c -o /tmp/sib_golden
+ *       -I components/common/lte_phy/include -I components/common/lte_phy \
+ *       tests/sib_golden_test.c components/common/lte_phy/system_info.c -o /tmp/sib_golden
  *   /tmp/sib_golden
  */
 #include <errno.h>
@@ -73,7 +73,7 @@ int main(void)
 	/* The whole message: a real cell's entry 0 carries SIB2 + SIB3 in the same sib-TypeAndInfo list
 	 * (field capture, KuriGohan), so a reader that only looks at the first entry misses SIB3. */
 	{
-		static const char *hex = "00810200000000000000000f0000000000003f3f800400000000800411800000";
+		static const char *hex = "00810200000000000000000f0000000000003f3f8004000000008004118000";
 		uint8_t buf[256];
 		int n = hex_to_bytes(hex, buf, sizeof(buf));
 		struct esp_sdr_si_priority si = {0};
@@ -94,6 +94,34 @@ int main(void)
 		int rc = esp_sdr_si_scan(buf, (size_t)n, &si);
 		bool ok = rc == 0 && si.lte_set && si.lte == 6 && (si.seen_mask & (1ULL << 5));
 		printf("si_scan sib5   %s rc=%d lte=%d(%d) mask=%llx\n", ok ? "ok  " : "FAIL", rc,
+		       (int)si.lte_set, si.lte, (unsigned long long)si.seen_mask);
+		if (!ok) fail++;
+	}
+
+	/* SIB3 + SIB5 in one message: after SIB3's body the walker must land exactly on the SIB5 entry
+	 * (SIB3's optional-bitmap order and its extension bit; one bit off loses SIB5). Max LTE = 6. */
+	{
+		static const char *hex = "008400278ca3100e301817723000036000";
+		uint8_t buf[256];
+		int n = hex_to_bytes(hex, buf, sizeof(buf));
+		struct esp_sdr_si_priority si = {0};
+		int rc = esp_sdr_si_scan(buf, (size_t)n, &si);
+		bool ok = rc == 0 && si.lte_set && si.lte == 6 &&
+			  (si.seen_mask & ((1ULL << 3) | (1ULL << 5))) == ((1ULL << 3) | (1ULL << 5));
+		printf("si_scan sib3+sib5 %s rc=%d lte=%d(%d) mask=%llx\n", ok ? "ok  " : "FAIL", rc,
+		       (int)si.lte_set, si.lte, (unsigned long long)si.seen_mask);
+		if (!ok) fail++;
+	}
+	/* SIB2 with an mbsfn-SubframeConfigList then SIB3: the SIB2 walk must consume the MBSFN list. */
+	{
+		static const char *hex = "00808000000000000001e0000000000007e7f000800000008810100082300000";
+		uint8_t buf[256];
+		int n = hex_to_bytes(hex, buf, sizeof(buf));
+		struct esp_sdr_si_priority si = {0};
+		int rc = esp_sdr_si_scan(buf, (size_t)n, &si);
+		bool ok = rc == 0 && si.lte_set && si.lte == 4 &&
+			  (si.seen_mask & ((1ULL << 2) | (1ULL << 3))) == ((1ULL << 2) | (1ULL << 3));
+		printf("si_scan mbsfn  %s rc=%d lte=%d(%d) mask=%llx\n", ok ? "ok  " : "FAIL", rc,
 		       (int)si.lte_set, si.lte, (unsigned long long)si.seen_mask);
 		if (!ok) fail++;
 	}

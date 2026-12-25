@@ -1,4 +1,4 @@
-# mhz20: this app's own settings, on top of components/lte_netif/sdkconfig.lte.
+# mhz20: this app's own settings, on top of components/modem/lte_netif/sdkconfig.lte.
 # I-cache 16 KB (32 KB in sdkconfig.lte)
 CONFIG_ESP32S3_INSTRUCTION_CACHE_16KB=y
 # CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB is not set

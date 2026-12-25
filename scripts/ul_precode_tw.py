@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Writes components/lte_phy/ul_precode_tw.h: e^(-2 pi i k / M) for M = 12, 24, 36, 48, 60, 72, 96 (ul_precode.c).
+# Writes components/common/lte_phy/ul_precode_tw.h: e^(-2 pi i k / M) for M = 12, 24, 36, 48, 60, 72, 96 (ul_precode.c).
 import math, os
 ms = [12, 24, 36, 48, 60, 72, 96]
 lines = ['/* SPDX-License-Identifier: AGPL-3.0-or-later */',
@@ -19,4 +19,4 @@ for m in ms:
         a = -2 * math.pi * k / m; vals += ['%.9ef' % math.cos(a), '%.9ef' % math.sin(a)]
     for i in range(0, len(vals), 6): lines.append('\t' + ', '.join(vals[i:i + 6]) + ',')
 lines += ['};', '', '#endif', '']
-open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'components', 'lte_phy', 'ul_precode_tw.h'), 'w').write('\n'.join(lines))
+open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'components', 'common', 'lte_phy', 'ul_precode_tw.h'), 'w').write('\n'.join(lines))

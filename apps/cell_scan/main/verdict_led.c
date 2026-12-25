@@ -71,6 +71,9 @@ int verdict_led_plan(enum scan_cell_verdict vv, bool any_cell, enum verdict_hand
 #include "freertos/task.h"
 #include "soc/gpio_num.h"
 
+#ifndef CONFIG_VERDICT_LED_GPIO
+#define CONFIG_VERDICT_LED_GPIO -1 /* apps that do not carry the cell_scan Kconfig: no LED */
+#endif
 #define LED_GPIO CONFIG_VERDICT_LED_GPIO
 #if LED_GPIO >= 0
 

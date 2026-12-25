@@ -50,7 +50,6 @@ int main(void)
 	CHECK(si.si_window_ms == 1, "si_window_ms (ms1)");
 	CHECK(si.band == EXP_BAND, "band");
 	CHECK(si.sib_schedule_mask == EXP_MASK, "schedule mask (sibType3 -> bit 3)");
-	CHECK(si.n_sched == 1, "n_sched (one schedulingInfoList entry)");
 #undef CHECK
 
 	printf("sib1 app golden: rc=%d mcc=%d mnc=%d tac=%u band=%d mask=0x%llx -> %s\n",

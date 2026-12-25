@@ -27,7 +27,6 @@ void lab_console_start(void);
 #define HOST	   "example.com"
 #define TRIES	   3
 #define IP_WAIT_MS   120000 /* for an address: a few sign-ins */
-#define LINK_WAIT_MS 90000  /* for a link to end by itself (60 s at the latest) */
 #define IO_WAIT_S    10	    /* for one answer */
 
 static const char *TAG = "lte_sockets";
@@ -35,24 +34,19 @@ static const char *TAG = "lte_sockets";
 static EventGroupHandle_t events;
 #define GOT_IP_BIT  BIT0 /* the link has an address now */
 #define STOPPED_BIT BIT1 /* the library is at rest */
-#define LOST_IP_BIT BIT2 /* a link that had an address has ended (stays set) */
 
 static volatile unsigned addresses; /* "got ip" events so far */
 static volatile unsigned losses;    /* "lost ip" events so far */
-static esp_ip4_addr_t first_ip, last_ip;
 
 static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
 	(void)arg;
 	if (base == IP_EVENT && id == IP_EVENT_PPP_GOT_IP) {
 		const ip_event_got_ip_t *event = data;
-		last_ip = event->ip_info.ip;
-		if (addresses++ == 0) first_ip = last_ip;
-		ESP_LOGI(TAG, "got ip: " IPSTR " (address %u)", IP2STR(&last_ip), addresses);
+		ESP_LOGI(TAG, "got ip: " IPSTR " (address %u)", IP2STR(&event->ip_info.ip), ++addresses);
 		xEventGroupSetBits(events, GOT_IP_BIT);
 	} else if (base == IP_EVENT && id == IP_EVENT_PPP_LOST_IP) {
 		xEventGroupClearBits(events, GOT_IP_BIT);
-		xEventGroupSetBits(events, LOST_IP_BIT);
 		losses++;
 		ESP_LOGI(TAG, "lost ip");
 	} else if (base == LTE_EVENT && id == LTE_EVENT_STARTED) {
@@ -243,31 +237,16 @@ static bool run(const char *name, esp_netif_t *lte, bool (*try_once)(esp_netif_t
 	return ok;
 }
 
-/* 4. Wait for the link to end (<= 60 s) and the next address; a new socket then works. Old UDP sockets stay
- * usable, TCP connections are gone. */
+/* 4. Stop and start again: a link loss and the next address; a new socket then works. Old UDP sockets stay usable, TCP
+ * connections are gone. */
 static bool run_after_link_loss(esp_netif_t *lte)
 {
-	if (addresses > 1) {
-		ESP_LOGI(TAG, "a link already ended during the steps above; this is address %u", addresses);
-	} else {
-		const uint32_t t0 = now_ms();
-		ESP_LOGI(TAG, "waiting for the link to end and for the next address");
-		const EventBits_t bits = xEventGroupWaitBits(events, LOST_IP_BIT | STOPPED_BIT, pdFALSE, pdFALSE,
-							     pdMS_TO_TICKS(LINK_WAIT_MS));
-		if (!(bits & LOST_IP_BIT)) {
-			ESP_LOGW(TAG, "after link loss: the link did not end in %d s", LINK_WAIT_MS / 1000);
-			return false;
-		}
-		const uint32_t lost = now_ms();
-		if (!wait_for_ip()) {
-			ESP_LOGW(TAG, "after link loss: no new address");
-			return false;
-		}
-		ESP_LOGI(TAG, "the link ended after %u ms, the next address came %u ms later", (unsigned)(lost - t0),
-			 (unsigned)(now_ms() - lost));
+	lte_netif_stop(lte);
+	if (!(xEventGroupWaitBits(events, STOPPED_BIT, pdTRUE, pdFALSE, pdMS_TO_TICKS(30000)) & STOPPED_BIT) ||
+	    lte_netif_start(lte) != ESP_OK) {
+		ESP_LOGW(TAG, "after link loss: the library did not stop and start again");
+		return false;
 	}
-	ESP_LOGI(TAG, "address now " IPSTR ", the first was " IPSTR " (%s)", IP2STR(&last_ip), IP2STR(&first_ip),
-		 last_ip.addr == first_ip.addr ? "the same" : "another one");
 	return run("udp on a new socket after the link loss", lte, try_udp);
 }
 

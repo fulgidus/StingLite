@@ -1,7 +1,19 @@
 /.build/
-/.venv/
+/.venv
 build/
 sdkconfig
 sdkconfig.old
 __pycache__/
 *.py[cod]
+
+# Real lab secrets (SIM keys, cell settings): never publish.
+# The tracked example files are additionally marked skip-worktree locally.
+private/
+
+# Recordings, logs and card files, wherever they land
+*.pcap*
+*.log
+*.card
+*.iq
+*.iq8
+*.iq16

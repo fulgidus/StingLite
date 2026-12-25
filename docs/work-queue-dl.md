@@ -39,7 +39,7 @@ need a board or a lab bench to be believed, leave it `[ ]` with a note and stop.
       (`tests/rnti_chase_test.c`). SIB2 is decoded in `read_other_sibs()` (`c->prach_index`); the scan
       line prints ` | ra-rnti 5,10` and JSON `"ra_rnti":[...]`. No brute force over 65536 RNTIs.
 - [x] **DL chain for a foreign UE**: PDCCH -> DCI -> PDSCH -> CRC -> MAC -> RLC -> RRC for a C-RNTI that
-      is NOT ours. Host-testable framing added in `components/lte_ue/s3_lte_dl.c` (own-UE path intact):
+      is NOT ours. Host-testable framing added in `components/modem/lte_ue/s3_lte_dl.c` (own-UE path intact):
       `s3_lte_rrc_dl_ccch` (DL-CCCH: RRCConnectionSetup etc. + transaction), `s3_lte_rrc_dl_dcch_header`
       (any DL-DCCH message type + transaction), `s3_lte_foreign_dl_mac` (MAC demux -> CCCH as RLC-less
       RRC, or SRB1 as RLC AM with a free-running VR(R) set by the first AMD PDU -> 1-byte PDCP SRB header

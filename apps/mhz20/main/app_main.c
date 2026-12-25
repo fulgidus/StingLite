@@ -9,7 +9,6 @@
 #include "esp_system.h"
 
 #include <esp_sdr/dl_decode.h>
-#include <esp_sdr/msg3_real.h>
 
 #include "lte20.h"
 #include "lte_ue.h"
@@ -32,7 +31,6 @@ static int radio_start(void)
 
 	esp_sdr_dl_set_cfo(0.0f);
 	esp_sdr_fastlock_reset();
-	esp_sdr_dl_set_pci(LTE20_PCI);
 	(void)esp_sdr_set_freq_corr_ppb(config.xtal_ppb); /* the board's crystal (menuconfig) */
 	int ret = esp_sdr_init();
 
@@ -78,16 +76,13 @@ void app_main(void)
 {
 	sdr_os_init();
 	esp_log_set_vprintf(sdr_console_vprintf);
-	/* The C transform: the PIE one got no Msg4 at 20 MHz. */
-	msg3_real_render_pie_transform(false);
 	if (xTaskCreatePinnedToCore(lte_task, "lte", LTE_STACK_BYTES, NULL, LTE_TASK_PRIO, NULL, LTE_RADIO_CORE) !=
 	    pdPASS) {
 		sdr_console_printf("mhz20: no memory for the lte task\n");
 	}
 }
 
-/* ---- The lab console: version, heap, reset, softsim load <n> | status | clear, a20 attach [n] [gain] [window_ms]
- * i-am-cabled (attach20.c). ---- */
+/* ---- The lab console: version, heap, reset, softsim load <n> | status | clear, a20 attach (attach20.c). ---- */
 
 static char print_buf[1024]; /* one formatted print; longer ones take sdr_console's heap path */
 
@@ -130,7 +125,12 @@ static const char *sim_clear(void)
 	return "SoftSIM profile empty";
 }
 
-/* heap; a20 attach [n] [gain] [window_ms] i-am-cabled: the last word confirms the board is on the cabled link. */
+static int32_t khz_of(const char *mhz) { return (int32_t)(strtof(mhz, NULL) * 10.0f + 0.5f) * 100; }
+
+/* heap; a20 attach [n] [gain] [window_ms] [dl_mhz] [queries] i-am-cabled: the
+ * last word confirms the board is on the cabled link. dl_mhz: the cell's downlink, to 0.1 MHz; without it (or 0): the
+ * board finds the cell. queries: DNS queries per attempt (default 1); 0 stops
+ * at the bearer. */
 static bool run(char **w, int n)
 {
 	if (n == 1 && !strcmp(w[0], "heap")) {
@@ -148,8 +148,11 @@ static bool run(char **w, int n)
 		return true;
 	}
 	n--;
-	a20_attach(n > 0 ? (unsigned)strtol(w[0], NULL, 0) : 1, n > 1 ? (int)strtol(w[1], NULL, 0) : 4,
-		   n > 2 ? (unsigned)strtol(w[2], NULL, 0) : 4000);
+	a20_allow(n > 3 ? khz_of(w[3]) : 0);
+	const unsigned queries = n > 4 ? (unsigned)strtoul(w[4], NULL, 10) : 1;
+
+	a20_join(n > 3 ? khz_of(w[3]) : 0, n > 0 ? (unsigned)strtol(w[0], NULL, 0) : 1, n > 1 ? (int)strtol(w[1], NULL, 0) : 4,
+		 n > 2 ? (unsigned)strtol(w[2], NULL, 0) : 4000, queries);
 	return true;
 }
 

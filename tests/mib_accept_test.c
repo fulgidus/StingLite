@@ -30,19 +30,19 @@ int main(void)
 		const char *what;
 	} cases[] = {
 		{ 50, 2, CS_FDD_NORMAL, SCAN_DETAILS_OK, "no SIB1 (weak?)", "10 MHz 2 ports normal CP" },
-		{ 50, 4, CS_FDD_NORMAL, SCAN_DETAILS_PORTS, "details: 2-port cells only for now", "4 ports" },
-		{ 50, 1, CS_FDD_NORMAL, SCAN_DETAILS_PORTS, "details: 2-port cells only for now", "1 port" },
-		{ 6, 2, CS_FDD_NORMAL, SCAN_DETAILS_WIDTH, "details: 10 MHz cells only for now", "1.4 MHz" },
-		{ 15, 2, CS_FDD_NORMAL, SCAN_DETAILS_WIDTH, "details: 10 MHz cells only for now", "3 MHz" },
-		{ 25, 2, CS_FDD_NORMAL, SCAN_DETAILS_WIDTH, "details: 10 MHz cells only for now", "5 MHz" },
-		{ 75, 2, CS_FDD_NORMAL, SCAN_DETAILS_WIDTH, "details: 10 MHz cells only for now", "15 MHz" },
-		{ 100, 2, CS_FDD_NORMAL, SCAN_DETAILS_WIDTH, "details: 10 MHz cells only for now", "20 MHz" },
+		{ 50, 4, CS_FDD_NORMAL, SCAN_DETAILS_OK, "no SIB1 (weak?)", "10 MHz 4 ports (upstream reads 4-port)" },
+		{ 50, 1, CS_FDD_NORMAL, SCAN_DETAILS_PORTS, "details: 2- and 4-port cells only for now", "1 port" },
+		{ 6, 2, CS_FDD_NORMAL, SCAN_DETAILS_WIDTH, "details: 10, 15 and 20 MHz cells only for now", "1.4 MHz" },
+		{ 15, 2, CS_FDD_NORMAL, SCAN_DETAILS_WIDTH, "details: 10, 15 and 20 MHz cells only for now", "3 MHz" },
+		{ 25, 2, CS_FDD_NORMAL, SCAN_DETAILS_WIDTH, "details: 10, 15 and 20 MHz cells only for now", "5 MHz" },
+		{ 75, 2, CS_FDD_NORMAL, SCAN_DETAILS_OK, "no SIB1 (weak?)", "15 MHz (upstream reads it)" },
+		{ 100, 2, CS_FDD_NORMAL, SCAN_DETAILS_OK, "no SIB1 (weak?)", "20 MHz (upstream reads it)" },
 		{ 50, 2, CS_FDD_EXT, SCAN_DETAILS_EXT_CP, "extended CP: not supported", "extended CP" },
 		{ 50, 2, CS_TDD_NORMAL, SCAN_DETAILS_TDD, "TDD: not supported", "TDD normal CP" },
 		{ 50, 2, CS_TDD_EXT, SCAN_DETAILS_TDD, "TDD: not supported", "TDD extended CP" },
 		{ 0, 2, CS_FDD_NORMAL, SCAN_DETAILS_NO_MIB, "no MIB (weak?)", "no MIB" },
 		{ 4, 2, CS_FDD_EXT, SCAN_DETAILS_EXT_CP, "extended CP: not supported", "layout outranks width" },
-		{ 4, 4, CS_FDD_NORMAL, SCAN_DETAILS_WIDTH, "details: 10 MHz cells only for now",
+		{ 4, 4, CS_FDD_NORMAL, SCAN_DETAILS_WIDTH, "details: 10, 15 and 20 MHz cells only for now",
 		  "width outranks ports" },
 	};
 
@@ -59,8 +59,8 @@ int main(void)
 		}
 	}
 
-	if (scan_mib_ok(50, 2, CS_FDD_NORMAL) != true || scan_mib_ok(50, 4, CS_FDD_NORMAL) != false ||
-	    scan_mib_ok(100, 2, CS_FDD_NORMAL) != false) {
+	if (scan_mib_ok(50, 2, CS_FDD_NORMAL) != true || scan_mib_ok(50, 4, CS_FDD_NORMAL) != true ||
+	    scan_mib_ok(100, 2, CS_FDD_NORMAL) != true || scan_mib_ok(1, 1, CS_FDD_NORMAL) != false) {
 		printf("FAIL: scan_mib_ok\n");
 		fail++;
 	}

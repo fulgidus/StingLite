@@ -1,0 +1,11 @@
+menu "cell_tower"
+
+    config CELL_TOWER_ALLOW_TX
+        bool "The radio may transmit"
+        default n
+        help
+            The test cell sends on licensed frequencies. Say yes only in a shielded lab, with the board cabled to
+            the phone or modem under test, or with a licence for the frequency. With no, the board refuses every
+            transmit mode and nothing is ever sent.
+
+endmenu

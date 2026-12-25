@@ -1,4 +1,4 @@
-# cell_scan: this app's own settings, on top of components/lte_netif/sdkconfig.lte.
+# cell_scan: this app's own settings, on top of components/modem/lte_netif/sdkconfig.lte.
 # one factory image that fills the flash (partitions.csv), NVS for the crystal value
 CONFIG_PARTITION_TABLE_CUSTOM=y
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
@@ -7,3 +7,10 @@ CONFIG_ESPTOOLPY_FLASHMODE_DIO=y
 # CONFIG_ESPTOOLPY_FLASHMODE_QIO is not set
 # the receive-only decoders for any cell (run-time REG tables, 4-port MIB)
 CONFIG_LTE_PHY_ANY_CELL=y
+# PSRAM if the board has one (octal, as the ESP32-S3R8 of the XIAO ESP32S3 and N8R8 modules): the 20 MHz SIB1 path's
+# work memory goes there, the internal RAM keeps the rest. Boards without it (or with quad PSRAM) start as before.
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_OCT=y
+CONFIG_SPIRAM_SPEED_80M=y
+CONFIG_SPIRAM_IGNORE_NOTFOUND=y
+CONFIG_SPIRAM_USE_CAPS_ALLOC=y

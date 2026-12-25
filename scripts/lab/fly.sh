@@ -9,7 +9,7 @@ set -u
 LAB=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd); ROOT=$(cd "$LAB/../.." && pwd)
 cd "$ROOT" || exit 1
 B=$(realpath "$1"); N=${2:-1}; PER=${3:-420}; R=$(realpath "${RESTORE:-.build/lte_test_goal1}"); HOLD=${HOLD:-840}
-# Only an image of the lab cell flies (not the example cell): build with LTE_SOCKETS_LAB=1 / MHZ20_LAB=1. SCAN=1: a
+# Only a lab build flies (not the example cell): build with LTE_SOCKETS_LAB=1 / MHZ20_LAB=1. SCAN=1: a
 # receive-only apps/cell_scan image instead (no cell, no SIM): its sdkconfig marker, and no transmit code in its ELF
 # (nm, as the build's own no_tx.cmake check); each ';'-separated command of CMD typed by board.py, FOLLOW s each.
 if [ -n "${SCAN:-}" ]; then
@@ -18,8 +18,10 @@ if [ -n "${SCAN:-}" ]; then
 		"$NM" "$B"/*.elf > /dev/null && ! "$NM" "$B"/*.elf | grep -qE ' [TtWw] (esp_sdr_dac_|esp_sdr_tx_)'; } ||
 		{ echo "fly.sh: STOP: SCAN=1 but $B is not a receive-only cell_scan build"; exit 1; }
 else
-	grep -qx 'CONFIG_LTE_CELL_DIR="private/lab_cell"' "$B/sdkconfig" 2>/dev/null ||
-		{ echo "fly.sh: STOP: $B is not built for the lab cell (no CONFIG_LTE_CELL_DIR=\"private/lab_cell\" in its sdkconfig)"; exit 1; }
+	grep -qx 'CONFIG_MHZ20_ALLOW_TX=y' "$B/sdkconfig" 2>/dev/null ||
+		{ grep -qx 'CONFIG_LTE_NETIF_ALLOW_TX=y' "$B/sdkconfig" 2>/dev/null &&
+			grep -qxF "$(grep '^CONFIG_LTE_CELL_DL_MHZ=' private/lab_cell/sdkconfig.cell || echo none)" "$B/sdkconfig"; } ||
+		{ echo "fly.sh: STOP: $B is not a lab build (its sdkconfig has neither CONFIG_MHZ20_ALLOW_TX=y nor CONFIG_LTE_NETIF_ALLOW_TX=y with the lab cell's frequency)"; exit 1; }
 fi
 D=$ROOT/.build/runs/fly_$(date +%Y%m%d-%H%M%S); mkdir -p "$D"
 PY=".venv/bin/python -I"

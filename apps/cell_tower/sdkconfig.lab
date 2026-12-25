@@ -1,0 +1,3 @@
+# The cabled, shielded lab only: the radio may transmit.
+# Used when CELL_TOWER_LAB=1 is in the environment at configure time (CMakeLists.txt).
+CONFIG_CELL_TOWER_ALLOW_TX=y

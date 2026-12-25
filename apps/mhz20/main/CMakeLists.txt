@@ -1,10 +1,14 @@
 set(repo ${CMAKE_CURRENT_LIST_DIR}/../../..)
 
-# The boot and the lab console (app_main.c, on apps/lab_shell.c) and the attach (attach20.c).
-idf_component_register(SRCS "app_main.c" "attach20.c" "../../lab_shell.c"
-                       INCLUDE_DIRS "." "../.."
-                       REQUIRES esp_sdr sdr_os lte_ue lte_phy lte20)
-target_include_directories(${COMPONENT_LIB} PRIVATE ${repo}/components/lte_phy ${repo}/components/lte_ue)
+# The boot and the lab console (app_main.c, on apps/lab_shell.c), the attach (attach20.c) and the cell's frequency
+# (find20.c) and PCI by apps/cell_scan's scan and PSS/SSS search.
+set(search ../../cell_scan/main/pss.c ../../cell_scan/main/sss.c)
+idf_component_register(SRCS "app_main.c" "attach20.c" "find20.c" "../../cell_scan/main/scan.c" "../../cell_scan/main/scan_verdict.c"
+                       "../../cell_scan/main/verdict_led.c" "../../lab_shell.c" ${search}
+                       INCLUDE_DIRS "." "../.." "../../cell_scan/main"
+                       REQUIRES esp_sdr sdr_os lte_ue lte_phy lte20 board_xtal esp_timer esp_driver_rmt)
+target_include_directories(${COMPONENT_LIB} PRIVATE ${repo}/components/common/lte_phy ${repo}/components/modem/lte_ue ${repo}/components/modem/phy10)
+set_source_files_properties(${search} PROPERTIES COMPILE_OPTIONS "-O2;-ffast-math")
 
 # The build stamp (apps/build_stamp.cmake): <build dir>/build_stamp/build_stamp.h, given to app_main.c.
 set(stamp_h ${CMAKE_BINARY_DIR}/build_stamp/build_stamp.h)

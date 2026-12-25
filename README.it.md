@@ -82,7 +82,7 @@ quando è stato catturato un handshake pulito, spento se non ha sentito nessuna 
 LED rosso semplice sta sullo stesso GPIO e si accende con i dati del RGB.
 
 Il decoder segue lo stile di `lte_phy` di upstream: le funzioni `esp_sdr_sib3_parse` / `sib5` / `sib6` / `sib7`
-in `components/lte_phy/system_info.c`, la lettura nella finestra SI in `components/phy10/phy10_si.c`, la lettura
+in `components/common/lte_phy/system_info.c`, la lettura nella finestra SI in `components/modem/phy10/phy10_si.c`, la lettura
 dello scanner in `apps/cell_scan/main/scan.c`, e la maschera di schedulazione dal `schedulingInfoList` di SIB1 in
 `apps/cell_scan/main/sib1.c`. I test host con golden vector (senza radio né ESP-IDF; `make -C tests test`) alimentano i parser con payload UPER veri generati dall'ASN.1 3GPP (`tests/vectors/rrc_8_6_0.asn`, `scripts/gen_sib_vectors.py`).
 

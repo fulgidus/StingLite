@@ -1,5 +1,5 @@
 /* IMSI request tracker (scan_verdict.c, scan_imsi_on) and the NAS Identity Request parse
- * (components/lte_ue/s3_lte_nas.c: s3_lte_nas_parse identity_type). Host-side, no ESP-IDF, no radio.
+ * (components/modem/lte_ue/s3_lte_nas.c: s3_lte_nas_parse identity_type). Host-side, no ESP-IDF, no radio.
  *
  * Golden NAS/RRC payloads encoded with asn1tools from tests/vectors/rrc_8_6_0.asn (TS 36.331 V8.12.0)
  * and built as TS 24.301 EMM plain messages (security header 0 | protocol discriminator 7):
@@ -8,9 +8,9 @@
  *   NAS Authentication Request: 07 52 ...  /  Attach Accept: 07 42 ...
  *
  * Build and run (from the repo root, no ESP-IDF and no radio):
- *   cc -std=c11 -O0 -Wall -Wextra -I tests -I apps/cell_scan/main -I components/lte_ue \
- *      tests/imsi_request_test.c apps/cell_scan/main/scan_verdict.c components/lte_ue/s3_lte_dl.c \
- *      components/lte_ue/s3_lte_nas.c components/lte_ue/s3_lte_sec.c -o /tmp/imsi_request_test
+ *   cc -std=c11 -O0 -Wall -Wextra -I tests -I apps/cell_scan/main -I components/modem/lte_ue \
+ *      tests/imsi_request_test.c apps/cell_scan/main/scan_verdict.c components/modem/lte_ue/s3_lte_dl.c \
+ *      components/modem/lte_ue/s3_lte_nas.c components/common/lte_sec/s3_lte_sec.c -o /tmp/imsi_request_test
  * The linker needs two symbols of the softsim (not exercised here); they are stubbed in this file.
  */
 #include <stdbool.h>

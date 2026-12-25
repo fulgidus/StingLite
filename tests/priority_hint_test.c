@@ -7,8 +7,8 @@
  *   - sib5/sib6/sib7 with normal priorities from the base vectors: no hint
  *
  * Build and run (from the repo root, no ESP-IDF and no radio):
- *   cc -std=c11 -O0 -Wall -Wextra -I tests -I components/lte_phy/include -I components/lte_phy \
- *      -I apps/cell_scan/main tests/priority_hint_test.c components/lte_phy/system_info.c \
+ *   cc -std=c11 -O0 -Wall -Wextra -I tests -I components/common/lte_phy/include -I components/common/lte_phy \
+ *      -I apps/cell_scan/main tests/priority_hint_test.c components/common/lte_phy/system_info.c \
  *      apps/cell_scan/main/scan_verdict.c -o /tmp/priority_hint_test && /tmp/priority_hint_test
  */
 #include <stdbool.h>

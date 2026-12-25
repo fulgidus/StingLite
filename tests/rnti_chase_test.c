@@ -1,7 +1,7 @@
 /* The RNTI chase (scan_verdict.c): RA-RNTI formula (36.321 5.1.4), the T-CRNTI out of a RAR MAC PDU
  * (36.321 6.2.2) and the RA-RNTIs of a PRACH configuration (36.211 table 5.7.1-2, FDD format 0).
  * Host-side, no ESP-IDF and no radio: scan_verdict.c carries the pure functions, the PHY's own
- * esp_sdr_prach_format0_opportunity (components/lte_phy/system_info.c) cross-checks the PRACH table.
+ * esp_sdr_prach_format0_opportunity (components/common/lte_phy/system_info.c) cross-checks the PRACH table.
  *
  * The RAR PDU golden vector is encoded the way 36.321 6.2.2 lays it out:
  *   subheader 0xfa (E=1, T=1, RAPID=0x3a) -> RAR entry 1
@@ -12,8 +12,8 @@
  *              = 0x02, 0x10, 0x04, 0x56, 0x00, 0x01
  *
  * Build and run (from the repo root, no ESP-IDF and no radio):
- *   cc -std=c11 -O0 -Wall -Wextra -I tests -I apps/cell_scan/main -I components/lte_phy/include \
- *      tests/rnti_chase_test.c apps/cell_scan/main/scan_verdict.c components/lte_phy/system_info.c \
+ *   cc -std=c11 -O0 -Wall -Wextra -I tests -I apps/cell_scan/main -I components/common/lte_phy/include \
+ *      tests/rnti_chase_test.c apps/cell_scan/main/scan_verdict.c components/common/lte_phy/system_info.c \
  *      -o /tmp/rnti_chase_test && /tmp/rnti_chase_test
  */
 #include <stdbool.h>

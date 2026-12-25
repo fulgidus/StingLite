@@ -1,0 +1,41 @@
+menu "LTE cell and board"
+
+    config LTE_CELL_DL_MHZ
+        int "10 MHz cell: downlink frequency (MHz)"
+        default 2140
+        help
+            The one cell of this build (10 MHz, FDD). The defaults are a made-up example cell; yours:
+            docs/getting-started.md, "Your cell".
+
+    config LTE_CELL_UL_MHZ
+        int "10 MHz cell: uplink frequency (MHz)"
+        default 1950
+
+    config LTE_CELL_PCI
+        int "10 MHz cell: cell number (PCI; -1: found on the chip)"
+        range -1 503
+        default -1
+
+    config LTE_BOARD_XTAL_PPB
+        int "Board: crystal correction (parts per billion, 0: auto)"
+        default 0
+        help
+            How far this board's 40 MHz crystal is off, measured against the cell (getting started,
+            "Crystal correction"). A wrong value shifts the transmit timing and frequency; sign-ins then fail.
+            0 (the default): auto, the value apps/cell_scan measured and stored on this board (none stored: 0).
+
+    config LTE_BOARD_PRACH_BIAS_HZ
+        int "Board: preamble frequency bias (Hz)"
+        default 0
+        help
+            Added to the preamble's frequency correction. The uplink follows the downlink and the PLL's whole-kHz
+            steps are taken into account, so 0 fits any board; only for a transmitter measured to be off.
+
+    config LTE_BOARD_PUSCH_BIAS_HZ
+        int "Board: uplink data frequency bias (Hz)"
+        default 0
+        help
+            Added to the uplink data's frequency correction. The uplink follows the downlink and the PLL's whole-kHz
+            steps are taken into account, so 0 fits any board; only for a transmitter measured to be off.
+
+endmenu

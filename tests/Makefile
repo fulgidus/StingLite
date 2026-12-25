@@ -1,8 +1,8 @@
 # Host-side tests (no ESP-IDF, no radio). Run from the repo root: `make -C tests` or `make -C tests test`.
 CC ?= cc
 CFLAGS ?= -std=c11 -O0 -Wall -Wextra -fno-strict-aliasing
-INC := -I . -I ../components/lte_phy/include -I ../components/lte_phy
-LTE_PHY := ../components/lte_phy/system_info.c
+INC := -I . -I ../components/common/lte_phy/include -I ../components/common/lte_phy -I ../components/common/esp_sdr/include
+LTE_PHY := ../components/common/lte_phy/system_info.c
 SCAN_VERDICT := ../apps/cell_scan/main/scan_verdict.c
 SIB1_APP := ../apps/cell_scan/main/sib1.c
 
@@ -20,49 +20,49 @@ sib1_golden: sib1_golden_test.c $(LTE_PHY)
 	$(CC) $(CFLAGS) $(INC) $^ -o $@
 
 sib1_app_golden: sib1_app_golden_test.c $(SIB1_APP)
-	$(CC) $(CFLAGS) -I ../apps/cell_scan/main $^ -o $@
+	$(CC) $(CFLAGS) $(INC) -I ../apps/cell_scan/main $^ -o $@
 
 scan_verdict_test: scan_verdict_test.c $(SCAN_VERDICT)
-	$(CC) $(CFLAGS) -I ../apps/cell_scan/main $^ -o $@
+	$(CC) $(CFLAGS) $(INC) -I ../apps/cell_scan/main $^ -o $@
 
 sib1_incomplete_test: sib1_incomplete_test.c $(SIB1_APP) $(SCAN_VERDICT)
-	$(CC) $(CFLAGS) -I ../apps/cell_scan/main $^ -o $@
+	$(CC) $(CFLAGS) $(INC) -I ../apps/cell_scan/main $^ -o $@
 
 sib1_anomaly_test: sib1_anomaly_test.c $(SIB1_APP) $(SCAN_VERDICT)
-	$(CC) $(CFLAGS) -I ../apps/cell_scan/main $^ -o $@
+	$(CC) $(CFLAGS) $(INC) -I ../apps/cell_scan/main $^ -o $@
 
 si_schedule_test: si_schedule_test.c $(SIB1_APP) $(SCAN_VERDICT)
-	$(CC) $(CFLAGS) -I ../apps/cell_scan/main $^ -o $@
+	$(CC) $(CFLAGS) $(INC) -I ../apps/cell_scan/main $^ -o $@
 
 priority_hint_test: priority_hint_test.c $(LTE_PHY) $(SCAN_VERDICT)
 	$(CC) $(CFLAGS) $(INC) -I ../apps/cell_scan/main $^ -o $@
 
 identity_check_test: identity_check_test.c $(SCAN_VERDICT)
-	$(CC) $(CFLAGS) -I ../apps/cell_scan/main $^ -o $@
+	$(CC) $(CFLAGS) $(INC) -I ../apps/cell_scan/main $^ -o $@
 
 verdict_led_test: verdict_led_test.c $(SCAN_VERDICT) ../apps/cell_scan/main/verdict_led.c
-	$(CC) $(CFLAGS) -I ../apps/cell_scan/main $^ -o $@
+	$(CC) $(CFLAGS) $(INC) -I ../apps/cell_scan/main $^ -o $@
 
 mib_combine_test: mib_combine_test.c $(SCAN_VERDICT)
-	$(CC) $(CFLAGS) -I ../apps/cell_scan/main $^ -o $@
+	$(CC) $(CFLAGS) $(INC) -I ../apps/cell_scan/main $^ -o $@
 
 rnti_chase_test: rnti_chase_test.c $(SCAN_VERDICT) $(LTE_PHY)
 	$(CC) $(CFLAGS) $(INC) -I ../apps/cell_scan/main $^ -o $@
 
-foreign_dl_test: foreign_dl_test.c ../components/lte_ue/s3_lte_dl.c
-	$(CC) $(CFLAGS) -I ../components/lte_ue $^ -o $@
+foreign_dl_test: foreign_dl_test.c ../components/modem/lte_ue/s3_lte_dl.c
+	$(CC) $(CFLAGS) -I ../components/modem/lte_ue -I ../components/common/lte_sec/include $^ -o $@
 
-imsi_request_test: imsi_request_test.c $(SCAN_VERDICT) ../components/lte_ue/s3_lte_dl.c ../components/lte_ue/s3_lte_nas.c ../components/lte_ue/s3_lte_sec.c
-	$(CC) $(CFLAGS) -I ../apps/cell_scan/main -I ../components/lte_ue $^ -o $@
+imsi_request_test: imsi_request_test.c $(SCAN_VERDICT) ../components/modem/lte_ue/s3_lte_dl.c ../components/modem/lte_ue/s3_lte_nas.c ../components/common/lte_sec/s3_lte_sec.c
+	$(CC) $(CFLAGS) -I ../apps/cell_scan/main -I ../components/modem/lte_ue -I ../components/common/lte_sec/include $^ -o $@
 
 sib1_wide_test: sib1_wide_test.c $(SIB1_APP) $(SCAN_VERDICT)
-	$(CC) $(CFLAGS) -I ../apps/cell_scan/main $^ -o $@
+	$(CC) $(CFLAGS) $(INC) -I ../apps/cell_scan/main $^ -o $@
 
 sib1_tdd_test: sib1_tdd_test.c $(SIB1_APP)
-	$(CC) $(CFLAGS) -I ../apps/cell_scan/main $^ -o $@
+	$(CC) $(CFLAGS) $(INC) -I ../apps/cell_scan/main $^ -o $@
 
 mib_accept_test: mib_accept_test.c $(SCAN_VERDICT)
-	$(CC) $(CFLAGS) -I ../apps/cell_scan/main $^ -o $@
+	$(CC) $(CFLAGS) $(INC) -I ../apps/cell_scan/main $^ -o $@
 
 test: $(TESTS)
 	./sib1_golden
