@@ -16,7 +16,7 @@
 #include "ui_state.h"
 
 static struct ui_actions s_actions;
-static const struct ui_cell *s_cells;
+static void (*s_cell_at)(int i, struct ui_cell *out);
 static int s_ncells;
 static bool s_ready;
 static char s_stamp[40], s_heap[48], s_gain[24], s_summary[UI_COLS + 1];
@@ -49,13 +49,14 @@ static void draw_screen(const struct ui_state *s, const struct ui_model *m, cons
 	cp_row_text(UI_ROWS - 1, row, false);
 }
 
-/* The selected cell, or NULL when there is none. */
-static const struct ui_cell *sel_cell(const struct ui_model *m, const struct ui_state *s)
+/* The selected cell into *c; false when there is none. */
+static bool sel_cell(const struct ui_model *m, const struct ui_state *s, struct ui_cell *c)
 {
 	const int i = s->sel < m->ncells ? s->sel : 0;
 
-	if (m->ncells <= 0 || !s_cells || i >= s_ncells) return NULL;
-	return &s_cells[i];
+	if (m->ncells <= 0 || !s_cell_at || i >= s_ncells) return false;
+	s_cell_at(i, c);
+	return true;
 }
 
 void cardputer_ui_show_help(const struct ui_model *m)
@@ -80,6 +81,7 @@ void cardputer_ui_render(const struct ui_state *s, const struct ui_model *m)
 {
 	char lines[UI_CONTENT_ROWS][UI_COLS + 1];
 	const char *lp[UI_CONTENT_ROWS];
+	struct ui_cell cell;
 	int n = 0, sel = -1;
 
 	if (!s_ready || !s || !m) return;
@@ -105,8 +107,9 @@ void cardputer_ui_render(const struct ui_state *s, const struct ui_model *m)
 		const int first = (s->sel / UI_CONTENT_ROWS) * UI_CONTENT_ROWS;
 
 		for (int i = 0; i < UI_CONTENT_ROWS && first + i < s_ncells && first + i < m->ncells; i++) {
-			const struct ui_cell *c = &s_cells[first + i];
+			const struct ui_cell *c = &cell;
 
+			s_cell_at(first + i, &cell);
 			fmt_line(lines[n], "%3ld.%ld b%2d pci%3d s%4.1f %s", (long)(c->khz / 1000),
 				 (long)(c->khz % 1000 / 100), c->band, c->pci, c->signal_db / 10.0, c->verdict);
 			if (first + i == s->sel) sel = n;
@@ -116,7 +119,7 @@ void cardputer_ui_render(const struct ui_state *s, const struct ui_model *m)
 		break;
 	}
 	case UI_PAGE_DETAILS: {
-		const struct ui_cell *c = sel_cell(m, s);
+		const struct ui_cell *c = sel_cell(m, s, &cell) ? &cell : NULL;
 
 		if (!c) {
 			fmt_line(lines[n++], "no cell selected");
@@ -140,7 +143,7 @@ void cardputer_ui_render(const struct ui_state *s, const struct ui_model *m)
 		break;
 	}
 	case UI_PAGE_CAPTURE: {
-		const struct ui_cell *c = sel_cell(m, s);
+		const struct ui_cell *c = sel_cell(m, s, &cell) ? &cell : NULL;
 
 		fmt_line(lines[n++], "capture (DL chain): %s", c ? "selected cell" : "no cell");
 		if (c) {
@@ -215,12 +218,12 @@ int cardputer_ui_getc(int timeout_ms)
 	}
 }
 
-void cardputer_ui_set_cells(const struct ui_cell *cells, int n)
+void cardputer_ui_set_cells(void (*at)(int i, struct ui_cell *out), int n)
 {
 	if (n < 0) n = 0;
 	if (n > UI_CELLS_MAX) n = UI_CELLS_MAX;
-	s_cells = cells;
-	s_ncells = n;
+	s_cell_at = at;
+	s_ncells = at ? n : 0;
 }
 
 void cardputer_ui_diag_info(const char *stamp, const char *heap, const char *gain)

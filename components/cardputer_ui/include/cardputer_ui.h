@@ -50,8 +50,8 @@ struct ui_cell {
 
 /* Init the display, the keyboard and the battery sampler. 0 on success. */
 int cardputer_ui_init(const struct ui_actions *actions);
-/* The cells the screens show (owned by board.c); n <= UI_CELLS_MAX. */
-void cardputer_ui_set_cells(const struct ui_cell *cells, int n);
+/* The cells the screens show: at(i, out) fills cell i (0 <= i < n) when a page draws it; n <= UI_CELLS_MAX. */
+void cardputer_ui_set_cells(void (*at)(int i, struct ui_cell *out), int n);
 /* Extra lines on the Diag page: gain, heap, build stamp (optional; NULL clears). */
 void cardputer_ui_diag_info(const char *stamp, const char *heap, const char *gain);
 /* The Overview's verdict line (the scan summary's worst tag; NULL/"" clears). */

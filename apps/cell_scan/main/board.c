@@ -17,7 +17,7 @@
 #include "cardputer_ui.h"
 #include "sdr_os.h"
 
-static struct ui_cell g_ui_cells[UI_CELLS_MAX];
+static const struct cell *g_scan_cells;	/* app_main.c's array: converted when drawn, a second copy costs 9 KB of RAM */
 static struct ui_state g_state = {.page = UI_PAGE_OVERVIEW, .sel = 0, .help = false};
 static struct ui_model g_model;
 static int g_ncells;
@@ -47,78 +47,81 @@ static enum scan_cell_verdict cell_verdict(const struct cell *c)
 	return scan_detect(&sg);
 }
 
+/* Cell i of the last scan as the screens show it. */
+static void ui_cell_at(int i, struct ui_cell *u)
+{
+	const struct cell *c = &g_scan_cells[i];
+
+	memset(u, 0, sizeof(*u));
+	u->khz = c->khz;
+	u->band = scan_band_of_khz(c->khz);
+	u->pci = c->pci;
+	u->signal_db = (int)(c->signal_db * 10.0f + (c->signal_db < 0 ? -0.5f : 0.5f));
+	u->snr_db = (int)(c->snr_db * 10.0f + (c->snr_db < 0 ? -0.5f : 0.5f));
+	u->width_mhz = c->nprb ? (c->nprb == 6 ? 1 : c->nprb / 5) : 0;
+	u->ports = c->ports;
+	u->sib1 = c->sib1;
+	if (c->sib1) {
+		u->tac = c->si.tac;
+		u->cell_id = c->si.cell_id;
+		u->barred = c->si.barred;
+		u->nplmn = (unsigned)c->si.nplmn;
+		size_t at = 0;
+
+		for (int j = 0; j < c->si.nplmn && at + 12 < sizeof(u->plmn); j++)
+			at += (size_t)snprintf(u->plmn + at, sizeof(u->plmn) - at, "%s%03d/%0*d", j ? " " : "",
+					       c->si.plmn[j].mcc, c->si.plmn[j].mnc_digits, c->si.plmn[j].mnc);
+	}
+	u->lte_prio = c->lte_prio;
+	u->legacy_prio = c->legacy_prio;
+	u->lte_set = c->lte_prio_set;
+	u->legacy_set = c->legacy_prio_set;
+	u->sib_seen_mask = c->sib_seen_mask;
+	u->prach_index = c->prach_index;
+	u->null_cipher = c->null_cipher;
+	if (c->prach_index >= 0) {
+		uint16_t ra[10], ra_odd[10];
+		const unsigned ne = scan_rnti_ra_list((unsigned)c->prach_index, 0, ra, 10);
+		const unsigned no = scan_rnti_ra_list((unsigned)c->prach_index, 1, ra_odd, 10);
+		size_t at = 0;
+
+		for (unsigned j = 0; j < ne && at + 8 < sizeof(u->ra_rnti); j++)
+			at += (size_t)snprintf(u->ra_rnti + at, sizeof(u->ra_rnti) - at, "%s%u", j ? "," : "",
+					       ra[j]);
+		for (unsigned j = 0; j < no && at + 8 < sizeof(u->ra_rnti); j++)
+			at += (size_t)snprintf(u->ra_rnti + at, sizeof(u->ra_rnti) - at, "%s%u",
+					       (j || ne) ? "," : "", ra_odd[j]);
+	}
+	snprintf(u->redirect, sizeof(u->redirect), "%s",
+		 scan_redirect_downgrade(c->redirect_rat) ? scan_redirect_name(c->redirect_rat) : "none");
+	snprintf(u->imsi, sizeof(u->imsi), "%s",
+		 c->imsi_verdict == SCAN_IMSI_HIGH ? "high"
+		 : c->imsi_verdict == SCAN_IMSI_INFO ? "info" : "no");
+	{
+		size_t at = 0;
+
+		for (int s = 3; s <= 7 && at + 4 < sizeof(u->seen_sibs); s++)
+			if (c->sib_seen_mask & (1ULL << s))
+				at += (size_t)snprintf(u->seen_sibs + at, sizeof(u->seen_sibs) - at, "%s%d",
+						       at ? "," : "", s);
+	}
+	{
+		const enum scan_details_reason why = scan_mib_accept(c->nprb, c->ports, c->layout);
+
+		if (!c->sib1)
+			snprintf(u->reason, sizeof(u->reason), "%s",
+				 why && scan_details_text(why) ? scan_details_text(why) : "SIB1 not decoded");
+	}
+	snprintf(u->verdict, sizeof(u->verdict), "%s", scan_cell_verdict_name(cell_verdict(c)));
+}
+
 void board_cells(const struct cell *cells, int n)
 {
-	if (n < 0) n = 0;
+	if (n < 0 || !cells) n = 0;
 	if (n > UI_CELLS_MAX) n = UI_CELLS_MAX;
-	for (int i = 0; i < n; i++) {
-		const struct cell *c = &cells[i];
-		struct ui_cell *u = &g_ui_cells[i];
-
-		memset(u, 0, sizeof(*u));
-		u->khz = c->khz;
-		u->band = scan_band_of_khz(c->khz);
-		u->pci = c->pci;
-		u->signal_db = (int)(c->signal_db * 10.0f + (c->signal_db < 0 ? -0.5f : 0.5f));
-		u->snr_db = (int)(c->snr_db * 10.0f + (c->snr_db < 0 ? -0.5f : 0.5f));
-		u->width_mhz = c->nprb ? (c->nprb == 6 ? 1 : c->nprb / 5) : 0;
-		u->ports = c->ports;
-		u->sib1 = c->sib1;
-		if (c->sib1) {
-			u->tac = c->si.tac;
-			u->cell_id = c->si.cell_id;
-			u->barred = c->si.barred;
-			u->nplmn = (unsigned)c->si.nplmn;
-			size_t at = 0;
-
-			for (int j = 0; j < c->si.nplmn && at + 12 < sizeof(u->plmn); j++)
-				at += (size_t)snprintf(u->plmn + at, sizeof(u->plmn) - at, "%s%03d/%0*d", j ? " " : "",
-						       c->si.plmn[j].mcc, c->si.plmn[j].mnc_digits, c->si.plmn[j].mnc);
-		}
-		u->lte_prio = c->lte_prio;
-		u->legacy_prio = c->legacy_prio;
-		u->lte_set = c->lte_prio_set;
-		u->legacy_set = c->legacy_prio_set;
-		u->sib_seen_mask = c->sib_seen_mask;
-		u->prach_index = c->prach_index;
-		u->null_cipher = c->null_cipher;
-		if (c->prach_index >= 0) {
-			uint16_t ra[10], ra_odd[10];
-			const unsigned ne = scan_rnti_ra_list((unsigned)c->prach_index, 0, ra, 10);
-			const unsigned no = scan_rnti_ra_list((unsigned)c->prach_index, 1, ra_odd, 10);
-			size_t at = 0;
-
-			for (unsigned j = 0; j < ne && at + 8 < sizeof(u->ra_rnti); j++)
-				at += (size_t)snprintf(u->ra_rnti + at, sizeof(u->ra_rnti) - at, "%s%u", j ? "," : "",
-						       ra[j]);
-			for (unsigned j = 0; j < no && at + 8 < sizeof(u->ra_rnti); j++)
-				at += (size_t)snprintf(u->ra_rnti + at, sizeof(u->ra_rnti) - at, "%s%u",
-						       (j || ne) ? "," : "", ra_odd[j]);
-		}
-		snprintf(u->redirect, sizeof(u->redirect), "%s",
-			 scan_redirect_downgrade(c->redirect_rat) ? scan_redirect_name(c->redirect_rat) : "none");
-		snprintf(u->imsi, sizeof(u->imsi), "%s",
-			 c->imsi_verdict == SCAN_IMSI_HIGH ? "high"
-			 : c->imsi_verdict == SCAN_IMSI_INFO ? "info" : "no");
-		{
-			size_t at = 0;
-
-			for (int s = 3; s <= 7 && at + 4 < sizeof(u->seen_sibs); s++)
-				if (c->sib_seen_mask & (1ULL << s))
-					at += (size_t)snprintf(u->seen_sibs + at, sizeof(u->seen_sibs) - at, "%s%d",
-							       at ? "," : "", s);
-		}
-		{
-			const enum scan_details_reason why = scan_mib_accept(c->nprb, c->ports, c->layout);
-
-			if (!c->sib1)
-				snprintf(u->reason, sizeof(u->reason), "%s",
-					 why && scan_details_text(why) ? scan_details_text(why) : "SIB1 not decoded");
-		}
-		snprintf(u->verdict, sizeof(u->verdict), "%s", scan_cell_verdict_name(cell_verdict(c)));
-	}
+	g_scan_cells = cells;
 	g_ncells = n;
-	cardputer_ui_set_cells(g_ui_cells, n);
+	cardputer_ui_set_cells(ui_cell_at, n);
 }
 
 void board_battery_update(int pct, bool charging)
