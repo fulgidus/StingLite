@@ -110,10 +110,19 @@ int main(void)
 		printf("FAIL: clean cell flagged\n");
 		fail++;
 	}
-	if (!scan_cell_flagged(true, 0, 0, false, 0, 0) || !scan_cell_flagged(false, 1, 0, false, 0, 0) ||
+	if (!scan_cell_flagged(true, 0, 0, false, 0, 0) || !scan_cell_flagged(false, SCAN_SIB1_ANOM_BARRED_SI, 0, false, 0, 0) ||
 	    !scan_cell_flagged(false, 0, 1, false, 0, 0) || !scan_cell_flagged(false, 0, 0, true, 0, 0) ||
 	    !scan_cell_flagged(false, 0, 0, false, 1, 0) || !scan_cell_flagged(false, 0, 0, false, 0, 1)) {
 		printf("FAIL: each single hint must flag\n");
+		fail++;
+	}
+
+	/* two operators on one cell share the network: no hint. A SIB missed on a weak cell: none either. */
+	if (scan_cell_flagged(false, SCAN_SIB1_ANOM_MULTI_PLMN, 0, false, 0, 0) ||
+	    !scan_cell_flagged(false, SCAN_SIB1_ANOM_MULTI_PLMN | SCAN_SIB1_ANOM_BARRED_SI, 0, false, 0, 0) ||
+	    scan_si_unseen_counts(1U << 5, 0, 2.0f) || !scan_si_unseen_counts(1U << 5, 0, 15.0f) ||
+	    scan_si_unseen_counts(1U << 5, 1U << 5, 15.0f)) {
+		printf("FAIL: shared network or weak cell\n");
 		fail++;
 	}
 

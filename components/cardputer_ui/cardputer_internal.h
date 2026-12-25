@@ -17,7 +17,7 @@ int cp_display_init(void);
 /* A row is drawn only when it changed. In a text UI_C_* change the colour from there on (they take no room), and
  * UI_BAR, a byte 1 + percent and a byte with the width in characters draw a bar. sel: the selected line's background. */
 void cp_row_text(int row, const char *text, bool sel);
-void cp_row_top(int row, const char *text, struct ui_batt batt, enum ui_run run, bool paused, unsigned tick);
+void cp_row_top(int row, const char *text, struct ui_batt batt, enum ui_run run, bool paused, bool usb, unsigned tick);
 
 #define UI_C_TEXT  "\x01"
 #define UI_C_LABEL "\x02"	/* what a value is; also what is not known */
@@ -50,6 +50,8 @@ enum ui_sound cp_sound_test(void); /* all in turn, up to the first that fails */
  * /stinglite/<name>, after head in a new file. */
 enum ui_sd cp_sd_open(void);
 void cp_sd_close(void);
+/* The folder of the logs (UI_FOLDER_MAX characters at most); made when the card is there. */
+void cp_sd_folder(const char *name);
 bool cp_sd_add(const char *name, const char *head, const char *line);
 
 /* cardputer_batt.c: 0 on success. cp_batt_tick() samples when 2 s have passed: true with a new value. */

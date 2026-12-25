@@ -8,6 +8,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "serial_tail.h"
 #include "ui_layout.h"
 #include "ui_state.h"
 
@@ -78,10 +79,13 @@ enum ui_sound cardputer_ui_sound_test(void);
 /* The start screen; the next cardputer_ui_render() replaces it. */
 void cardputer_ui_splash(void);
 enum ui_sound cardputer_ui_sound_cell(enum ui_level level);
-/* The microSD card: looks for it (UI_SD_OK: it can be written), lets it go, adds a line to /stinglite/<name>. */
+/* The microSD card: looks for it (UI_SD_OK: it can be written), lets it go, adds a line to <name> in the logs' folder. */
 enum ui_sd cardputer_ui_sd_open(void);
 void cardputer_ui_sd_close(void);
+void cardputer_ui_sd_folder(const char *name);
 bool cardputer_ui_sd_add(const char *name, const char *head, const char *line);
+/* What the Serial page shows; it is read while the page is drawn. */
+void cardputer_ui_serial(const struct serial_tail *t);
 /* The help overlay (the `?` legend). */
 void cardputer_ui_show_help(const struct ui_model *m);
 

@@ -68,6 +68,11 @@ uint64_t scan_si_unseen(uint64_t announced_mask, uint64_t seen_mask)
 	return announced_mask & ours & ~seen_mask;
 }
 
+bool scan_si_unseen_counts(uint64_t announced_mask, uint64_t seen_mask, float snr_db)
+{
+	return snr_db >= 10.0f && scan_si_unseen(announced_mask, seen_mask) != 0;
+}
+
 unsigned scan_priority_hints(bool lte_prio_set, unsigned lte_prio,
 			     bool legacy_prio_set, unsigned legacy_prio)
 {
@@ -89,7 +94,7 @@ unsigned scan_cell_identity_anomalies(int32_t khz, unsigned sib1_band, int pci)
 bool scan_cell_flagged(bool sib1_incomplete, unsigned sib1_anom, unsigned si_anom, bool si_unseen,
 		       unsigned prio_hints, unsigned id_anom)
 {
-	return sib1_incomplete || sib1_anom || si_anom || si_unseen || prio_hints || id_anom;
+	return sib1_incomplete || (sib1_anom & ~(unsigned)SCAN_SIB1_ANOM_MULTI_PLMN) || si_anom || si_unseen || prio_hints || id_anom;
 }
 
 static bool mib_vote_valid(const struct scan_mib_vote *v)

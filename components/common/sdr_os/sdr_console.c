@@ -121,6 +121,10 @@ static ALWAYS_INLINE void con_put(uint8_t c)
 	}
 }
 
+static void (*con_tap)(const char *buf, size_t len);
+
+void sdr_console_set_tap(void (*fn)(const char *buf, size_t len)) { con_tap = fn; }
+
 IRAM_ATTR int sdr_console_write(const char *buf, size_t len)
 {
 	bool locked = con_lock();
@@ -137,6 +141,7 @@ IRAM_ATTR int sdr_console_write(const char *buf, size_t len)
 	const bool dropped = con_dropped;
 	con_dropped = false;
 	con_unlock(locked);
+	if (locked && con_tap) con_tap(buf, len);
 	return dropped ? -1 : 0;
 }
 

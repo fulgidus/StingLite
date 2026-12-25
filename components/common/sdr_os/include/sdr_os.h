@@ -244,6 +244,10 @@ static inline void *sdr_malloc(size_t n)
 /* Write len bytes; 0 when all went into the FIFO, -1 when some were dropped. */
 int sdr_console_write(const char *buf, size_t len);
 
+/* Also gives every write to fn, after it went out and outside the console's lock (not from an interrupt). fn may print
+ * nothing. NULL: none. */
+void sdr_console_set_tap(void (*fn)(const char *buf, size_t len));
+
 /* printf into a 160-byte stack buffer (longer lines: heap), then sdr_console_write(). */
 int sdr_console_printf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 int sdr_console_vprintf(const char *fmt, va_list ap);

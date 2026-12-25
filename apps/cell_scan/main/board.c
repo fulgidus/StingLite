@@ -22,6 +22,8 @@
 #include "scan_log.h"
 #include "scan_saved.h"
 #include "sdr_os.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 
 static const struct cell *g_scan_cells;	/* app_main.c's array: converted when drawn, a second copy costs 9 KB of RAM */
 static struct ui_state g_state = {.page = UI_PAGE_OVERVIEW, .sel = 0, .help = false};
@@ -31,6 +33,9 @@ static bool g_keep;	/* the scan that runs is kept in flash */
 static int g_kept_permille;
 static unsigned g_boot;
 static bool g_anon_due;	/* a scan ran since the last anonymous line */
+static struct serial_tail g_serial;	/* the console's last output */
+static int64_t g_usb_us = INT64_MIN / 2;	/* the last byte that came in on the USB port */
+static bool g_usb_cmd;	/* the command that runs came from there */
 static bool g_stop;	/* the stop key: kept until the scan or the lock takes it */
 
 /* The detection engine's verdict for one cell (scan_verdict.h): downgrade from the priorities decoded (plus
@@ -151,9 +156,65 @@ static void log_line(const char *name, const char *head, const char *line)
 	if (g_model.sd == UI_SD_OK && !cardputer_ui_sd_add(name, head, line)) g_model.sd = UI_SD_ERROR;
 }
 
+static portMUX_TYPE g_serial_lock = portMUX_INITIALIZER_UNLOCKED; /* the PHY worker may print too */
+
+static void serial_flush(void)
+{
+	static bool busy;
+	char chunk[SERIAL_ROOM / 2 + 1];
+	uint32_t lost;
+
+	if (busy) return; /* a driver's message about the card, printed from here */
+	busy = true;
+	while (g_model.serial && g_model.sd == UI_SD_OK && serial_waiting(&g_serial)) {
+		portENTER_CRITICAL(&g_serial_lock);
+		(void)serial_take(&g_serial, chunk, sizeof(chunk), &lost);
+		portEXIT_CRITICAL(&g_serial_lock);
+		if (lost) {
+			char note[40];
+			(void)snprintf(note, sizeof(note), "\n[%u characters lost]\n", (unsigned)lost);
+			log_line("serial.txt", "", note);
+		}
+		log_line("serial.txt", "", chunk);
+	}
+	busy = false;
+}
+
+static TaskHandle_t g_task;	/* the one that scans and runs the screens */
+
+/* sdr_console_set_tap(): any task. The card is written from ours only, before the next text would push this one out. */
+static void serial_tap(const char *buf, size_t len)
+{
+	portENTER_CRITICAL(&g_serial_lock);
+	serial_put(&g_serial, buf, len);
+	portEXIT_CRITICAL(&g_serial_lock);
+	if (g_model.serial && serial_waiting(&g_serial) > SERIAL_ROOM * 3 / 4 && xTaskGetCurrentTaskHandle() == g_task) serial_flush();
+}
+
+/* Between captures: the rest of the text to the card every few seconds, the icon off when the port is quiet. True: draw. */
+static bool serial_tick(void)
+{
+	static int64_t flushed;
+	static uint32_t drawn;
+	const int64_t now = esp_timer_get_time();
+	const bool usb = g_usb_cmd || now - g_usb_us < 3000000;
+	bool draw = usb != g_model.usb;
+
+	g_model.usb = usb;
+	if (now - flushed > 5000000) {
+		flushed = now;
+		serial_flush();
+	}
+	if (g_state.page == UI_PAGE_SERIAL && drawn != g_serial.in) {
+		drawn = g_serial.in;
+		draw = true;
+	}
+	return draw;
+}
+
 static void log_card(void)
 {
-	g_model.sd = g_model.log == UI_LOG_OFF ? UI_SD_UNUSED : cardputer_ui_sd_open();
+	g_model.sd = g_model.log == UI_LOG_OFF && !g_model.serial ? UI_SD_UNUSED : cardputer_ui_sd_open();
 }
 
 /* Per cell of the running scan: 1 + the level (enum ui_level) its sound was for, 0: none yet. */
@@ -217,9 +278,10 @@ static void board_progress(int32_t khz, int n, int permille, const struct cell *
 void board_busy(bool busy)
 {
 	g_busy = busy;
+	g_usb_cmd = busy && esp_timer_get_time() - g_usb_us < 1000000;
 	g_stop = g_model.stopping = false;
 	g_model.run = UI_RUN_IDLE;
-	if (!busy) board_frame();
+	if (!busy || serial_tick()) board_frame();
 }
 
 void board_scan_start(const struct cell *cells, bool keep, bool resume)
@@ -286,8 +348,22 @@ static void setting(enum ui_setting which)
 	} else if (which == UI_SET_LOG) {
 		g_model.log = (enum ui_log)((g_model.log + 1) % UI_LOG_COUNT);
 		(void)board_value_store("ui_log", g_model.log);
-		if (g_model.log == UI_LOG_OFF) cardputer_ui_sd_close();
+		if (g_model.log == UI_LOG_OFF && !g_model.serial) cardputer_ui_sd_close();
 		log_card();
+	} else if (which == UI_SET_SERIAL) {
+		if (g_model.serial) serial_flush();
+		else serial_skip(&g_serial); /* from now on */
+		g_model.serial = !g_model.serial;
+		(void)board_value_store("ui_serial", g_model.serial);
+		if (g_model.log == UI_LOG_OFF && !g_model.serial) cardputer_ui_sd_close();
+		log_card();
+	} else if (which == UI_SET_FOLDER) {
+		serial_flush();
+		(void)snprintf(g_model.folder, sizeof(g_model.folder), "%s", g_state.text);
+		(void)board_text_store("ui_folder", g_model.folder);
+		cardputer_ui_sd_folder(g_model.folder);
+		g_model.sd = cardputer_ui_sd_open(); /* also with the logs off: makes the folder and says whether it can */
+		if (g_model.log == UI_LOG_OFF && !g_model.serial) cardputer_ui_sd_close();
 	}
 }
 
@@ -301,6 +377,10 @@ void board_started(void)
 	g_model.sound = board_value_load("ui_sound", &v) != 0 || v != 0; /* on until switched off */
 	g_model.log = board_value_load("ui_log", &v) == 0 && v > UI_LOG_OFF && v < UI_LOG_COUNT ? (enum ui_log)v : UI_LOG_OFF;
 	g_model.wide = scan_wide = board_value_load("ui_wide", &v) != 0 || v != 0;
+	g_model.serial = board_value_load("ui_serial", &v) == 0 && v != 0;
+	if (board_text_load("ui_folder", g_model.folder, sizeof(g_model.folder)) != 0 || !g_model.folder[0])
+		(void)snprintf(g_model.folder, sizeof(g_model.folder), "stinglite");
+	cardputer_ui_sd_folder(g_model.folder);
 	if (g_model.sound) g_model.sound_state = cardputer_ui_sound_start();
 	log_card();
 	while (esp_timer_get_time() < splash_end && cardputer_ui_event().key == UI_KEY_NONE) sdr_sleep_us(20000);
@@ -332,6 +412,11 @@ void board_scan_done(const struct cell *cells, int n)
 		char line[96];
 		if (scan_log_anon(line, sizeof(line), cells, cvs, lim, !g_model.paused) > 0) log_line("anon.csv", scan_log_anon_head, line);
 	}
+	if (g_model.log == UI_LOG_FULL && g_anon_due) {
+		char line[120];
+		if (scan_log_scan(line, sizeof(line), &scan_stats, n, !g_model.paused, g_boot, (unsigned)(esp_timer_get_time() / 1000000)) > 0)
+			log_line("scans.csv", scan_log_scan_head, line);
+	}
 	g_anon_due = false;
 	g_model.seen_mask = 0;
 	g_model.lte_set = g_model.legacy_set = false;
@@ -353,7 +438,9 @@ void board_scan_done(const struct cell *cells, int n)
 	const enum scan_cell_verdict worst = lim > 0 ? scan_detect_worst(cvs, lim) : SCAN_CELL_CLEAN;
 	char sum[UI_COLS + 1];
 
-	if (lim <= 0) (void)snprintf(sum, sizeof(sum), "no cells");
+	if (lim <= 0 && scan_stats.not_heard) (void)snprintf(sum, sizeof(sum), "no cells, %d points not heard", scan_stats.not_heard);
+	else if (lim <= 0 && scan_stats.weak) (void)snprintf(sum, sizeof(sum), "no cells, %d too weak", scan_stats.weak);
+	else if (lim <= 0) (void)snprintf(sum, sizeof(sum), "no cells");
 	else if (worst == SCAN_CELL_CLEAN && unread == lim) (void)snprintf(sum, sizeof(sum), "none, no cell was read");
 	else if (unread) (void)snprintf(sum, sizeof(sum), "%s, %d/%d not read", scan_cell_verdict_name(worst), unread, lim);
 	else (void)snprintf(sum, sizeof(sum), "%s (%d cells)", scan_cell_verdict_name(worst), lim);
@@ -406,6 +493,7 @@ static bool board_poll(void)
 	const unsigned tick = (unsigned)(esp_timer_get_time() / 300000);
 
 	board_keys();
+	(void)serial_tick(); /* drawn with the tick */
 	if (tick != g_model.tick) {
 		g_model.tick = tick;
 		board_frame();
@@ -423,9 +511,12 @@ static int board_getc(void)
 		}
 	} else {
 		board_keys();
-		if (cardputer_ui_battery(&g_model.batt_pct, &g_model.charging)) board_frame();
+		const bool batt = cardputer_ui_battery(&g_model.batt_pct, &g_model.charging);
+		if (serial_tick() || batt) board_frame();
 	}
-	return sdr_console_getc();
+	const int ch = sdr_console_getc();
+	if (ch >= 0) g_usb_us = esp_timer_get_time();
+	return ch;
 }
 
 void board_display_init(const struct board_actions *b)
@@ -434,6 +525,10 @@ void board_display_init(const struct board_actions *b)
 				     .xtal = b->xtal, .diag = b->diag, .reset = b->reset, .setting = setting};
 
 	const int rc = cardputer_ui_init(&a);
+
+	g_task = xTaskGetCurrentTaskHandle();
+	cardputer_ui_serial(&g_serial);
+	sdr_console_set_tap(serial_tap);
 
 	if (rc != 0) {
 		sdr_console_printf("cell_scan: the screen did not start (%d)\n", rc);

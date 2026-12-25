@@ -16,6 +16,7 @@ enum ui_page {
 	UI_PAGE_METER,      /* the lock's signal, else the strongest cells */
 	UI_PAGE_SETTINGS,   /* sound, log on the SD card, 15/20 MHz cells */
 	UI_PAGE_DIAG,       /* clock correction, gain, heap, version, battery */
+	UI_PAGE_SERIAL,     /* the last lines on the USB port */
 	UI_PAGE_COUNT,
 };
 
@@ -28,6 +29,7 @@ enum ui_key {
 	UI_KEY_ENTER,
 	UI_KEY_ESC,
 	UI_KEY_ASCII,
+	UI_KEY_BUTTON,      /* G0: s, also while a name is typed */
 };
 
 struct ui_event { enum ui_key key; char ch; };            /* ch only for UI_KEY_ASCII */
@@ -35,9 +37,10 @@ struct ui_event { enum ui_key key; char ch; };            /* ch only for UI_KEY_
 enum ui_run { UI_RUN_IDLE, UI_RUN_SCAN, UI_RUN_LOCK };     /* what the radio does now */
 
 enum ui_log { UI_LOG_OFF, UI_LOG_ANON, UI_LOG_FULL, UI_LOG_COUNT };
-enum ui_sd { UI_SD_UNUSED, UI_SD_OK, UI_SD_NONE, UI_SD_ERROR, UI_SD_MEMORY };
+enum ui_sd { UI_SD_UNUSED, UI_SD_OK, UI_SD_NONE, UI_SD_ERROR, UI_SD_MEMORY, UI_SD_FOLDER };
 enum ui_sound { UI_SOUND_OK, UI_SOUND_CHIP, UI_SOUND_MEMORY, UI_SOUND_ERROR };
-enum ui_setting { UI_SET_SOUND, UI_SET_TEST, UI_SET_LOG, UI_SET_WIDE, UI_SET_COUNT };
+enum { UI_FOLDER_MAX = 20 };                               /* characters of the log folder's name */
+enum ui_setting { UI_SET_SOUND, UI_SET_TEST, UI_SET_LOG, UI_SET_SERIAL, UI_SET_FOLDER, UI_SET_WIDE, UI_SET_COUNT };
 
 struct ui_model {                                          /* the data the screens show */
 	int ncells, sel;                                         /* list selection (0..ncells-1) */
@@ -47,6 +50,8 @@ struct ui_model {                                          /* the data the scree
 	unsigned tick;                                           /* moves the icon while the radio works */
 	int batt_pct; bool charging;
 	bool sound, wide, sound_tested; enum ui_sound sound_state; enum ui_log log; enum ui_sd sd;
+	bool serial, usb;                                        /* serial log on the card; the USB port is in use */
+	char folder[UI_FOLDER_MAX + 1];                          /* the logs' folder on the card */
 	uint64_t seen_mask; int lte_prio, legacy_prio; bool lte_set, legacy_set;
 	int crystal_ppb; bool crystal_stored;
 	int signal_db, snr_db;                                   /* the strongest cell of the last scan */
@@ -66,7 +71,8 @@ enum ui_action {
 	UI_ACT_SETTING,     /* the next value of setting ui_state.set */
 };
 
-struct ui_state { enum ui_page page; int sel; bool help; int set; };
+/* edit: the folder's name is typed into text; enter gives UI_ACT_SETTING with set UI_SET_FOLDER, esc drops it. */
+struct ui_state { enum ui_page page; int sel; bool help; int set; bool edit; char text[UI_FOLDER_MAX + 1]; };
 
 /* Apply a key: page switching, selection, help toggle, quick-action letters. Fills *act.
  * While help is open any key closes it (act stays UI_ACT_NONE, the page does not move).

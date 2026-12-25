@@ -92,9 +92,10 @@ surface and the keys drive it; the USB console stays as it is.
 - **Screens** (left/right cycle, wrapping): **Overview** (progress, cells, verdict), **Cells** (one row per cell;
   up/down selects), **Capture** (prach-ConfigIndex/RA-RNTI, null cipher, redirect, IMSI request, seen SIBs),
   **Meter** (the strongest cells during a scan, or the followed cell's level), **Settings**, **Diag** (clock
-  correction, gain, memory, stack left, build stamp, battery voltage), **Details** (the selected cell). Green is
+  correction, gain, memory, stack left, build stamp, battery voltage), **Serial** (the last lines on the USB port),
+  **Details** (the selected cell). Green is
   clean, amber a hint, red suspicious, grey not read. The title bar shows an icon while a scan runs, is stopped, or a
-  cell is followed.
+  cell is followed, and a plug while commands come in on the USB port.
 - **Keys:** the **G0** button on the edge, or `s`, starts the scan, stops it, and goes on from where it stopped; `n`
   starts from the beginning. The scan goes on while the pages change. The arrow keys (`;` up, `.` down, `,` left, `/`
   right, with or without Fn) move, `Enter` acts (opens a cell, follows it on Meter, changes a setting), `ESC` (the
@@ -103,15 +104,18 @@ surface and the keys drive it; the USB console stays as it is.
 - **After a restart** a full scan that was not finished can go on (G0): its cells and place are kept in flash, for the
   same firmware build only. It does not start by itself. A finished scan, or a new one, removes them.
 - **Settings** (kept in flash): *sound* (default on: a tune with the splash screen, a coin for a new
-  cell, two groups of three beeps for a hint, a rising "whoop whoop" for a serious verdict); *log on SD* (default off); *15/20 MHz* (default read; "skip" leaves these cells at their MIB).
+  cell, two groups of three beeps for a hint, a rising "whoop whoop" for a serious verdict); *log on SD* (default off); *serial on SD* (default off); *log folder*; *15/20 MHz* (default read; "skip" leaves these cells at their MIB).
   *audio test* plays all four, also with the sounds off or during a scan. The page says when a sound could not
   play, and why.
-- **Log on the SD card** (FAT, folder `stinglite`; the card is never formatted). *anon* adds one line per scan to
+- **Log on the SD card** (FAT, folder `stinglite` unless you type another name in *log folder*; the card is never formatted).
+  *serial on SD* writes all the console's text to `serial.txt`; it holds cell ids, so it shows where you were even when
+  the scan log is on *anon*. *anon* adds one line per scan to
   `anon.csv` with counts of verdicts only: no cell, network, frequency, time or signal. *full* adds a line per cell to
-  `full.csv` and the followed cell's levels to `follow.csv`: **it tells where you were**, so do not share it. The
+  `full.csv` the followed cell's levels to `follow.csv`, and a line per scan to `scans.csv` (points
+  searched, not tunable, not heard, listened to again, weak signals not confirmed): **it tells where you were**, so do not share it. The
   columns `sib1`, `sib1_tries` and `sib1_rc` say if SIB1 was read, in how many captures, and why not.
 - **15 and 20 MHz cells without PSRAM:** the decoder works in memory the scan and the capture already own, so it needs
-  no free heap. Not tried on this board yet. A cell that is not read shows "not read", never "clean".
+  no free heap. Tried on this board with a 20 MHz cell of 4 ports (SIB1, SIB3, SIB5-7). A cell that is not read shows "not read", never "clean".
 - **Battery icon:** three cells at the top right plus a bolt while charging. There is no charger-status pin on
   the ADV: the bolt is a heuristic (the voltage rose by ≥30 mV over the last ~30 s), so it can be wrong near a
   full or flat battery. The Diag page shows the voltage. The percentage is a linear 3.3–4.2 V map of the divider voltage; the divider ratio

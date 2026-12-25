@@ -61,6 +61,7 @@ void sss_detect(const float *x, int n, const struct pss_cand *pss, struct sss_hi
  * phase's SSS; the strongest SSS wins. 2: a cell (SSS >= CS_SSS_MIN and 1.8 x the next hypothesis); 1: maybe one
  * (>= CS_SSS_WEAK and 2 x; a weak or same-frequency cell, but strong cells 100-500 kHz away fake these with a wrong
  * PCI: keep only if its MIB's CRC agrees); 0: none. */
+#define CS_PSS_AGAIN 0.27f	/* worth listening again: noise alone gets here once in 1,500 bursts on the PC */
 #define CS_PSS_MIN 0.3f	/* worth an SSS (noise <= 0.26 in the probe flight) */
 #define CS_SSS_MIN 0.4f	/* noise and off-raster PSS peaks <= 0.24 on the PC */
 #define CS_SSS_WEAK 0.2f

@@ -427,7 +427,9 @@ SI`, `"sib1_barred_si":true`). The SI schedule is checked as well: a window that
 (` | si window overlaps`, `"si_window_overlap":true`) and a SIB announced in SIB1 but never decoded during
 the SI window sweep (` | announced SIB unseen`, `"si_unseen":true`). Two soft priority hints complete
 the picture: a legacy (SIB6/7) priority of 0 (` | legacy prio 0`, `"legacy_prio_zero":true`) and an LTE
-priority of 0 while a legacy one is present > 0 (` | lte prio 0 with legacy`, `"lte_prio_zero":true`).
+priority of 0 while a legacy one is present > 0 (` | lte prio 0 with legacy`, `"lte_prio_zero":true`). Several
+PLMNs alone (operators sharing a network) are shown but do not make the verdict a hint, and neither does an unseen SIB
+on a cell heard below 10 dB SNR.
 The cell identity is checked too: SIB1's `freqBandIndicator` against the band of the tuned frequency
 (` | band mismatch (SIB1 N)`, `"band_mismatch":true`) and a PCI outside 0..503 (` | pci out of range`,
 `"pci_out_of_range":true`). When SIB2 decodes, the cell's RA-RNTIs follow from its `prach-ConfigIndex`

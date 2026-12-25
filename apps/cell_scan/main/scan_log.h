@@ -13,6 +13,10 @@ extern const char scan_log_full_head[];
 /* boot: a number made at each start, uptime_s since then: the board has no clock. Length, or -1 when cut. */
 int scan_log_full(char *out, size_t size, const struct cell *c, enum scan_cell_verdict v, unsigned boot, unsigned uptime_s);
 
+/* A whole scan in numbers, also an empty one: how much of it the radio really heard. */
+extern const char scan_log_scan_head[];
+int scan_log_scan(char *out, size_t size, const struct scan_stats *s, int cells, bool finished, unsigned boot, unsigned uptime_s);
+
 /* One line for a whole scan, only counts. No cell number, network, frequency, band, signal, time or order: nothing that
  * leads to a place or a person, not even two lines put together. */
 extern const char scan_log_anon_head[];

@@ -7,10 +7,11 @@
 #include "ui_state.h"
 
 #include <stddef.h>
+#include <string.h>
 
 /* The page ring. The plan's walk says left from the overview lands on Details (the last page
  * before the overview in the ring) and right lands on Cells, so the ring is
- * Overview -> Cells -> Capture -> Meter -> Settings -> Diag -> Details -> Overview. */
+ * Overview -> Cells -> Capture -> Meter -> Settings -> Diag -> Serial -> Details -> Overview. */
 static const enum ui_page pagering[UI_PAGE_COUNT] = {
 	UI_PAGE_OVERVIEW,
 	UI_PAGE_CELLS,
@@ -18,6 +19,7 @@ static const enum ui_page pagering[UI_PAGE_COUNT] = {
 	UI_PAGE_METER,
 	UI_PAGE_SETTINGS,
 	UI_PAGE_DIAG,
+	UI_PAGE_SERIAL,
 	UI_PAGE_DETAILS,
 };
 
@@ -100,6 +102,26 @@ static enum ui_action while_running(struct ui_state *s, enum ui_action act, enum
 	}
 }
 
+/* A key while the folder's name is typed: letters, digits and -, which every FAT card takes. */
+static enum ui_action edit_key(struct ui_state *s, struct ui_event e)
+{
+	const size_t n = strlen(s->text);
+
+	if (e.key == UI_KEY_ESC) {
+		s->edit = false;
+	} else if (e.key == UI_KEY_ENTER && n > 0) {
+		s->edit = false;
+		return UI_ACT_SETTING;
+	} else if (e.key == UI_KEY_ASCII && e.ch == '\b') {
+		if (n > 0) s->text[n - 1] = '\0';
+	} else if (e.key == UI_KEY_ASCII && n < UI_FOLDER_MAX &&
+		   ((e.ch >= 'a' && e.ch <= 'z') || (e.ch >= 'A' && e.ch <= 'Z') || (e.ch >= '0' && e.ch <= '9') || e.ch == '-')) {
+		s->text[n] = e.ch;
+		s->text[n + 1] = '\0';
+	}
+	return UI_ACT_NONE;
+}
+
 enum ui_action ui_state_key(struct ui_state *s, struct ui_event e, const struct ui_model *m)
 {
 	int ncells = m ? m->ncells : 0;
@@ -110,6 +132,12 @@ enum ui_action ui_state_key(struct ui_state *s, struct ui_event e, const struct 
 	if (s->page < 0 || s->page >= UI_PAGE_COUNT)
 		s->page = UI_PAGE_OVERVIEW;
 	s->sel = clamp_sel(s->sel, ncells);
+
+	if (e.key == UI_KEY_BUTTON) {
+		s->edit = false;
+		e = (struct ui_event){UI_KEY_ASCII, 's'};
+	}
+	if (s->edit) return edit_key(s, e);
 
 	if (s->help) {		/* any key only closes the legend */
 		s->help = false;
@@ -136,7 +164,10 @@ enum ui_action ui_state_key(struct ui_state *s, struct ui_event e, const struct 
 			s->set = clamp_sel(s->set + 1, UI_SET_COUNT);
 		break;
 	case UI_KEY_ENTER:
-		if (s->page == UI_PAGE_SETTINGS)
+		if (s->page == UI_PAGE_SETTINGS && s->set == UI_SET_FOLDER) {
+			s->edit = true;
+			s->text[0] = '\0';
+		} else if (s->page == UI_PAGE_SETTINGS)
 			act = UI_ACT_SETTING;
 		else if (s->page == UI_PAGE_OVERVIEW)
 			act = UI_ACT_SCAN;
@@ -184,6 +215,8 @@ const char *ui_state_title(const struct ui_state *s)
 		return "Settings";
 	case UI_PAGE_DIAG:
 		return "Diag";
+	case UI_PAGE_SERIAL:
+		return "Serial";
 	default:
 		return "Overview";
 	}
@@ -215,7 +248,9 @@ const char *ui_state_hint(const struct ui_state *s, const struct ui_model *m)
 			return "G0 stop scan  < > pages  ? help";
 		return "enter follow strongest  < > pages";
 	case UI_PAGE_SETTINGS:
-		return "^ v select  enter change  < > pages";
+		return s->edit ? "type a name  enter save  esc cancel" : "^ v select  enter change  < > pages";
+	case UI_PAGE_SERIAL:
+		return "< > pages  esc overview  ? help";
 	case UI_PAGE_DIAG:
 		return "r restart  < > pages  ? help";
 	default:

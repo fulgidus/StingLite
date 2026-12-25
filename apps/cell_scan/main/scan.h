@@ -91,6 +91,12 @@ int scan_run(const int32_t (*ranges)[2], int nranges, int step, int shifts, stru
  * on from there later, or 0 when it reached the end. */
 int scan_run_from(const int32_t (*ranges)[2], int nranges, int step, int shifts, struct cell *out, int n, int max,
 		  int32_t *next);
+/* The last scan_run_from() in numbers. again: points listened to longer for a signal near the noise; weak: those that
+ * looked like a cell and gave no MIB; not_heard: the radio returned no capture. */
+struct scan_stats {
+	int points, not_tunable, not_heard, again, weak, seconds;
+};
+extern struct scan_stats scan_stats;
 /* Signal meter: a line per PSS round (about a second) for cell pci (-1: the strongest) at khz until a key comes. */
 void scan_lock(int32_t khz, int pci, int shifts);
 /* Synthetic cells through the search on the chip: wrong ones, time per burst. */

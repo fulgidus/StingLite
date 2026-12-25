@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
-/* The Cardputer ADV's microSD card (SPI3): lines added to files in /stinglite. Each write opens and closes its file, so
+/* The Cardputer ADV's microSD card (SPI3): lines added to files in the logs' folder (stinglite unless set). Each write opens and closes its file, so
  * switching off loses nothing. The card is never formatted. */
 #include "cardputer_internal.h"
 #include "cardputer_pins.h"
@@ -19,6 +19,20 @@
 static const char mount[] = "/sd";
 static sdmmc_card_t *s_card;
 static bool s_bus;
+static char s_folder[UI_FOLDER_MAX + 1] = "stinglite";
+
+void cp_sd_folder(const char *name) { (void)snprintf(s_folder, sizeof(s_folder), "%s", name); }
+
+/* The folder, made when it is missing. */
+static enum ui_sd folder(void)
+{
+	char path[8 + UI_FOLDER_MAX];
+	struct stat st;
+
+	(void)snprintf(path, sizeof(path), "/sd/%s", s_folder);
+	(void)mkdir(path, 0775);
+	return stat(path, &st) == 0 && S_ISDIR(st.st_mode) ? UI_SD_OK : UI_SD_FOLDER;
+}
 
 static void unmount(void)
 {
@@ -29,7 +43,7 @@ static void unmount(void)
 enum ui_sd cp_sd_open(void)
 {
 	if (s_card) {
-		if (sdmmc_get_status(s_card) == ESP_OK) return UI_SD_OK;
+		if (sdmmc_get_status(s_card) == ESP_OK) return folder();
 		unmount();
 	}
 	if (!s_bus) {
@@ -51,18 +65,17 @@ enum ui_sd cp_sd_open(void)
 		s_card = NULL;
 		return err == ESP_ERR_NO_MEM ? UI_SD_MEMORY : err == ESP_FAIL ? UI_SD_ERROR : UI_SD_NONE; /* ESP_FAIL: no FAT on it */
 	}
-	(void)mkdir("/sd/stinglite", 0775);
-	return UI_SD_OK;
+	return folder();
 }
 
 void cp_sd_close(void) { unmount(); }
 
 bool cp_sd_add(const char *name, const char *head, const char *line)
 {
-	char path[40];
+	char path[24 + UI_FOLDER_MAX];
 
 	if (!s_card) return false;
-	(void)snprintf(path, sizeof(path), "/sd/stinglite/%s", name);
+	(void)snprintf(path, sizeof(path), "/sd/%s/%s", s_folder, name);
 	FILE *f = fopen(path, "a");
 	bool ok = f != NULL;
 

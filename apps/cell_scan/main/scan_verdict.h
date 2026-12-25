@@ -61,6 +61,9 @@ unsigned scan_si_schedule_anomalies(unsigned n_sched, unsigned window_ms, const 
  * SIBs we can decode (3, 5, 6, 7) count; other announced types (4, 8, 9, ...) are not ours to check.
  * Returns the mask of SIB numbers announced-but-unseen (0: nothing to say). */
 uint64_t scan_si_unseen(uint64_t announced_mask, uint64_t seen_mask);
+/* The same as a hint: only from a cell heard well (SNR 10 dB up). On a weak one a SIB is missed by the radio, not by
+ * the cell. */
+bool scan_si_unseen_counts(uint64_t announced_mask, uint64_t seen_mask, float snr_db);
 
 /* Soft priority hints (not the downgrade verdict): the broadcast priorities decoded are legal in
  * 36.331 (0..7, 0 = lowest priority) but some combinations read as "this cell's priorities are
@@ -95,7 +98,7 @@ unsigned scan_cell_identity_anomalies(int32_t khz, unsigned sib1_band, int pci);
 int scan_band_of_khz(int32_t khz);
 
 /* A cell is "flagged" (the pocket LED amber) when any soft hint applies: incomplete SIB1, a SIB1
- * anomaly, an SI schedule anomaly, an announced-but-unseen SIB, a priority hint or an identity check. */
+ * anomaly other than MULTI_PLMN (operators sharing a network: common, shown but no hint), an SI schedule anomaly, an announced-but-unseen SIB, a priority hint or an identity check. */
 bool scan_cell_flagged(bool sib1_incomplete, unsigned sib1_anom, unsigned si_anom, bool si_unseen,
 		       unsigned prio_hints, unsigned id_anom);
 

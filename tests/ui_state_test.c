@@ -53,7 +53,7 @@ int main(void)
 	/* left from details -> diag (the ring: ... Diag -> Details -> Overview) */
 	ui_state_key(&s, key(UI_KEY_LEFT), &m);
 	ui_state_key(&s, key(UI_KEY_LEFT), &m);
-	fail = chk(s.page == UI_PAGE_DIAG, "left twice from overview -> diag", fail);
+	fail = chk(s.page == UI_PAGE_SERIAL, "left twice from overview -> serial", fail);
 	s.page = UI_PAGE_OVERVIEW;
 	ui_state_key(&s, key(UI_KEY_RIGHT), &m);
 	fail = chk(s.page == UI_PAGE_CELLS, "right from overview -> cells", fail);
@@ -181,6 +181,26 @@ int main(void)
 	m.run = UI_RUN_SCAN;
 	fail = chk(ui_state_key(&s, key(UI_KEY_ENTER), &m) == UI_ACT_SETTING, "enter changes a setting, also in a scan", fail);
 	m.run = UI_RUN_IDLE;
+	/* the log folder's name */
+	s.set = UI_SET_FOLDER;
+	act = ui_state_key(&s, key(UI_KEY_ENTER), &m);
+	fail = chk(act == UI_ACT_NONE && s.edit && !s.text[0], "enter on the folder starts typing", fail);
+	fail = chk(ui_state_key(&s, key(UI_KEY_ENTER), &m) == UI_ACT_NONE && s.edit, "an empty name is not taken", fail);
+	for (const char *p = "sr/. l\\-1x"; *p; p++) fail = chk(ui_state_key(&s, ch(*p), &m) == UI_ACT_NONE, "typing fires nothing", fail);
+	ui_state_key(&s, ch('\b'), &m);
+	ui_state_key(&s, key(UI_KEY_RIGHT), &m);
+	fail = chk(strcmp(s.text, "srl-1") == 0 && s.page == UI_PAGE_SETTINGS && !s.help, "only letters, digits and -", fail);
+	fail = chk(ui_state_key(&s, key(UI_KEY_ENTER), &m) == UI_ACT_SETTING && !s.edit && s.set == UI_SET_FOLDER, "enter saves the name", fail);
+	ui_state_key(&s, key(UI_KEY_ENTER), &m);
+	for (int i = 0; i < UI_FOLDER_MAX + 5; i++) ui_state_key(&s, ch('a'), &m);
+	fail = chk(strlen(s.text) == UI_FOLDER_MAX, "a long name is cut", fail);
+	for (int i = 0; i < UI_FOLDER_MAX + 5; i++) ui_state_key(&s, ch('\b'), &m);
+	fail = chk(!s.text[0] && s.edit, "delete stops at the start", fail);
+	fail = chk(ui_state_key(&s, key(UI_KEY_ESC), &m) == UI_ACT_NONE && !s.edit && s.page == UI_PAGE_SETTINGS, "esc drops the name", fail);
+	ui_state_key(&s, key(UI_KEY_ENTER), &m);
+	fail = chk(ui_state_key(&s, key(UI_KEY_BUTTON), &m) == UI_ACT_SCAN && !s.edit, "G0 scans also while typing", fail);
+	s.page = UI_PAGE_SERIAL;
+	fail = chk(strcmp(ui_state_title(&s), "Serial") == 0, "title serial", fail);
 	s.page = UI_PAGE_DIAG;
 	fail = chk(strcmp(ui_state_title(&s), "Diag") == 0, "title diag", fail);
 	s.page = UI_PAGE_OVERVIEW;

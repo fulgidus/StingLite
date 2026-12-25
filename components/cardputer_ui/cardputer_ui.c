@@ -15,6 +15,7 @@
 static struct ui_actions s_actions;
 static void (*s_cell_at)(int i, struct ui_cell *out);
 static int s_ncells;
+static const struct serial_tail *s_serial;
 static bool s_ready;
 static char s_stamp[40], s_heap[48], s_gain[24], s_summary[UI_COLS + 1];
 static enum ui_level s_summary_level;
@@ -59,7 +60,7 @@ static void draw_screen(const struct ui_state *s, const struct ui_model *m, cons
 	const struct ui_batt batt = ui_batt_icon(m->batt_pct, m->charging);
 
 	ui_top_row(s->help ? "Keys" : ui_state_title(s), m->batt_pct, m->charging, row);
-	cp_row_top(0, row, batt, m->run, m->paused, m->tick);
+	cp_row_top(0, row, batt, m->run, m->paused, m->usb, m->tick);
 	for (int i = 0; i < UI_CONTENT_ROWS; i++) cp_row_text(1 + i, i < n ? lines[i] : "", i == sel);
 	ui_hint_row(ui_state_hint(s, m), row);
 	cp_row_text(UI_ROWS - 1, row, false);
@@ -242,8 +243,9 @@ void cardputer_ui_render(const struct ui_state *s, const struct ui_model *m)
 			"everything, shows where you are",
 		};
 		static const char *const card[] = {
-			UI_C_LABEL "not used", UI_C_GOOD "ready, folder stinglite", UI_C_BAD "not found",
+			UI_C_LABEL "not used", UI_C_GOOD "ready", UI_C_BAD "not found",
 			UI_C_BAD "not readable (FAT only)", UI_C_BAD "no memory for it",
+			UI_C_BAD "folder name not usable",
 		};
 
 		sel = s->set;
@@ -254,9 +256,14 @@ void cardputer_ui_render(const struct ui_state *s, const struct ui_model *m)
 		fmt_line(lines[n++], "audio test   %s", !m->sound_tested ? UI_C_LABEL "enter plays them all"
 			 : m->sound_state == UI_SOUND_OK ? UI_C_GOOD "played" : sound[m->sound_state] + strlen(UI_C_BAD "on, "));
 		fmt_line(lines[n++], "log on SD    %s", log[m->log]);
+		fmt_line(lines[n++], "serial on SD %s", m->serial ? UI_C_WARN "on" : UI_C_LABEL "off");
+		if (s->edit) fmt_line(lines[n++], "log folder   " UI_C_LIVE "%s_", s->text);
+		else fmt_line(lines[n++], "log folder   " UI_C_LABEL "%s", m->folder);
 		fmt_line(lines[n++], "15/20 MHz    %s", m->wide ? UI_C_GOOD "read" : UI_C_LABEL "skip");
 		lines[n++][0] = '\0';
-		fmt_line(lines[n++], UI_C_LABEL "log: %s", log_what[m->log]);
+		if (s->edit) fmt_line(lines[n++], UI_C_LABEL "letters, digits and -");
+		else if (s->set == UI_SET_SERIAL) fmt_line(lines[n++], UI_C_WARN "shows where you are, even with anon");
+		else fmt_line(lines[n++], UI_C_LABEL "log: %s", log_what[m->log]);
 		fmt_line(lines[n++], UI_C_LABEL "SD card      %s", card[m->sd]);
 		break;
 	}
@@ -272,6 +279,13 @@ void cardputer_ui_render(const struct ui_state *s, const struct ui_model *m)
 		fmt_line(lines[n++], UI_C_LABEL "keyboard %s", cp_kbd_ready() ? UI_C_TEXT "ok" : UI_C_BAD "not found");
 		fmt_line(lines[n++], UI_C_LABEL "colours  " UI_C_BAD "red " UI_C_WARN "amber " UI_C_GOOD "green " UI_C_LIVE "blue");
 		break;
+	case UI_PAGE_SERIAL: {
+		char rows[UI_CONTENT_ROWS][UI_COLS + 1];
+
+		if (s_serial) n = serial_rows(s_serial, rows[0], UI_CONTENT_ROWS, UI_COLS);
+		for (int i = 0; i < n; i++) fmt_line(lines[i], "%s", rows[i]);
+		break;
+	}
 	default: break;
 	}
 	for (int i = 0; i < n && i < UI_CONTENT_ROWS; i++) lp[i] = lines[i];
@@ -281,7 +295,7 @@ void cardputer_ui_render(const struct ui_state *s, const struct ui_model *m)
 struct ui_event cardputer_ui_event(void)
 {
 	if (!s_ready) return (struct ui_event){UI_KEY_NONE, 0};
-	if (cp_btn_hit()) return (struct ui_event){UI_KEY_ASCII, 's'};
+	if (cp_btn_hit()) return (struct ui_event){UI_KEY_BUTTON, 0};
 	return cp_kbd_poll();
 }
 
@@ -372,5 +386,7 @@ enum ui_sound cardputer_ui_sound_cell(enum ui_level level)
 }
 
 enum ui_sd cardputer_ui_sd_open(void) { return cp_sd_open(); }
+void cardputer_ui_sd_folder(const char *name) { cp_sd_folder(name); }
+void cardputer_ui_serial(const struct serial_tail *t) { s_serial = t; }
 void cardputer_ui_sd_close(void) { cp_sd_close(); }
 bool cardputer_ui_sd_add(const char *name, const char *head, const char *line) { return cp_sd_add(name, head, line); }

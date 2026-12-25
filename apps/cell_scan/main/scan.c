@@ -85,6 +85,32 @@ static int32_t ppb_for(int32_t ppb, float cfo_hz, int32_t khz)
 	return ppb - (int32_t)lroundf(cfo_hz * 1e9f / hz_of(khz));
 }
 
+/* A cell too weak for one burst: its number read twice at one point, each time not sure enough, is as good as one
+ * weak SSS (noise agrees with itself once in 2,000 pairs on the PC). The MIB still has to confirm it. */
+static struct {
+	int16_t pci;
+	uint8_t layout;
+} g_maybe[8];
+static int g_nmaybe;
+static float g_peak; /* the strongest PSS near this raster point, also below CS_PSS_MIN */
+
+static void maybe_reset(void)
+{
+	g_nmaybe = 0;
+	g_peak = 0;
+}
+
+static bool maybe_again(int pci, enum cs_layout layout)
+{
+	enum { room = sizeof(g_maybe) / sizeof(g_maybe[0]) };
+	for (int i = 0; i < g_nmaybe && i < room; i++)
+		if (g_maybe[i].pci == pci && g_maybe[i].layout == layout) return true;
+	g_maybe[g_nmaybe % room].pci = (int16_t)pci;
+	g_maybe[g_nmaybe % room].layout = (uint8_t)layout;
+	g_nmaybe = g_nmaybe + 1 < 2 * room ? g_nmaybe + 1 : room;
+	return false;
+}
+
 /* The cells of one burst (each root over CS_PSS_MIN, identified by its SSS) into found (by PCI, the best kept). */
 static int burst_cells(const struct esp_sdr_rx_burst *b, uint64_t t0, int shifts, struct cell *found, int n,
 		       int max)
@@ -108,11 +134,13 @@ static int burst_cells(const struct esp_sdr_rx_burst *b, uint64_t t0, int shifts
 		P("\n");
 	}
 	for (int r = 0; r < 3; r++) {
+		if (fabsf(h.cand[r][0].cfo_hz) <= raster_half_hz) g_peak = fmaxf(g_peak, h.cand[r][0].metric);
 		if (h.cand[r][0].metric < CS_PSS_MIN) continue;
 		if (!n1) n1 = cs_decimate(b->words, (int)b->count, CS_DEC / 2, g_x1);
 		struct cs_ident id;
 		/* Beyond +-50 kHz the cell belongs to the next raster point (100 kHz away), where it is nearer 0. */
-		const int sure = cs_identify(g_x0, n0, g_x1, n1, h.cand[r], &id);
+		int sure = cs_identify(g_x0, n0, g_x1, n1, h.cand[r], &id);
+		if (!sure && fabsf(id.pss.cfo_hz) <= raster_half_hz && maybe_again(id.pci, id.sss.layout)) sure = 1;
 		if (scan_diag)
 			P("diag   nid2 %d: pss %.3f %+.0f Hz -> sss %.3f (second %.3f) PCI %d sf %d layout %d half %d: %s\n", r,
 			  id.pss.metric, id.pss.cfo_hz, id.sss.metric, id.sss.second, id.pci, id.sss.sf, id.sss.layout,
@@ -245,13 +273,19 @@ static int read_mib(struct cell *c, uint64_t *frame_start, struct esp_sdr_rx_bur
 		start_cp = start;
 		esp_sdr_dl_set_cfo(0.0f);
 		const bool synced = esp_sdr_dl_sync(b->words, (int)b->count, &fst, &sf, &coh, NULL) == 0;
+		const float cfo_sync = synced ? esp_sdr_dl_get_cfo() : 0.0f;
+		if (c->weak && synced && sf == 5 && coh >= 0.25f) { /* a weak SSS took the other half of the frame */
+			*frame_start += 5U * (uint64_t)cyc_ms;
+			if (scan_diag) P("diag   MIB try %d: subframe 5 here (coherence %.2f), half a frame on\n", attempt, coh);
+			continue;
+		}
 		const bool crs_sf0 = synced && sf == 0 && coh >= 0.4f && fst >= 0 && fst + 160 < (int)b->count;
 		*precise = crs_sf0 && coh >= 0.8f;
 		if (crs_sf0) start = esp_sdr_dl_refine_cp_status(b->words, (int)b->count, fst, 400, false, NULL);
 		else esp_sdr_dl_set_cfo(0.0f);
 		struct esp_sdr_mib mib;
 		int mrc = esp_sdr_mib_decode(b->words, (int)b->count, start, &mib);
-		const float cfo_try = esp_sdr_dl_get_cfo();
+		float cfo_try = esp_sdr_dl_get_cfo();
 		const bool used_crs = crs_sf0 && mrc == 1;
 		if (mrc != 1 && crs_sf0 && start_cp != start) {
 			esp_sdr_dl_set_cfo(0.0f);
@@ -261,9 +295,21 @@ static int read_mib(struct cell *c, uint64_t *frame_start, struct esp_sdr_rx_bur
 				*precise = false; /* the CRS start lost */
 			}
 		}
+		/* A cell near the noise: the sync finds the same, right start again and again with a coherence of only
+		 * 0.2-0.4, while the cyclic prefix gives a wrong one. The CRC and the second frame decide. */
+		bool used_fst = false;
+		for (int k = 0; k < 2 && mrc != 1 && synced && sf == 0 && coh >= 0.2f && fst >= 0 && fst + 160 < (int)b->count; k++) {
+			esp_sdr_dl_set_cfo(k ? 0.0f : cfo_sync);
+			mrc = esp_sdr_mib_decode(b->words, (int)b->count, fst, &mib);
+			if (mrc != 1) continue;
+			start = fst;
+			cfo_try = esp_sdr_dl_get_cfo();
+			*precise = false;
+			used_fst = true;
+		}
 		if (scan_diag)
 			P("diag   MIB try %d: sync %s (sf %d coherence %.2f, start %d vs %d), cfo %+.0f Hz, decode %d\n", attempt,
-			  used_crs || (crs_sf0 && mrc != 1) ? (*precise ? "precise" : "crs") : "not used", sf, coh, fst, start,
+			  used_fst ? "weak crs" : used_crs || (crs_sf0 && mrc != 1) ? (*precise ? "precise" : "crs") : "not used", sf, coh, fst, start,
 			  cfo_try, mrc);
 		if (mrc != 1) continue;
 		if (*precise) { /* the strong-cell fast path: the sure CRS sync confirmed this frame */
@@ -516,7 +562,7 @@ static void read_sib2_diag(struct cell *c, uint64_t frame_start, struct esp_sdr_
  * a short 40 MS/s capture on the cell's PSS keeps the real cell and drops the image. */
 static bool real_cell(const struct cell *c)
 {
-	for (int k = 0; k < 2; k++) {
+	for (int k = 0; k < (c->weak ? 4 : 2); k++) { /* a weak one fades: more chances */
 		struct esp_sdr_rx_burst b;
 		uint64_t t0;
 		/* The PSS 150 us into the 409 us capture. */
@@ -575,6 +621,16 @@ static int by_khz(const void *a, const void *b)
 	return x->khz != y->khz ? (x->khz > y->khz) - (x->khz < y->khz) : x->pci - y->pci;
 }
 
+struct scan_stats scan_stats;
+
+/* A known cell this close: its PSS leaks here, nothing to listen again for. */
+static bool cell_near(const struct cell *c, int n, int32_t khz)
+{
+	for (int i = 0; i < n; i++)
+		if (labs(c[i].khz - khz) <= 500) return true;
+	return false;
+}
+
 /* Before each raster point: stop on a full table or on any key, and say so (the range header is already out). */
 static bool scan_stop(int32_t khz, int n, int max)
 {
@@ -600,6 +656,9 @@ int scan_run_from(const int32_t (*ranges)[2], int nranges, int step, int shifts,
 	const int64_t t = esp_timer_get_time();
 	const int32_t from = *next;
 	int points = 0, unreachable = 0, uncaptured = 0, total = 0, before = 0;
+	enum { again_max = 12, again_total = 240 }; /* rounds more at one point, in the whole scan (about 0.3 s each) */
+	int again_left = again_total;
+	memset(&scan_stats, 0, sizeof(scan_stats));
 	bool stopped = false;
 	*next = 0;
 	for (int r = 0; r < nranges; r++) total += (int)((ranges[r][1] - ranges[r][0]) / step) + 1;
@@ -622,8 +681,15 @@ int scan_run_from(const int32_t (*ranges)[2], int nranges, int step, int shifts,
 				continue;
 			}
 			struct cell found[6];
-			const int k = pss_round(shifts, found, 6);
+			maybe_reset();
+			int k = pss_round(shifts, found, 6);
 			bool cut = false;
+			/* Something near the noise: listen longer before calling the point empty. */
+			if (k == 0 && g_peak >= CS_PSS_AGAIN && again_left > 0 && !cell_near(out, n, khz)) {
+				scan_stats.again++;
+				for (int a = 0; a < again_max && k == 0 && again_left > 0 && !stop_asked(); a++, again_left--)
+					k = pss_round(shifts, found, 6);
+			}
 			if (k < 0) uncaptured++; /* the radio gave no burst: this point was not searched */
 			for (int i = 0; i < k && n < max; i++) {
 				/* A cell far off the LO shows at two raster points: the one nearer its offset 0 stays. */
@@ -635,12 +701,16 @@ int scan_run_from(const int32_t (*ranges)[2], int nranges, int step, int shifts,
 				if (!real_cell(&found[i])) continue; /* an image of a cell 16, 32 or 48 MHz away */
 				details(&found[i]);
 				if ((cut = stop_asked())) break; /* half read: not kept, this point is searched again */
-				if (found[i].weak && !found[i].nprb) continue; /* not confirmed by a MIB */
+				if (found[i].weak && !found[i].nprb) { /* not confirmed by a MIB */
+					scan_stats.weak += !cell_near(out, n, khz);
+					continue;
+				}
 				const bool again = j < n;
 				out[j] = found[i];
 				P("scan: cell at %ld.%ld MHz PCI %d%s\n", (long)(khz / 1000), (long)(khz % 1000 / 100),
 				  found[i].pci, found[i].nprb ? "" : " (no MIB)");
-				if (found[i].xtal_ok && labs(found[i].ppb) <= SCAN_XTAL_MAX_PPB && shifts > 3) { /* the crystal is known now: a narrower search */
+				/* Without the precise sync the MIB still puts the value within about 1 ppm. */
+				if (found[i].nprb && labs(found[i].ppb) <= SCAN_XTAL_MAX_PPB && shifts > 3) { /* the crystal is known now: a narrower search */
 					(void)esp_sdr_set_freq_corr_ppb(found[i].ppb);
 					shifts = 3;
 					P("scan: crystal %ld ppb from this cell; offset search now +-15 kHz\n", (long)found[i].ppb);
@@ -659,6 +729,11 @@ int scan_run_from(const int32_t (*ranges)[2], int nranges, int step, int shifts,
 	qsort(out, (size_t)n, sizeof(*out), by_khz);
 	P("scan: %d points (%d not tunable), %d cells, %.0f s\n", points, unreachable, n,
 	  (double)(esp_timer_get_time() - t) / 1e6);
+	scan_stats.points = points, scan_stats.not_tunable = unreachable, scan_stats.not_heard = uncaptured;
+	scan_stats.seconds = (int)((esp_timer_get_time() - t) / 1000000);
+	if (scan_stats.again)
+		P("scan: listened again at %d points; %d weak signals not confirmed%s\n", scan_stats.again, scan_stats.weak,
+		  again_left > 0 ? "" : " (time for it used up)");
 	if (uncaptured) P("scan: %d points not searched: the radio returned no capture there\n", uncaptured);
 	return n;
 }
@@ -666,22 +741,27 @@ int scan_run_from(const int32_t (*ranges)[2], int nranges, int step, int shifts,
 int scan_xtal_measure(const struct cell *cells, int n, int32_t *ppb, int *which)
 {
 	int best = -1;
-	for (int i = 0; i < n; i++)
-		if (cells[i].xtal_ok && (best < 0 || cells[i].signal_db > cells[best].signal_db)) best = i;
+	bool rough = false; /* only cells too weak for the precise sync: more readings, which have to agree */
+	for (int pass = 0; pass < 2 && best < 0; pass++) {
+		rough = pass > 0;
+		for (int i = 0; i < n; i++)
+			if ((rough ? cells[i].nprb != 0 : cells[i].xtal_ok) && (best < 0 || cells[i].signal_db > cells[best].signal_db)) best = i;
+	}
 	if (best < 0) return -1;
 	*which = best;
 	struct cell c = cells[best];
 	if (scan_tune(c.khz) != 0) return -1;
 	int32_t v[4];
 	int got = 0;
-	for (int k = 0; k < 6 && got < 4; k++) {
+	maybe_reset();
+	for (int k = 0; k < (rough ? 12 : 6) && got < 4; k++) {
 		struct cell f[6];
 		const int m = pss_round(3, f, 6);
 		for (int i = 0; i < m; i++) {
 			if (f[i].pci != c.pci) continue;
 			f[i].khz = c.khz;
 			details(&f[i]);
-			if (f[i].xtal_ok) v[got++] = f[i].ppb;
+			if (got < 4 && (f[i].xtal_ok || (rough && f[i].nprb))) v[got++] = f[i].ppb;
 		}
 	}
 	if (got == 0) return -1;
@@ -691,6 +771,7 @@ int scan_xtal_measure(const struct cell *cells, int n, int32_t *ppb, int *which)
 			v[j] = v[j - 1];
 			v[j - 1] = s;
 		}
+	if (rough && (got < 2 || v[got - 1] - v[0] > 1500)) return -1;
 	*ppb = v[got / 2];
 	return 0;
 }
@@ -704,6 +785,7 @@ void scan_lock(int32_t khz, int pci, int shifts)
 	P("lock: %ld.%ld MHz, a line about every second; any key stops\n", (long)(khz / 1000), (long)(khz % 1000 / 100));
 	while (sdr_console_getc() >= 0) {
 	}
+	maybe_reset();
 	for (int s = 0; s < 600 && sdr_console_input_getc() < 0; s++) {
 		const int64_t t = esp_timer_get_time();
 		struct cell f[6];
@@ -752,7 +834,7 @@ static struct scan_signals cell_signals(const struct cell *c)
 		.hint = scan_cell_flagged(c->sib1 && scan_sib1_incomplete(c->n_sched),
 					  c->sib1 ? scan_sib1_anomalies(c->n_sched, c->si.nplmn, c->si.barred) : 0,
 					  c->sib1 ? (c->si_overflow ? SCAN_SI_ANOM_WINDOW_OVERFLOW : SCAN_SI_ANOM_NONE) : 0,
-					  c->sib1 && scan_si_unseen(c->sib_schedule_mask, c->sib_seen_mask) != 0,
+					  c->sib1 && scan_si_unseen_counts(c->sib_schedule_mask, c->sib_seen_mask, c->snr_db),
 					  scan_priority_hints(c->lte_prio_set, c->lte_prio, c->legacy_prio_set,
 							      c->legacy_prio),
 					  ida),
