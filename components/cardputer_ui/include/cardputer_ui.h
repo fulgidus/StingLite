@@ -71,8 +71,10 @@ struct ui_event cardputer_ui_event(void);
 void cardputer_ui_key(struct ui_state *s, struct ui_event e, const struct ui_model *m);
 /* Every 2 s: samples the battery and returns true. Not while the radio records. */
 bool cardputer_ui_battery(int *pct, bool *charging);
-/* The speaker: a short tune at the start, and for a cell whose verdict is not clean. Returns when it has played. */
+/* The speaker: a short tune at the start; for a new cell a coin (GOOD), beeps (WARN) or a whoop (BAD). Returns when it has played. */
 enum ui_sound cardputer_ui_sound_start(void);
+/* All the sounds in turn. */
+enum ui_sound cardputer_ui_sound_test(void);
 /* The start screen; the next cardputer_ui_render() replaces it. */
 void cardputer_ui_splash(void);
 enum ui_sound cardputer_ui_sound_cell(enum ui_level level);

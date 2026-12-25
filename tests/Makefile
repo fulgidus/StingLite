@@ -6,7 +6,7 @@ LTE_PHY := ../components/common/lte_phy/system_info.c
 SCAN_VERDICT := ../apps/cell_scan/main/scan_verdict.c
 SIB1_APP := ../apps/cell_scan/main/sib1.c
 
-TESTS := sib_golden sib1_golden sib1_app_golden scan_verdict_test sib1_incomplete_test sib1_anomaly_test si_schedule_test priority_hint_test identity_check_test verdict_led_test mib_combine_test rnti_chase_test foreign_dl_test imsi_request_test sib1_wide_test sib1_tdd_test mib_accept_test si_reader_test ui_layout_test ui_state_test kbd_decode_test scan_log_test
+TESTS := sib_golden sib1_golden sib1_app_golden scan_verdict_test sib1_incomplete_test sib1_anomaly_test si_schedule_test priority_hint_test identity_check_test verdict_led_test mib_combine_test rnti_chase_test foreign_dl_test imsi_request_test sib1_wide_test sib1_tdd_test mib_accept_test si_reader_test ui_layout_test ui_state_test kbd_decode_test scan_log_test sound_tones_test
 
 all: $(TESTS)
 
@@ -76,6 +76,9 @@ kbd_decode_test: kbd_decode_test.c ../components/cardputer_ui/kbd_decode.c
 scan_log_test: scan_log_test.c ../apps/cell_scan/main/scan_log.c $(SCAN_VERDICT)
 	$(CC) $(CFLAGS) $(INC) -I ../apps/cell_scan/main $^ -o $@
 
+sound_tones_test: sound_tones_test.c ../components/cardputer_ui/sound_tones.c
+	$(CC) $(CFLAGS) $(INC) -I ../components/cardputer_ui $^ -o $@ -lm
+
 test: $(TESTS)
 	./sib1_golden
 	./sib_golden
@@ -99,6 +102,7 @@ test: $(TESTS)
 	./ui_state_test
 	./kbd_decode_test
 	./scan_log_test
+	./sound_tones_test
 
 clean:
 	rm -f $(TESTS)

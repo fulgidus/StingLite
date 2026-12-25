@@ -156,16 +156,20 @@ static void log_card(void)
 	g_model.sd = g_model.log == UI_LOG_OFF ? UI_SD_UNUSED : cardputer_ui_sd_open();
 }
 
+/* Per cell of the running scan: 1 + the level (enum ui_level) its sound was for, 0: none yet. */
+static uint8_t g_heard[SCAN_CELLS_MAX];
+
+static enum ui_level heard_level(enum scan_cell_verdict v) { return v == SCAN_CELL_CLEAN ? UI_LVL_GOOD : verdict_level(v); }
+
 /* A cell just found or read better: kept, logged, heard. */
 static void new_cell(const struct cell *c, int32_t khz, int n, int permille)
 {
-	static int32_t loud_khz;
-	static int loud_pci = -1;
+	const int i = g_scan_cells ? (int)(c - g_scan_cells) : -1;
 	const enum scan_cell_verdict v = cell_verdict(c);
-	const enum ui_level level = v == SCAN_CELL_CLEAN ? UI_LVL_GOOD : verdict_level(v);
+	const enum ui_level level = heard_level(v);
 
 	if (g_keep && g_scan_cells) {
-		(void)scan_saved_cell((int)(c - g_scan_cells), c);
+		(void)scan_saved_cell(i, c);
 		(void)scan_saved_place(&(struct scan_place){.next_khz = khz, .n = (int16_t)n, .permille = (int16_t)permille});
 	}
 	if (g_model.log == UI_LOG_FULL) {
@@ -173,10 +177,10 @@ static void new_cell(const struct cell *c, int32_t khz, int n, int permille)
 		if (scan_log_full(line, sizeof(line), c, v, g_boot, (unsigned)(esp_timer_get_time() / 1000000)) > 0)
 			log_line("full.csv", scan_log_full_head, line);
 	}
-	if (g_model.sound && level >= UI_LVL_WARN && !(loud_pci == c->pci && labs(loud_khz - c->khz) <= 300)) {
-		loud_pci = c->pci, loud_khz = c->khz;
-		g_model.sound_state = cardputer_ui_sound_cell(level);
-	}
+	/* Once for a cell; again only when a better reading makes it worse. */
+	if (i < 0 || i >= SCAN_CELLS_MAX || g_heard[i] > (uint8_t)level) return;
+	g_heard[i] = (uint8_t)(level + 1);
+	if (g_model.sound) g_model.sound_state = cardputer_ui_sound_cell(level);
 }
 
 /* scan_progress (scan.h): the screen while a scan or a lock runs. */
@@ -221,6 +225,9 @@ void board_busy(bool busy)
 void board_scan_start(const struct cell *cells, bool keep, bool resume)
 {
 	if (!resume) scan_saved_clear();
+	memset(g_heard, 0, sizeof(g_heard));
+	for (int i = 0; resume && i < g_model.ncells && i < SCAN_CELLS_MAX; i++)
+		g_heard[i] = (uint8_t)(heard_level(cell_verdict(&cells[i])) + 1);
 	g_keep = keep;
 	g_anon_due = true;
 	g_kept_permille = resume ? g_model.permille : 0;
@@ -271,7 +278,7 @@ static void setting(enum ui_setting which)
 		(void)board_value_store("ui_sound", g_model.sound);
 		if (g_model.sound) g_model.sound_state = cardputer_ui_sound_start();
 	} else if (which == UI_SET_TEST) { /* also with the sounds off */
-		g_model.sound_state = cardputer_ui_sound_start();
+		g_model.sound_state = cardputer_ui_sound_test();
 		g_model.sound_tested = true;
 	} else if (which == UI_SET_WIDE) {
 		g_model.wide = scan_wide = !scan_wide;

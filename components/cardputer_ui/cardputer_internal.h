@@ -8,6 +8,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "sound_tones.h"
 #include "ui_layout.h"
 #include "ui_state.h"
 
@@ -41,9 +42,9 @@ struct i2c_master_dev_t;
 bool cp_i2c_add(uint8_t addr, struct i2c_master_dev_t **dev);
 
 /* cardputer_sound.c: plays to the end. */
-enum cp_sound_kind { CP_SOUND_START, CP_SOUND_HINT, CP_SOUND_ALARM };
 int cp_sound_init(void);
 enum ui_sound cp_sound(enum cp_sound_kind kind);
+enum ui_sound cp_sound_test(void); /* all in turn, up to the first that fails */
 
 /* cardputer_sd.c. cp_sd_open() mounts the card, or checks that it is still there; cp_sd_add() adds a line to
  * /stinglite/<name>, after head in a new file. */

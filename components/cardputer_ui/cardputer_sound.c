@@ -7,19 +7,12 @@
 
 #if defined(ESP_PLATFORM)
 
-#include <math.h>
-
 #include "driver/i2c_master.h"
 #include "driver/i2s_std.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 
-enum { rate = 48000, chunk = 120, buffers = 4, settle_ms = 300 };
-
-struct note { uint16_t hz, ms; };	/* 0 Hz: silence */
-
-/* High notes: the speaker is tiny. */
-static const struct note start[] = {{1047, 120}, {1319, 120}, {1568, 120}, {2093, 200}, {0, 0}};
-static const struct note hint[] = {{1760, 120}, {0, 80}, {1760, 120}, {0, 0}};
-static const struct note alarm[] = {{2349, 130}, {1568, 130}, {2349, 130}, {1568, 130}, {2349, 200}, {0, 0}};
+enum { chunk = 120, buffers = 4, settle_ms = 300 };
 
 static i2c_master_dev_handle_t s_codec;
 static i2s_chan_handle_t s_tx;
@@ -43,7 +36,7 @@ static enum ui_sound reserve(void)
 {
 	i2s_chan_config_t chan = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_AUTO, I2S_ROLE_MASTER);
 	const i2s_std_config_t std = {
-		.clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(rate),
+		.clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(SOUND_RATE),
 		.slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO),
 		.gpio_cfg = {.mclk = I2S_GPIO_UNUSED, .bclk = CP_I2S_BCLK, .ws = CP_I2S_WS, .dout = CP_I2S_DOUT, .din = I2S_GPIO_UNUSED},
 	};
@@ -65,37 +58,33 @@ static enum ui_sound reserve(void)
 
 int cp_sound_init(void) { return reserve() == UI_SOUND_OK ? 0 : -1; }
 
-/* A sine with 5 ms ramps, so that the notes do not click. */
-static bool play(const struct note *n)
+static bool put(const int16_t *mono)
 {
 	int16_t out[chunk][2];
 	size_t done;
 
-	for (; n->ms; n++) {
-		const int total = rate / 1000 * n->ms, ramp = rate / 200;
-		const float step = 2.0f * (float)M_PI * n->hz / rate;
-		float phase = 0;
-
-		for (int at = 0; at < total; at += chunk) {
-			for (int i = 0; i < chunk; i++) {
-				const int left = total - at - i, edge = at + i < left ? at + i : left;
-				const float a = edge <= 0 ? 0 : edge < ramp ? (float)edge / ramp : 1.0f;
-
-				out[i][0] = out[i][1] = (int16_t)(16000.0f * a * sinf(phase));
-				phase += step;
-				if (phase > 2.0f * (float)M_PI) phase -= 2.0f * (float)M_PI;
-			}
-			if (i2s_channel_write(s_tx, out, sizeof(out), &done, 200) != ESP_OK) return false;
-		}
-	}
-	return true;
+	for (int i = 0; i < chunk; i++) out[i][0] = out[i][1] = mono[i];
+	return i2s_channel_write(s_tx, out, sizeof(out), &done, 200) == ESP_OK;
 }
 
 static bool silence(int ms)
 {
-	const struct note quiet[] = {{0, (uint16_t)ms}, {0, 0}};
+	const int16_t zero[chunk] = {0};
 
-	return play(quiet);
+	for (int i = 0; i < ms * (SOUND_RATE / 1000) / chunk; i++)
+		if (!put(zero)) return false;
+	return true;
+}
+
+static bool play(enum cp_sound_kind kind)
+{
+	struct sound_tone t;
+	int16_t mono[chunk];
+
+	sound_tone_start(&t, kind);
+	while (sound_tone_fill(&t, mono, chunk))
+		if (!put(mono)) return false;
+	return true;
 }
 
 enum ui_sound cp_sound(enum cp_sound_kind kind)
@@ -112,13 +101,24 @@ enum ui_sound cp_sound(enum cp_sound_kind kind)
 	if (!codec(on, sizeof(on) / sizeof(on[0])) || !codec_reads(0xFD, 0x83) || !codec_reads(0xFE, 0x11) || !codec_reads(0x32, 0xBF)) {
 		state = UI_SOUND_CHIP;
 	} else if (!silence(s_settled ? 40 : settle_ms) ||
-		   !play(kind == CP_SOUND_START ? start : kind == CP_SOUND_HINT ? hint : alarm) || !silence(20)) {
+		   !play(kind) || !silence(20)) {
 		state = UI_SOUND_ERROR;
 	} else {
 		s_settled = true;
 	}
 	(void)codec(mute, sizeof(mute) / sizeof(mute[0]));
 	(void)i2s_channel_disable(s_tx);
+	return state;
+}
+
+enum ui_sound cp_sound_test(void)
+{
+	enum ui_sound state = UI_SOUND_OK;
+
+	for (int k = 0; k < CP_SOUND_COUNT && state == UI_SOUND_OK; k++) {
+		if (k) vTaskDelay(pdMS_TO_TICKS(500));
+		state = cp_sound((enum cp_sound_kind)k);
+	}
 	return state;
 }
 
