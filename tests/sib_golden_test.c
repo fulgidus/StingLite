@@ -126,6 +126,45 @@ int main(void)
 		if (!ok) fail++;
 	}
 
+	/* Extension additions, as real cells send them (made-up values): the walk must skip them and go on.
+	 * ext: SIB2 (its own, its radio configuration's, an MBSFN list) + SIB3 + SIB5 (its own, each carrier's, a
+	 * black list with and without a range); srs: SIB2 with SRS set up + SIB3; legacy: a SIB12-or-later entry +
+	 * SIB6 + SIB7 (their own, their carriers', a GERAN bitmap). */
+	{
+		static const struct {
+			const char *name, *hex;
+			int lte, legacy;	/* -1: none */
+			uint64_t mask;
+		} MSGS[] = {
+			{"ext", "0102cc003f600630ca080000000420028000000001501a502a5a5000000000ab84480d281d2d2d2864945186cda41202a5a51d4800641890d6d0300d2c900c81890d791844c630300d2c8012c1890d650300d2808152d280", 6, -1, 1ULL << 2 | 1ULL << 3 | 1ULL << 5},
+			{"srs", "00800c003f600630ca0800000004200292580000000000000708928ab0d9b480", 5, -1, 1ULL << 2 | 1ULL << 3},
+			{"legacy", "01400152d293070fa09081ca30080d2e226321039460101a520601a52d23029140a11247fc518c040694052281422497f8a318080d28", -1, 3, 1ULL << 6 | 1ULL << 7},
+		};
+		for (size_t i = 0; i < sizeof(MSGS) / sizeof(MSGS[0]); i++) {
+			uint8_t buf[256];
+			int n = hex_to_bytes(MSGS[i].hex, buf, sizeof(buf));
+			struct esp_sdr_si_priority si = {0};
+			int rc = esp_sdr_si_scan(buf, (size_t)n, &si);
+			bool ok = rc == 0 && (si.lte_set ? (int)si.lte : -1) == MSGS[i].lte &&
+				  (si.legacy_set ? (int)si.legacy : -1) == MSGS[i].legacy && si.seen_mask == MSGS[i].mask;
+			printf("si_scan %-6s %s rc=%d lte=%d(%d) legacy=%d(%d) mask=%llx\n", MSGS[i].name, ok ? "ok  " : "FAIL",
+			       rc, (int)si.lte_set, si.lte, (int)si.legacy_set, si.legacy, (unsigned long long)si.seen_mask);
+			if (!ok) fail++;
+		}
+		/* The attach reads the same SIB2: its RACH values and MBSFN subframes 1, 3, 7; SRS stays refused. */
+		uint8_t buf[256];
+		struct esp_sdr_sib2_rach rach = {0};
+		int n = hex_to_bytes(MSGS[0].hex, buf, sizeof(buf));
+		int rc = esp_sdr_sib2_parse(buf, (size_t)n, &rach);
+		bool ok = rc == 0 && rach.root == 99 && rach.n1pucch == 20 && rach.mbsfn == (1U << 1 | 1U << 3 | 1U << 7);
+		printf("sib2 mbsfn %s rc=%d root=%u mbsfn=%x\n", ok ? "ok  " : "FAIL", rc, rach.root, rach.mbsfn);
+		if (!ok) fail++;
+		n = hex_to_bytes(MSGS[1].hex, buf, sizeof(buf));
+		rc = esp_sdr_sib2_parse(buf, (size_t)n, &rach);
+		printf("sib2 srs   %s rc=%d\n", rc == -ENOTSUP ? "ok  " : "FAIL", rc);
+		if (rc != -ENOTSUP) fail++;
+	}
+
 	if (fail) printf("%d FAILED\n", fail);
 	else printf("all %zu vectors ok\n", sizeof(VECS) / sizeof(VECS[0]));
 	return fail ? 1 : 0;
