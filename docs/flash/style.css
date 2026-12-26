@@ -1,0 +1,63 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* Colours: the bluespotted stingray, sand yellow with blue spots. */
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#fff, #11171d); --ink: light-dark(#14213a, #e8edf2); --dim: light-dark(#4d5a70, #a9b5c2);
+  --line: light-dark(#d8dee6, #2c3743); --blue: light-dark(#0b57d0, #7db2ff); --soft: light-dark(#eef4ff, #1a2531);
+}
+* { box-sizing: border-box; min-width: 0; }
+html { scroll-behavior: smooth; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 17px/1.55 "Segoe UI", system-ui, -apple-system, Roboto, sans-serif; }
+header, section, footer { padding: clamp(28px, 4vw, 56px) max(5vw, 16px); }
+header > *, section > *, footer > * { max-width: 1080px; margin-inline: auto; }
+li { max-width: 68ch; }
+a { color: var(--blue); }
+a:focus-visible, button:focus-visible, summary:focus-visible { outline: 3px solid var(--blue); outline-offset: 3px; }
+h1 { font-size: clamp(32px, 5vw, 50px); line-height: 1.08; margin: .5em auto .35em; letter-spacing: -.02em; text-wrap: balance; }
+h2 { font-size: clamp(24px, 3vw, 32px); line-height: 1.15; margin: 0 auto .6em; letter-spacing: -.01em; }
+h3 { margin-block: 1.4em .3em; font-size: 19px; }
+code { font: .92em/1.5 ui-monospace, Consolas, monospace; background: var(--soft); padding: .1em .3em; border-radius: 4px; overflow-wrap: anywhere; }
+pre { overflow-x: auto; background: #14213a; color: #e8edf2; padding: 16px; border-radius: 8px; font: 14px/1.6 ui-monospace, Consolas, monospace; }
+pre code { background: none; padding: 0; font: inherit; }
+nav { display: flex; flex-wrap: wrap; gap: 4px 20px; align-items: baseline; }
+nav a { color: inherit; padding: 8px 0; }
+nav b { font-size: 22px; margin-right: auto; }
+
+header { background: #ffd447; color: #14213a; --blue: #0b57d0; }
+header p { font-size: 19px; margin-block: 0 1.4em; padding-right: max(0px, 100% - 42em); }
+
+/* The frequency picture: one row per band, the board's reach as a column behind all of them. */
+.reach { position: relative; margin: 0 auto; padding: 0; }
+.reach figcaption { font-weight: 600; margin-bottom: 10px; }
+.row { display: grid; grid-template-columns: 11.5em 1fr; gap: 12px; align-items: center; }
+.row span { font-size: 15px; line-height: 1.25; padding: 7px 0; }
+.track { position: relative; height: 100%; min-height: 34px; background: #f0bf1d; }
+.track::before { content: ""; position: absolute; inset: 0 32.2% 0 38.7%; background: #fff3c4; } /* 1840-2780 of 600-3800 MHz */
+.track i { position: absolute; top: 9px; bottom: 9px; border-radius: 3px; min-width: 7px; background: #0b57d0; }
+.track i.no { background: none; border: 2px solid #14213a; }
+.axis { font-size: 14px; }
+.axis .track { background: none; min-height: 24px; }
+.axis .track::before { display: none; }
+.axis em { position: absolute; transform: translateX(-50%); font-style: normal; white-space: nowrap; }
+
+.two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 20px; }
+.two > div { background: var(--soft); border-radius: 10px; padding: 20px; }
+.two h3 { margin-top: 0; }
+.two p { margin: 0 0 1em; }
+button { font: inherit; font-weight: 600; min-height: 48px; padding: 12px 20px; border: 0; border-radius: 8px; background: #0b57d0; color: #fff; cursor: pointer; }
+button:hover { background: #0846a8; }
+.warn { font-weight: 600; }
+dl { display: grid; grid-template-columns: auto 1fr; gap: 10px 16px; }
+dt { font-weight: 600; white-space: nowrap; }
+dt::before { content: ""; display: inline-block; width: 14px; height: 14px; border-radius: 50%; margin-right: 10px; background: var(--led, none); border: 1px solid var(--dim); vertical-align: -1px; }
+dd { margin: 0; max-width: 62ch; }
+.alt { background: var(--soft); }
+.alt code { background: var(--bg); }
+footer { border-top: 1px solid var(--line); color: var(--dim); font-size: 15px; }
+@media (max-width: 560px) {
+  .row { grid-template-columns: 7.4em 1fr; gap: 8px; }
+  .row span { font-size: 13px; }
+  dl { grid-template-columns: 1fr; gap: 2px; }
+  dd { margin-bottom: 12px; }
+}
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }

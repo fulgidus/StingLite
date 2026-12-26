@@ -1,0 +1,15 @@
+{
+  "name": "StingLite: ESP32-S3 LTE cell scanner (receive only, UART console)",
+  "version": "dev",
+  "new_install_prompt_erase": true,
+  "builds": [
+    {
+      "chipFamily": "ESP32-S3",
+      "parts": [
+        { "path": "uart/bootloader.bin", "offset": 0 },
+        { "path": "uart/partition-table.bin", "offset": 32768 },
+        { "path": "uart/cell_scan.bin", "offset": 65536 }
+      ]
+    }
+  ]
+}

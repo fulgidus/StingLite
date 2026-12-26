@@ -1,0 +1,102 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>StingLite: scanner di celle LTE per ESP32-S3</title>
+<meta name="description" content="Uno scanner di celle LTE che riceve soltanto, per schede ESP32-S3: segnala le celle che spingono i telefoni verso 2G o 3G. Si installa dal browser.">
+<link rel="alternate" hreflang="en" href="./">
+<link rel="alternate" hreflang="it" href="it.html">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="https://unpkg.com/esp-web-tools@10.5.2/dist/web/install-button.js?module"></script>
+</head>
+<body>
+<header>
+<nav><b>StingLite</b><a href="#flash">Installa</a><a href="#limits">Limiti</a><a href="https://github.com/fulgidus/StingLite">GitHub</a><a href="./" lang="en" hreflang="en">English</a></nav>
+<h1>Scopri quali celle LTE hai intorno, con una scheda da pochi euro</h1>
+<p>StingLite trasforma un ESP32-S3 in un ricevitore che elenca le celle LTE vicine e segnala quelle che dicono ai telefoni di preferire il 2G o il 3G, uno dei trucchi delle celle finte (IMSI catcher). Niente SIM, e nessun codice per trasmettere nel firmware.</p>
+<figure class="reach">
+<figcaption>Cosa sente la scheda: la colonna chiara, da 1840 a 2780 MHz. Le bande col solo contorno sono fuori portata.</figcaption>
+  <div class="row"><span>Banda 28</span><div class="track"><i class="no" style="left:4.9%;width:1.4%"></i></div></div>
+  <div class="row"><span>Banda 20</span><div class="track"><i class="no" style="left:6.0%;width:0.9%"></i></div></div>
+  <div class="row"><span>Banda 8</span><div class="track"><i class="no" style="left:10.2%;width:1.1%"></i></div></div>
+  <div class="row"><span>Banda 3 (metà alta)</span><div class="track"><i style="left:38.8%;width:1.2%"></i></div></div>
+  <div class="row"><span>Banda 1</span><div class="track"><i style="left:47.2%;width:1.9%"></i></div></div>
+  <div class="row"><span>Banda 7</span><div class="track"><i style="left:63.1%;width:2.2%"></i></div></div>
+  <div class="row"><span>5G n78</span><div class="track"><i class="no" style="left:84.4%;width:15.6%"></i></div></div>
+  <div class="row axis"><span></span><div class="track"><em style="left:12.5%">1000</em><em style="left:43.8%">2000</em><em style="left:75%">3000 MHz</em></div></div>
+</figure>
+</header>
+<main>
+<section id="flash">
+<h2>Installalo da questa pagina</h2>
+<p>Servono Chrome o Edge su un computer, un cavo USB dati e una scheda ESP32-S3 con almeno 4 MB di flash. Scegli la versione in base alla presa che usi.</p>
+<div class="two">
+<div>
+<h3>USB nativa</h3>
+<p>La presa spesso marcata "USB", o l'unica presente sulle schede piccole come la SuperMini.</p>
+<esp-web-install-button manifest="manifest.json">
+<button slot="activate">Installa via USB nativa</button>
+<span slot="unsupported">Questo browser non può scrivere sulle schede: usa Chrome o Edge su un computer.</span>
+<span slot="not-allowed">Serve una pagina sicura (https).</span>
+</esp-web-install-button>
+</div>
+<div>
+<h3>USB-UART</h3>
+<p>La presa spesso marcata "UART" o "COM", dietro un chip CH343 o CP2102.</p>
+<esp-web-install-button manifest="manifest-uart.json">
+<button slot="activate">Installa via USB-UART</button>
+<span slot="unsupported">Questo browser non può scrivere sulle schede: usa Chrome o Edge su un computer.</span>
+<span slot="not-allowed">Serve una pagina sicura (https).</span>
+</esp-web-install-button>
+</div>
+</div>
+<p>Se chiede di cancellare il dispositivo ("Erase device") e la scheda ha già usato lo scanner, lascia la casella vuota: così conserva il valore del quarzo già misurato.</p>
+<h3>Poi fai una scansione</h3>
+<p>Premi "Logs &amp; console", oppure apri un terminale seriale a 115200 baud. Al prompt <code>lte&gt;</code> scrivi <code>selftest</code> per controllare la scheda, <code>scan 1</code> o <code>scan 7</code> per una banda, <code>scan</code> per tutte. La prima scansione è più lenta, perché misura anche il quarzo della scheda.</p>
+<pre><code>lte&gt; scan 1
+   MHz   band  PCI  type  width   ports  signal (dB, relative)  SNR (dB)  details
+  2140.0    1   37  FDD   10 MHz      2                  -47.8       9.6  PLMN 001/01 TAC 4321 cell 26113 | prio lte 5 legacy 7 (prefers legacy)
+  2145.0    1  211  FDD   10 MHz      2                  -55.2       4.1  no SIB1 (weak?)
+verdict: 2 cells, clean 0, not read 1, hint 0, legacy only 0, downgrade 1, redirect 0, identity asked 0, cipher stripped 0 (worst: downgrade)</code></pre>
+<p>Valori di esempio.</p>
+<h3>Oppure scaricalo</h3>
+<p><a href="cell_scan-merged.bin" download>Immagine per USB nativa</a>, <a href="cell_scan-uart-merged.bin" download>immagine per USB-UART</a>, <a href="SHA256SUMS">checksum</a>. Ognuna è un solo file da scrivere all'indirizzo 0x0; così si cancella anche il valore del quarzo, che la scansione successiva misura di nuovo.</p>
+<pre><code>python -m esptool --chip esp32s3 write_flash 0x0 cell_scan-merged.bin</code></pre>
+<p>Versione: <b id="version">ultimo main</b>, compilata da GitHub dal ramo main.</p>
+<h3>M5Stack Cardputer ADV</h3>
+<p>Una versione con schermo e tastiera è in lavorazione. Per ora non c'è nulla da scaricare.</p>
+</section>
+<section class="alt">
+<h2>Cosa significa il risultato</h2>
+<p>Ogni scansione si chiude con una riga <code>verdict</code>. Sulle schede con un LED RGB sul GPIO48, lo mostra anche il LED.</p>
+<dl>
+<dt style="--led:#e02020">Rosso</dt><dd>Una cella mette il 3G o il 2G davanti all'LTE. Merita un controllo.</dd>
+<dt style="--led:#ffa000">Ambra</dt><dd>Qualcosa di insolito, spesso innocuo: basta che più operatori condividano la stessa cella.</dd>
+<dt style="--led:#fff">Bianco</dt><dd>Niente di strano, ma almeno una cella è stata sentita senza riuscire a leggerla. Non è un via libera.</dd>
+<dt style="--led:#12b012">Verde</dt><dd>Tutte le celle sentite sono state lette, senza trovare nulla di strano.</dd>
+<dt>Spento</dt><dd>Nessuna cella sentita.</dd>
+</dl>
+</section>
+<section id="limits">
+<h2>Cosa non può fare</h2>
+<ul>
+<li><b>Non dimostra che ci sia un IMSI catcher, né che non ci sia.</b> Legge quello che le celle trasmettono a tutti. Non è mai stato provato contro uno vero.</li>
+<li><b>Non sente il 2G né il 3G,</b> solo l'LTE, più una prima ricerca di celle 5G ancora poco provata (<code>nr</code>).</li>
+<li><b>Non sente le bande basse.</b> Le bande 5, 8, 12, 13, 20, 28 e 71 stanno sotto la portata della radio, il 5G n78 sopra. Una cella lì passa inosservata.</li>
+<li><b>È provato sulle bande 1 e 7.</b> Le bande 2, 4, 23, 25, 30, 65, 66 e 70 sono a portata ma mai provate. Della banda 3 sente solo da 1840 MHz in su. Le celle TDD al massimo le elenca, senza leggerle.</li>
+<li><b>Legge i dettagli solo delle celle larghe 10, 15 e 20 MHz;</b> per 15 e 20 MHz serve una scheda con PSRAM. Le celle deboli restano spesso "not read".</li>
+<li><b>Non vede cosa dicono le celle a un singolo telefono,</b> come la richiesta della sua identità o la cifratura spenta. La riga <code>verdict</code> ha già i contatori, ma per ora nulla li riempie.</li>
+</ul>
+<p class="warn">Una scansione rivela dove sei: prima di pubblicarla nascondi identità della cella, codice d'area e operatore.</p>
+<p>Ricevere queste trasmissioni è permesso nella maggior parte dei paesi. Verifica le regole locali.</p>
+</section>
+</main>
+<footer><p>StingLite è un fork di <a href="https://github.com/jonathanmuller/NoModem">NoModem</a>, da cui vengono la radio e lo scanner di celle, e prende l'idea da <a href="https://github.com/EFForg/rayhunter">EFF Rayhunter</a>. Non è affiliato a nessuno dei due. <a href="https://github.com/fulgidus/StingLite">Codice e documentazione</a>, licenza AGPL-3.0.</p></footer>
+<script type="module">
+const r = await fetch("manifest.json", { cache: "no-store" });
+if (r.ok) document.getElementById("version").textContent = (await r.json()).version;
+</script>
+</body>
+</html>

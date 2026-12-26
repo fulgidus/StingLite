@@ -1,5 +1,5 @@
 {
-  "name": "ESP32-S3 LTE cell scanner (receive only)",
+  "name": "StingLite: ESP32-S3 LTE cell scanner (receive only)",
   "version": "dev",
   "new_install_prompt_erase": true,
   "builds": [
