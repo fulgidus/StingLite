@@ -9,6 +9,7 @@
 #include <esp_sdr/esp_sdr_rx.h>
 
 #include "cell_search.h"
+#include "known.h"
 
 struct sib1_info {
 	int nplmn, band;
@@ -103,13 +104,8 @@ struct scan_stats {
 extern struct scan_stats scan_stats;
 /* The pass of a monitor, 1 for a single scan: later ones keep the table (n cells in out) and read its cells again. */
 extern int scan_pass;
-/* Frequencies worth listening to first: where a cell was read, or that a cell announced as a neighbour's (SIB5). As text
- * for the board's flash, "26800,26350" (100 kHz units). *_changed: since the last scan_known_text(). */
-#define SCAN_KNOWN_MAX 16
-#define SCAN_KNOWN_TEXT (SCAN_KNOWN_MAX * 6 + 1)
-void scan_known_load(const char *text);
-void scan_known_text(char out[SCAN_KNOWN_TEXT]);
-bool scan_known_changed(void);
+/* Listened to first; the caller keeps it from one start to the next. */
+extern struct known scan_known;
 /* Signal meter: a line per PSS round (about a second) for cell pci (-1: the strongest) at khz until a key comes. */
 void scan_lock(int32_t khz, int pci, int shifts);
 /* Synthetic cells through the search on the chip: wrong ones, time per burst. */

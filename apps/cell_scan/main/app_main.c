@@ -21,6 +21,7 @@
 #include "scan.h"
 #include "sdr_os.h"
 #include "verdict_led.h"
+#include "wall_clock.h"
 
 #define SCAN_CORE 1
 #define P sdr_console_printf
@@ -64,6 +65,10 @@ static void calibrate(void)
 		ppb = stored;
 	} else {
 		g_stored = board_xtal_store(ppb) == 0;
+		if (!g_stored) { /* the flash is full: what is ours and can go, goes */
+			board_make_room();
+			g_stored = board_xtal_store(ppb) == 0;
+		}
 		P("%s\n", g_stored ? ", stored" : ", NOT stored (NVS error)");
 	}
 	(void)esp_sdr_set_freq_corr_ppb(ppb);
@@ -106,11 +111,8 @@ static void cmd_scan(char **w, int n)
 		scan_print(g_cells, g_n);
 		if (scan_pass == 1 || !g_stored) calibrate();
 		board_crystal(esp_sdr_get_freq_corr_ppb(), g_stored);
-		if (scan_known_changed()) {
-			char known[SCAN_KNOWN_TEXT];
-			scan_known_text(known);
-			(void)board_text_store("scan_known", known);
-		}
+		(void)known_prune(&scan_known, wall_clock_sure(), known_days, known_scans);
+		if (scan_known.changed) board_known_save();
 		board_paused(g_next_khz);
 		board_scan_done(g_cells, g_n);
 		if (next || !(once_more || (n == 1 && board_monitor(g_monitor)))) break;
@@ -139,16 +141,69 @@ static void cmd_monitor(char **w, int n)
 	once_more = false;
 }
 
-/* known: the frequencies a scan listens to first; known clear: forget them. */
+/* known: the cells and frequencies a scan listens to first; known clear: forget them. */
 static void cmd_known(char **w, int n)
 {
-	char known[SCAN_KNOWN_TEXT];
 	if (n == 2 && !strcmp(w[1], "clear")) {
-		scan_known_load("");
-		(void)board_text_store("scan_known", "");
+		memset(&scan_known, 0, sizeof(scan_known));
+		board_known_clear();
+	} else if (n == 2) {
+		P("usage: known [clear]\n");
+		return;
 	}
-	scan_known_text(known);
-	P("known (x 100 kHz): %s\n", known[0] ? known : "none yet");
+	if (!scan_known.n) P("known: none yet\n");
+	for (int i = 0; i < scan_known.n; i++) {
+		const struct known_cell *c = &scan_known.e[i];
+		char pci[12] = "neighbour", when[WALL_CLOCK_TEXT + 5] = "no date";
+		if (c->pci >= 0) (void)snprintf(pci, sizeof(pci), "PCI %d", c->pci);
+		if (c->seen) {
+			wall_clock_text(c->seen, when);
+			(void)strcat(when, c->flags & KNOWN_DOUBT ? " UTC?" : " UTC");
+		}
+		P("known: %4ld.%ld MHz  %-9s  last heard %s, missed by %u scans\n", (long)(c->khz / 1000), (long)(c->khz % 1000 / 100), pci, when,
+		  c->missed);
+	}
+}
+
+/* settime: what to send; settime <time>: sets the clock. */
+static void cmd_settime(char **w, int n)
+{
+	static const char *const by[] = {"not set", "from the USB port", "from a cell"};
+	char now[WALL_CLOCK_TEXT] = "";
+	if (n > 1) {
+		const int64_t t = wall_clock_words(w + 1, n - 1);
+		if (t < 0) P("settime: not a time this understands\n");
+		else wall_clock_set(t);
+	}
+	const int64_t t = wall_clock();
+	if (t) wall_clock_text(t, now);
+	P("settime: the clock is %s%s%s%s\n", t ? now : "", t ? " UTC, " : "", by[wall_clock_from()],
+	  wall_clock_from() == WALL_CLOCK_CELL && !wall_clock_sure() ? " (one cell only: not used to forget cells)" : "");
+	if (n > 1 && wall_clock_from() == WALL_CLOCK_USB) return;
+	P("  The USB port does not tell the time: the computer has to send it. With this console open, in another terminal:\n"
+	  "    echo \"settime $(date +%%s)\" > /dev/ttyACM0\n");
+	P("  or typed here, UTC:                    settime 2026-12-25 10:22\n"
+	  "  or typed here, local, hours from UTC:  settime 2026-12-25 11:22 +1\n"
+	  "  It lasts until the power goes. A cell that broadcasts the time (SIB16) sets it by itself.\n");
+}
+
+static void cmd_help(void)
+{
+	static const char *const lines[] = {
+		"scan                    every band; `scan 7` one band, `scan 2620 2690` from-to in MHz; any key stops",
+		"monitor [from to]       the same scan again and again; `monitor on|off` for every full scan",
+		"known [clear]           the cells a scan listens to first, and when they were last heard",
+		"lock <MHz> [PCI]        signal meter on one cell",
+		"diag <MHz>              one frequency, every step printed",
+		"nr [band | MHz]         5G cells",
+		"xtal [set <ppb>|clear]  the correction of the board's crystal",
+		"settime [time]          sets the clock, or says how",
+		"selftest                the search on made-up cells",
+		"gain <dB>, ppb <n>      receiver gain, crystal correction until the restart",
+		"heap                    free memory and flash",
+		"version, reset, help",
+	};
+	for (size_t i = 0; i < sizeof(lines) / sizeof(lines[0]); i++) P("  %s\n", lines[i]);
 }
 
 /* xtal: show stored crystal; xtal set <ppb>: store and apply; xtal clear: forget it. */
@@ -163,7 +218,11 @@ static void cmd_xtal(char **w, int n)
 			return;
 		}
 		ppb = (int32_t)v;
-		const int stored = board_xtal_store(ppb);
+		int stored = board_xtal_store(ppb);
+		if (stored != 0) {
+			board_make_room();
+			stored = board_xtal_store(ppb);
+		}
 		if (stored == 0) g_stored = true;
 		P("xtal set: %ld ppb %s\n", (long)ppb, stored == 0 ? "stored and in use" : "in use, store failed");
 		(void)esp_sdr_set_freq_corr_ppb(ppb);
@@ -171,18 +230,6 @@ static void cmd_xtal(char **w, int n)
 		g_stored = false;
 		(void)esp_sdr_set_freq_corr_ppb(0); /* a wrong value typed by hand must not spoil the next scan */
 		P("xtal: %s\n", board_xtal_clear() == 0 ? "cleared; the next scan measures it again" : "clear failed");
-	} else if (n == 3 && !strcmp(w[1], "set")) {
-		char *end;
-		const long v = strtol(w[2], &end, 10);
-		if (end == w[2] || *end || v < -ESP_SDR_FREQ_CORR_MAX_PPB || v > ESP_SDR_FREQ_CORR_MAX_PPB) {
-			P("xtal: give a whole number within +-%d ppb\n", ESP_SDR_FREQ_CORR_MAX_PPB);
-		} else if (board_xtal_store((int32_t)v) != 0) {
-			P("xtal: NOT stored (NVS error)\n");
-		} else {
-			g_stored = true;
-			(void)esp_sdr_set_freq_corr_ppb((int32_t)v);
-			P("xtal: %ld ppb (stored)\n", v);
-		}
 	} else if (n == 1) {
 		if (board_xtal_load(&ppb) == 0)
 			P("xtal: %ld ppb (stored)\n", (long)ppb);
@@ -276,6 +323,8 @@ static bool run_command(char **w, int n)
 	}
 	else if (!strcmp(w[0], "nr") && n <= 2) cmd_nr(w, n);
 	else if (!strcmp(w[0], "xtal")) cmd_xtal(w, n);
+	else if (!strcmp(w[0], "settime") && n <= 4) cmd_settime(w, n);
+	else if (!strcmp(w[0], "help") || !strcmp(w[0], "?")) cmd_help();
 	else if (!strcmp(w[0], "selftest")) scan_selftest();
 	else if (!strcmp(w[0], "diag") && n == 2) { /* one raster point, every step printed; the crystal is not stored */
 		const int32_t k = mhz_to_khz(w[1]), r[1][2] = {{k, k}};
@@ -290,12 +339,16 @@ static bool run_command(char **w, int n)
 	}
 	else if (!strcmp(w[0], "gain") && n == 2) P("gain %s: %d\n", w[1], esp_sdr_rx_set_gain(atoi(w[1])));
 	else if (!strcmp(w[0], "ppb") && n == 2) P("ppb %s: %d\n", w[1], esp_sdr_set_freq_corr_ppb(atoi(w[1])));
-	else if (!strcmp(w[0], "heap"))
+	else if (!strcmp(w[0], "heap")) {
+		size_t used, total, ours;
 		P("heap int_free=%u int_min=%u int_largest=%u psram_free=%u stack_unused=%u\n",
 		  (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
 		  (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
 		  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
 		  (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM), (unsigned)uxTaskGetStackHighWaterMark(NULL));
+		if (board_flash_use(&used, &total, &ours) == 0)
+			P("flash %u of %u entries used, %u of them by this program\n", (unsigned)used, (unsigned)total, (unsigned)ours);
+	}
 	else return false;
 	return true;
 }
@@ -333,8 +386,6 @@ static void scan_task(void *arg)
 	if (rc == 0) verdict_led_init();
 	int32_t on;
 	g_monitor = board_value_load("ui_monitor", &on) == 0 && on != 0;
-	char known[SCAN_KNOWN_TEXT];
-	scan_known_load(board_text_load("scan_known", known, sizeof(known)) == 0 ? known : "");
 	g_start_rc = rc;
 	/* After the scan's buffers, which need the heap in one piece; also after a failed start, to show it. */
 	static const struct board_actions actions = {.scan = ui_scan, .scan_new = ui_scan_new, .lock = ui_lock,
@@ -342,8 +393,7 @@ static void scan_task(void *arg)
 	board_display_init(&actions);
 	if (board_getc_hook()) sdr_console_set_getc(board_getc_hook());
 	if (rc != 0) P("cell_scan: start failed (%d)\n", rc);
-	else P("cell_scan: ready; crystal %ld ppb (%s). Commands: scan [band | from to], monitor [on | off | from to], known [clear], nr [band | MHz], lock <MHz> [PCI], "
-	       "xtal [set <ppb> | clear], selftest, diag <MHz>\n", (long)ppb, g_stored ? "stored" : "not measured yet");
+	else P("cell_scan: ready; crystal %ld ppb (%s). `help` lists the commands\n", (long)ppb, g_stored ? "stored" : "not measured yet");
 	if (rc == 0) verdict_led_startup(); /* the fast rainbow once the console is up */
 	if (rc != 0) {
 		char why[32];
@@ -352,6 +402,7 @@ static void scan_task(void *arg)
 	}
 	board_crystal(ppb, g_stored);
 	board_diag_info(build_stamp, "press d", "40");
+	board_known_load();
 	if (rc == 0) {
 		int kept = -1;
 		g_next_khz = board_scan_restore(g_cells, SCAN_CELLS_MAX, &kept);

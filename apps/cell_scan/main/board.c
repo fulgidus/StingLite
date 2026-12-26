@@ -12,10 +12,11 @@
 #include "board.h"
 #include "scan.h"
 #include "scan_verdict.h"
+#include "board_xtal.h"
+#include "wall_clock.h"
 
 #if CONFIG_CELL_SCAN_BOARD_CARDPUTER
 
-#include "board_xtal.h"
 #include "cardputer_ui.h"
 #include "esp_random.h"
 #include "esp_timer.h"
@@ -42,7 +43,7 @@ static bool g_stop;	/* the stop key: kept until the scan or the lock takes it */
  * the soft hints the SIB1 schedule gives) and the downlink signals the foreign chain sets. */
 static enum scan_cell_verdict cell_verdict(const struct cell *c)
 {
-	struct scan_signals sg = {0};
+	struct scan_signals sg = {.unread = !c->sib1};
 
 	const enum scan_downgrade dg = scan_downgrade_verdict(c->lte_prio_set, c->lte_prio, c->legacy_prio_set,
 							     c->legacy_prio);
@@ -65,7 +66,7 @@ static enum scan_cell_verdict cell_verdict(const struct cell *c)
 
 static enum ui_level verdict_level(enum scan_cell_verdict v)
 {
-	return v == SCAN_CELL_CLEAN ? UI_LVL_GOOD : v == SCAN_CELL_HINT || v == SCAN_CELL_LEGACY_ONLY ? UI_LVL_WARN : UI_LVL_BAD;
+	return v == SCAN_CELL_CLEAN ? UI_LVL_GOOD : v == SCAN_CELL_NOT_READ ? UI_LVL_UNKNOWN : v == SCAN_CELL_HINT || v == SCAN_CELL_LEGACY_ONLY ? UI_LVL_WARN : UI_LVL_BAD;
 }
 
 /* Cell i of the last scan as the screens show it. */
@@ -136,10 +137,8 @@ static void ui_cell_at(int i, struct ui_cell *u)
 				 why == SCAN_DETAILS_OK ? scan_sib1_why(c) : scan_details_text(why));
 	}
 	const enum scan_cell_verdict v = cell_verdict(c);
-	/* Nothing found in a cell whose SIB1 was not read says nothing about it: not "clean". */
-	const bool unread = v == SCAN_CELL_CLEAN && !c->sib1;
-	snprintf(u->verdict, sizeof(u->verdict), "%s", unread ? "not read" : scan_cell_verdict_name(v));
-	u->level = unread ? UI_LVL_UNKNOWN : verdict_level(v);
+	snprintf(u->verdict, sizeof(u->verdict), "%s", scan_cell_verdict_name(v));
+	u->level = verdict_level(v);
 }
 
 void board_cells(const struct cell *cells, int n)
@@ -214,12 +213,127 @@ static bool serial_tick(void)
 	return draw;
 }
 
-static void log_card(void)
+/* The card's memory goes back when no log needs it all the time. */
+static void card_end(void)
 {
-	g_model.sd = g_model.log == UI_LOG_OFF && !g_model.serial ? UI_SD_UNUSED : cardputer_ui_sd_open();
+	if (g_model.log == UI_LOG_OFF && !g_model.serial) cardputer_ui_sd_close();
 }
 
-static enum ui_level heard_level(enum scan_cell_verdict v) { return v == SCAN_CELL_CLEAN ? UI_LVL_GOOD : verdict_level(v); }
+/* Is there a card? Asked at the start, at each scan and on Settings. */
+static void log_card(void)
+{
+	g_model.sd = cardputer_ui_sd_open();
+	card_end();
+}
+
+/* The card for a file: cardputer_ui_sd_save() and the others, then card_end(). */
+static bool card_begin(void)
+{
+	if (g_model.sd == UI_SD_OK) g_model.sd = cardputer_ui_sd_open();
+	return g_model.sd == UI_SD_OK;
+}
+
+static const char scan_file[] = "scan.bin", known_file[] = "known.csv", known_key[] = "scan_known";
+static bool g_flash_used = true; /* the flash may hold an older copy of what is on the card */
+
+static bool write_scan(FILE *f, void *arg) { return scan_saved_write(f, g_scan_cells, arg); }
+
+/* The scan's place and its cells: on the card, or in flash. i: the cell that changed, -1: none, all of them: -2. */
+static void keep_scan(int i, int32_t khz, int n, int permille)
+{
+	struct scan_place p = {.next_khz = khz, .n = (int16_t)n, .permille = (int16_t)permille};
+
+	if (card_begin()) {
+		const bool ok = cardputer_ui_sd_save(scan_file, write_scan, &p);
+		if (!ok) g_model.sd = UI_SD_ERROR;
+		card_end();
+		if (ok) {
+			if (g_flash_used) scan_saved_clear();
+			g_flash_used = false;
+			return;
+		}
+	}
+	if (!g_flash_used) i = -2; /* the card has gone: the flash has none of them */
+	g_flash_used = true;
+	for (int k = i == -2 ? 0 : i; k >= 0 && k < (i == -2 ? n : i + 1); k++) (void)scan_saved_cell(k, &g_scan_cells[k]);
+	(void)scan_saved_place(&p);
+}
+
+static void drop_scan(void)
+{
+	scan_saved_clear();
+	if (!card_begin()) return;
+	cardputer_ui_sd_remove(scan_file);
+	card_end();
+}
+
+static bool write_known(FILE *f, void *arg)
+{
+	char line[KNOWN_LINE];
+	bool ok = fputs(known_head, f) >= 0;
+
+	(void)arg;
+	for (int i = 0; i < scan_known.n && ok; i++) {
+		known_line(&scan_known.e[i], line);
+		ok = fputs(line, f) >= 0;
+	}
+	return ok;
+}
+
+void board_known_load(void)
+{
+	char text[KNOWN_TEXT];
+
+	memset(&scan_known, 0, sizeof(scan_known));
+	if (card_begin()) {
+		FILE *f = cardputer_ui_sd_read(known_file);
+		while (f && fgets(text, KNOWN_LINE, f)) (void)known_read_line(&scan_known, text);
+		if (f) (void)fclose(f);
+		card_end();
+	}
+	scan_known.changed = false;
+	if (board_text_load(known_key, text, sizeof(text)) == 0) { /* from a scan without the card, or an older build */
+		known_read_text(&scan_known, text);
+		scan_known.changed = true;
+	}
+}
+
+void board_known_save(void)
+{
+	char text[KNOWN_TEXT];
+
+	if (card_begin()) {
+		const bool ok = cardputer_ui_sd_save(known_file, write_known, NULL);
+		if (!ok) g_model.sd = UI_SD_ERROR;
+		card_end();
+		if (ok) {
+			(void)board_value_clear(known_key);
+			scan_known.changed = false;
+			return;
+		}
+	}
+	known_text(&scan_known, text);
+	if (board_text_store(known_key, text) == 0) scan_known.changed = false;
+	else sdr_console_printf("known: no SD card and no room in the flash: remembered until the power goes\n");
+}
+
+void board_known_clear(void)
+{
+	(void)board_value_clear(known_key);
+	log_card();
+	if (!card_begin()) return;
+	cardputer_ui_sd_remove(known_file);
+	card_end();
+}
+
+void board_make_room(void)
+{
+	scan_saved_clear();
+	if (g_model.sd == UI_SD_OK) board_known_save(); /* its copy in flash goes */
+	else (void)board_value_clear(known_key);
+}
+
+static enum ui_level heard_level(enum scan_cell_verdict v) { return v == SCAN_CELL_NOT_READ ? UI_LVL_GOOD : verdict_level(v); }
 
 /* A cell just found or read better: kept, logged, heard. */
 static void new_cell(struct cell *c, int32_t khz, int n, int permille)
@@ -231,10 +345,7 @@ static void new_cell(struct cell *c, int32_t khz, int n, int permille)
 	const bool tell = c->told <= (uint8_t)level;
 
 	if (tell) c->told = (uint8_t)(level + 1);
-	if (g_keep && g_scan_cells) {
-		(void)scan_saved_cell(i, c);
-		(void)scan_saved_place(&(struct scan_place){.next_khz = khz, .n = (int16_t)n, .permille = (int16_t)permille});
-	}
+	if (g_keep && g_scan_cells) keep_scan(i, khz, n, permille);
 	if (g_model.log == UI_LOG_FULL) {
 		char line[400];
 		if (scan_log_full(line, sizeof(line), c, v, g_boot, (unsigned)(esp_timer_get_time() / 1000000)) > 0)
@@ -255,9 +366,9 @@ static void board_progress(int32_t khz, int n, int permille, struct cell *seen)
 		board_frame();
 		if (seen) {
 			new_cell(seen, khz, n, permille);
-		} else if (g_keep && permille - g_kept_permille >= 20) { /* about every 2 % */
+		} else if (g_keep && permille - g_kept_permille >= 40) { /* about every 4 % */
 			g_kept_permille = permille;
-			(void)scan_saved_place(&(struct scan_place){.next_khz = khz, .n = (int16_t)n, .permille = (int16_t)permille});
+			keep_scan(-1, khz, n, permille);
 		}
 		return;
 	}
@@ -286,11 +397,11 @@ void board_busy(bool busy)
 
 void board_scan_start(const struct cell *cells, bool keep, bool resume)
 {
-	if (!resume) scan_saved_clear();
+	log_card();
+	if (!resume) drop_scan();
 	g_keep = keep;
 	g_anon_due = true;
 	g_kept_permille = resume ? g_model.permille : 0;
-	log_card();
 	g_scan_cells = cells;
 	g_model.run = UI_RUN_SCAN;
 	g_model.paused = false;
@@ -319,19 +430,23 @@ void board_paused(int32_t khz)
 	if (khz) g_model.scan_khz = (int)khz;
 	if (!g_keep) return;
 	g_keep = false;
-	if (!khz) {
-		scan_saved_clear();
-		return;
-	}
-	for (int i = 0; i < g_model.ncells && g_scan_cells; i++) (void)scan_saved_cell(i, &g_scan_cells[i]); /* sorted now */
-	(void)scan_saved_place(&(struct scan_place){.next_khz = khz, .n = (int16_t)g_model.ncells, .permille = (int16_t)g_model.permille});
+	if (!khz) drop_scan();
+	else if (g_scan_cells) keep_scan(-2, khz, g_model.ncells, g_model.permille); /* they are sorted now */
 }
 
 int32_t board_scan_restore(struct cell *cells, int max, int *n)
 {
 	struct scan_place p;
 
-	if (!scan_saved_load(cells, max, &p)) return 0;
+	bool have = scan_saved_load(cells, max, &p); /* in flash only when the card failed after it */
+
+	if (!have && card_begin()) {
+		FILE *f = cardputer_ui_sd_read(scan_file);
+		have = f && scan_saved_read(f, cells, max, &p);
+		if (f) (void)fclose(f);
+		card_end();
+	}
+	if (!have) return 0;
 	*n = p.n;
 	for (int i = 0; i < p.n; i++) cells[i].heard_s = 0; /* before this start */
 	g_model.permille = p.permille;
@@ -340,49 +455,75 @@ int32_t board_scan_restore(struct cell *cells, int max, int *n)
 	return p.next_khz;
 }
 
+static bool stored(const char *name, int32_t v, const char *text) { return (text ? board_text_store(name, text) : board_value_store(name, v)) == 0; }
+
+/* A setting into the flash; the Settings page says when it does not fit. */
+static void store(const char *name, int32_t v, const char *text)
+{
+	g_model.unsaved = false;
+	if (stored(name, v, text)) return;
+	board_make_room();
+	g_model.unsaved = !stored(name, v, text);
+}
+
+/* The value after v; 0 is never. */
+static int next_of(const uint8_t *list, int n, int v)
+{
+	for (int i = 0; i < n; i++)
+		if (list[i] == v) return list[(i + 1) % n];
+	return list[0];
+}
+
 static void setting(enum ui_setting which)
 {
+	static const uint8_t days[] = {7, 14, 30, 0, 1, 3}, scans[] = {10, 20, 50, 0, 3, 5};
+
+	if (which == UI_SET_DAYS) {
+		g_model.days = known_days = next_of(days, sizeof(days), known_days);
+		store("ui_days", known_days, NULL);
+	} else if (which == UI_SET_SCANS) {
+		g_model.scans = known_scans = next_of(scans, sizeof(scans), known_scans);
+		store("ui_scans", known_scans, NULL);
+	} else
 	if (which == UI_SET_SOUND) {
 		g_model.sound = !g_model.sound;
-		(void)board_value_store("ui_sound", g_model.sound);
+		store("ui_sound", g_model.sound, NULL);
 		if (g_model.sound) g_model.sound_state = cardputer_ui_sound_start();
 	} else if (which == UI_SET_TEST) { /* also with the sounds off */
 		g_model.sound_state = cardputer_ui_sound_test();
 		g_model.sound_tested = true;
 	} else if (which == UI_SET_WIDE) {
 		g_model.wide = scan_wide = !scan_wide;
-		(void)board_value_store("ui_wide", scan_wide);
+		store("ui_wide", scan_wide, NULL);
 	} else if (which == UI_SET_MONITOR) {
 		g_model.monitor = !g_model.monitor;
-		(void)board_value_store("ui_monitor", g_model.monitor);
+		store("ui_monitor", g_model.monitor, NULL);
 	} else if (which == UI_SET_LOG) {
 		g_model.log = (enum ui_log)((g_model.log + 1) % UI_LOG_COUNT);
-		(void)board_value_store("ui_log", g_model.log);
-		if (g_model.log == UI_LOG_OFF && !g_model.serial) cardputer_ui_sd_close();
+		store("ui_log", g_model.log, NULL);
 		log_card();
 	} else if (which == UI_SET_SERIAL) {
 		if (g_model.serial) serial_flush();
 		else serial_skip(&g_serial); /* from now on */
 		g_model.serial = !g_model.serial;
-		(void)board_value_store("ui_serial", g_model.serial);
-		if (g_model.log == UI_LOG_OFF && !g_model.serial) cardputer_ui_sd_close();
+		store("ui_serial", g_model.serial, NULL);
 		log_card();
 	} else if (which == UI_SET_FOLDER) {
 		serial_flush();
 		(void)snprintf(g_model.folder, sizeof(g_model.folder), "%s", g_state.text);
-		(void)board_text_store("ui_folder", g_model.folder);
+		store("ui_folder", 0, g_model.folder);
 		cardputer_ui_sd_folder(g_model.folder);
-		g_model.sd = cardputer_ui_sd_open(); /* also with the logs off: makes the folder and says whether it can */
-		if (g_model.log == UI_LOG_OFF && !g_model.serial) cardputer_ui_sd_close();
+		log_card(); /* makes the folder and says whether it can */
+		scan_known.changed = true; /* its file follows at the next scan's end */
 	}
 }
 
-void board_started(void)
+static void load_settings(void)
 {
-	const int64_t splash_end = esp_timer_get_time() + 3000000;
 	int32_t v;
 
-	cardputer_ui_splash();
+	g_model.days = known_days = board_value_load("ui_days", &v) == 0 && v >= 0 && v <= 30 ? (int)v : 7;
+	g_model.scans = known_scans = board_value_load("ui_scans", &v) == 0 && v >= 0 && v <= 50 ? (int)v : 10;
 	g_boot = (unsigned)esp_random();
 	g_model.sound = board_value_load("ui_sound", &v) != 0 || v != 0; /* on until switched off */
 	g_model.log = board_value_load("ui_log", &v) == 0 && v > UI_LOG_OFF && v < UI_LOG_COUNT ? (enum ui_log)v : UI_LOG_OFF;
@@ -392,8 +533,15 @@ void board_started(void)
 	if (board_text_load("ui_folder", g_model.folder, sizeof(g_model.folder)) != 0 || !g_model.folder[0])
 		(void)snprintf(g_model.folder, sizeof(g_model.folder), "stinglite");
 	cardputer_ui_sd_folder(g_model.folder);
-	if (g_model.sound) g_model.sound_state = cardputer_ui_sound_start();
 	log_card();
+}
+
+void board_started(void)
+{
+	const int64_t splash_end = esp_timer_get_time() + 3000000;
+
+	cardputer_ui_splash();
+	if (g_model.sound) g_model.sound_state = cardputer_ui_sound_start();
 	while (esp_timer_get_time() < splash_end && cardputer_ui_event().key == UI_KEY_NONE) sdr_sleep_us(20000);
 }
 
@@ -416,12 +564,12 @@ void board_scan_done(const struct cell *cells, int n)
 
 	for (int i = 0; i < lim; i++) {
 		cvs[i] = cell_verdict(&cells[i]);
-		unread += !cells[i].sib1;
+		unread += cvs[i] == SCAN_CELL_NOT_READ;
 	}
 	g_model.ncells = n;
 	if (g_model.log == UI_LOG_ANON && g_anon_due) {
 		char line[96];
-		if (scan_log_anon(line, sizeof(line), cells, cvs, lim, !g_model.paused) > 0) log_line("anon.csv", scan_log_anon_head, line);
+		if (scan_log_anon(line, sizeof(line), cvs, lim, !g_model.paused) > 0) log_line("anon.csv", scan_log_anon_head, line);
 	}
 	if (g_model.log == UI_LOG_FULL && g_anon_due) {
 		char line[120];
@@ -452,10 +600,10 @@ void board_scan_done(const struct cell *cells, int n)
 	if (lim <= 0 && scan_stats.not_heard) (void)snprintf(sum, sizeof(sum), "no cells, %d points not heard", scan_stats.not_heard);
 	else if (lim <= 0 && scan_stats.weak) (void)snprintf(sum, sizeof(sum), "no cells, %d too weak", scan_stats.weak);
 	else if (lim <= 0) (void)snprintf(sum, sizeof(sum), "no cells");
-	else if (worst == SCAN_CELL_CLEAN && unread == lim) (void)snprintf(sum, sizeof(sum), "none, no cell was read");
+	else if (worst == SCAN_CELL_NOT_READ) (void)snprintf(sum, sizeof(sum), "%d of %d not read", unread, lim);
 	else if (unread) (void)snprintf(sum, sizeof(sum), "%s, %d/%d not read", scan_cell_verdict_name(worst), unread, lim);
 	else (void)snprintf(sum, sizeof(sum), "%s (%d cells)", scan_cell_verdict_name(worst), lim);
-	cardputer_ui_summary(sum, lim <= 0 || (worst == SCAN_CELL_CLEAN && unread == lim) ? UI_LVL_UNKNOWN : verdict_level(worst));
+	cardputer_ui_summary(sum, lim <= 0 ? UI_LVL_UNKNOWN : verdict_level(worst));
 	board_cells(cells, lim);
 }
 
@@ -468,6 +616,9 @@ void board_model(struct ui_model *m)
 {
 	if (!m) return;
 	*m = g_model;
+	m->known = scan_known.n;
+	m->utc = wall_clock();
+	m->clock = wall_clock_from() == WALL_CLOCK_USB ? UI_CLOCK_USB : m->utc ? UI_CLOCK_CELL : UI_CLOCK_NONE;
 	m->sel = g_state.sel;
 }
 
@@ -538,6 +689,7 @@ void board_display_init(const struct board_actions *b)
 	const int rc = cardputer_ui_init(&a);
 
 	g_task = xTaskGetCurrentTaskHandle();
+	load_settings();
 	cardputer_ui_serial(&g_serial);
 	sdr_console_set_tap(serial_tap);
 
@@ -567,6 +719,22 @@ struct ui_state *board_state(void)
 #else /* SuperMini: no screen, no keyboard. */
 
 void board_busy(bool busy) { (void)busy; }
+static const char known_key[] = "scan_known";
+void board_known_load(void)
+{
+	char text[KNOWN_TEXT];
+	memset(&scan_known, 0, sizeof(scan_known));
+	if (board_text_load(known_key, text, sizeof(text)) == 0) known_read_text(&scan_known, text);
+	scan_known.changed = false;
+}
+void board_known_save(void)
+{
+	char text[KNOWN_TEXT];
+	known_text(&scan_known, text);
+	if (board_text_store(known_key, text) == 0) scan_known.changed = false;
+}
+void board_known_clear(void) { (void)board_value_clear(known_key); }
+void board_make_room(void) {}
 void board_message(const char *line) { (void)line; }
 void board_scan_start(const struct cell *cells, bool keep, bool resume) { (void)cells; (void)keep; (void)resume; }
 void board_lock_start(void) {}

@@ -23,13 +23,13 @@ int main(void)
 	a.si.plmn[0].mcc = 1, a.si.plmn[0].mnc = 1, a.si.plmn[0].mnc_digits = 2;
 	a.si.plmn[1].mcc = 999, a.si.plmn[1].mnc = 70, a.si.plmn[1].mnc_digits = 3;
 	a.si.tac = 4242, a.si.cell_id = 1234567, a.si.band = 3;
-	char line[400], other[400];
+	char line[400];
 
 	CHECK(scan_log_full(line, sizeof(line), &a, SCAN_CELL_CLEAN, 0xabcd, 61) > 0, "full line fits");
 	CHECK(fields(line) == fields(scan_log_full_head), "full: a value for each column");
 	CHECK(strstr(line, ",001-01 999-070,4242,1234567,3,0,") && strstr(line, ",clean\n") && strstr(line, ",read,1,28,"), "full: SIB1");
 	struct cell b = {.khz = 1842500, .pci = 5, .nprb = 100, .ports = 2, .sib1_tries = 8, .sib1_rc = -EBADMSG};
-	CHECK(scan_log_full(line, sizeof(line), &b, SCAN_CELL_CLEAN, 1, 1) > 0 && fields(line) == fields(scan_log_full_head),
+	CHECK(scan_log_full(line, sizeof(line), &b, SCAN_CELL_NOT_READ, 1, 1) > 0 && fields(line) == fields(scan_log_full_head),
 	      "full: an unread cell has every column");
 	CHECK(strstr(line, "SIB1: checksum wrong,8,") && strstr(line, ",not read\n") && !strstr(line, "clean"), "unread is not clean, and says why");
 	b.sib1_no_mem = true;
@@ -37,12 +37,9 @@ int main(void)
 	b.sib1_no_mem = false;
 	CHECK(scan_log_full(line, 40, &a, SCAN_CELL_CLEAN, 1, 1) == -1, "a cut line is refused");
 
-	/* The same verdicts in another town: the anonymous line does not change with anything else. */
-	struct cell here[2] = {a, b}, there[2] = {{.sib1 = true, .khz = 2655000, .pci = 9, .band = 7}, {.khz = 1930000}};
-	there[0].si.tac = 9, there[0].si.cell_id = 10, there[0].si.nplmn = 1, there[0].si.plmn[0].mcc = 208;
-	const enum scan_cell_verdict v[2] = {SCAN_CELL_REDIRECT, SCAN_CELL_CLEAN};
-	CHECK(scan_log_anon(line, sizeof(line), here, v, 2, true) > 0 && scan_log_anon(other, sizeof(other), there, v, 2, true) > 0 &&
-	      !strcmp(line, other), "anon: only the verdicts count");
+	/* The anonymous line gets the verdicts, never the cells. */
+	const enum scan_cell_verdict v[2] = {SCAN_CELL_REDIRECT, SCAN_CELL_NOT_READ};
+	CHECK(scan_log_anon(line, sizeof(line), v, 2, true) > 0, "anon: a line");
 	CHECK(!strcmp(line, "finished,2,1,0,0,0,0,1,0,0\n"), "anon: the counts");
 	CHECK(fields(line) == fields(scan_log_anon_head), "anon: a value for each column");
 

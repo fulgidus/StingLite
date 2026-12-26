@@ -41,6 +41,13 @@ int32_t board_scan_restore(struct cell *cells, int max, int *n);
 /* After board_display_init(): the settings and the start sound behind a splash of 3 s; a key ends it sooner. */
 void board_started(void);
 
+/* The known cells (scan_known): on the SD card when there is one, else in flash. */
+void board_known_load(void);
+void board_known_save(void);
+void board_known_clear(void);
+/* The flash is full: removes what this program can do without there. Other programs' values stay. */
+void board_make_room(void);
+
 /* The Overview's verdict line, for a message such as a failed start. */
 void board_message(const char *line);
 

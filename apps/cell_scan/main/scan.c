@@ -21,12 +21,12 @@
 #include "candidates.h"
 #include "lte20.h"
 #include "sdr_os.h"
+#include "wall_clock.h"
 
 #define P sdr_console_printf
 
 extern int32_t esp_sdr_fofs_khz; /* esp_sdr_priv.h: kHz on top of the whole-MHz tune */
 
-static void known_add(int32_t khz);
 
 enum { burst_n = ESP_SDR_SAMPLES_MAX, bursts = 6, raw_per_cs = CS_DEC, cyc_per_raw = 15 };
 static const uint32_t cyc_ms = 240000U;
@@ -427,7 +427,10 @@ static void read_sib1_20(struct cell *c, uint64_t frame_start, float cfo)
 		.ref_cycle = frame_start, .sfn0 = (uint16_t)c->sfn, .cfo_hz = cfo, .synced = true,
 		.rate_q16 = (int32_t)(((int64_t)esp_sdr_get_freq_corr_ppb() * (int64_t)LTE20_SF_CYCLES * 65536) / 1000000000),
 	};
-	for (int attempt = 0; attempt < 8 && !c->sib1 && !stop_asked(); attempt++) {
+	const struct lte20_cell fresh = cell;
+	bool timed = false; /* a grant was read: the timing is right */
+	lte20_combine_si(true); /* SIB1 only: the other messages have the same RNTI */
+	for (int attempt = 0; attempt < 16 && !c->sib1 && !stop_asked(); attempt++) {
 		const uint32_t sf = lte20_rx_next(&cell, 20, (unsigned)(c->sfn % 2) * 10U + 5U, 2000);
 		struct lte20_control control = {0};
 		uint8_t payload[256];
@@ -437,15 +440,21 @@ static void read_sib1_20(struct cell *c, uint64_t frame_start, float cfo)
 			P("diag   SIB1 20 MHz try %d: %d (CFI %d, PCFICH %.2f, SNR %.1f dB)\n", attempt, len, control.cfi,
 			  control.pcfich_quality, control.snr_db);
 		c->sib1_tries++;
-		c->sib1_rc = (int16_t)len;
+		if (!timed || len > 0 || len == -EBADMSG || len == -ENOMEM) c->sib1_rc = (int16_t)len; /* how far it got */
 		c->sib1 = len > 0 && sib1_cell(payload, len, &c->si, &sched) == 0;
-		if (c->sib1) keep_sched(c, &sched);
-		if (c->sib1) read_other_sibs(c, &sched, frame_start, NULL, &cell);
+		if (c->sib1) {
+			keep_sched(c, &sched);
+			lte20_combine_si(false);
+			read_other_sibs(c, &sched, frame_start, NULL, &cell);
+		}
 		if (len == -ENOMEM) {
 			c->sib1_no_mem = true;
 			break;
 		}
+		if (len > 0 || len == -EBADMSG) timed = true;
+		else if (!timed && (len == -EIO || len == -ENOMSG)) cell = fresh; /* noise may have set the timing: from the start again */
 	}
+	lte20_combine_si(false);
 }
 
 /* SIB3/5/6/7 in the SI window after SIB1. Each schedulingInfoList entry is an SI message with its own
@@ -458,14 +467,15 @@ static void read_other_sibs(struct cell *c, const struct sib1_sched *sched, uint
 			    struct esp_sdr_rx_burst *b, struct lte20_cell *wide)
 {
 	/* Nothing left to learn: both priorities are already known. */
-	if (c->lte_prio_set && c->legacy_prio_set) return;
+	const bool no_clock = wall_clock_from() != WALL_CLOCK_USB && !wall_clock_sure();
+	if (c->lte_prio_set && c->legacy_prio_set && !no_clock) return;
 	const unsigned window = sched->si_window_ms ? sched->si_window_ms : 1; /* ms -> try each subframe in it */
 	const unsigned n = sched->n_sched ? sched->n_sched : 1;
 	/* Which SIBs the schedule promises: the sweep can stop as soon as all of them were decoded. */
 	uint64_t want = 0;
 	for (unsigned k = 0; k < n && k < 32; k++) {
 		const uint64_t mask = sched->sched_mask[k] ? sched->sched_mask[k] : (k == 0 ? sched->sib_schedule_mask : 0);
-		want |= mask & ((1ULL << 3) | (1ULL << 5) | (1ULL << 6) | (1ULL << 7));
+		want |= mask & ((1ULL << 3) | (1ULL << 5) | (1ULL << 6) | (1ULL << 7) | (no_clock ? 1ULL << 16 : 0));
 	}
 	if (scan_diag) {
 		P("diag   SI window %u ms, %u messages:", window, n);
@@ -518,7 +528,12 @@ static void read_other_sibs(struct cell *c, const struct sib1_sched *sched, uint
 			if (c->prach_index < 0 && esp_sdr_sib2_parse(payload, (size_t)len, &rach) == 0)
 				c->prach_index = rach.prach_index;
 			c->sib_seen_mask |= (uint16_t)si.seen_mask;
-			for (unsigned f = 0; f < si.n_carriers; f++) known_add(scan_khz_of_earfcn(si.carrier[f]));
+			for (unsigned f = 0; f < si.n_carriers; f++) (void)known_add(&scan_known, scan_khz_of_earfcn(si.carrier[f]), -1);
+			if (si.utc_s && wall_clock_cell(si.utc_s, c->khz)) {
+				char now[WALL_CLOCK_TEXT];
+				wall_clock_text(si.utc_s, now);
+				P("clock: %s UTC, from the cell at %ld.%ld MHz\n", now, (long)(c->khz / 1000), (long)(c->khz % 1000 / 100));
+			}
 			seen |= si.seen_mask; /* parsed -ENOTSUP: a SIB it cannot walk, after those in si */
 			if (si.lte_set) { /* the highest of SIB3 and SIB5, which come in different messages */
 				if (!c->lte_prio_set || si.lte > c->lte_prio) c->lte_prio = (uint8_t)si.lte;
@@ -642,21 +657,8 @@ static int by_khz(const void *a, const void *b)
 struct scan_stats scan_stats;
 int scan_pass = 1;
 
-/* The frequencies to listen to first (scan.h), the latest one first. */
-static RTC_DATA_ATTR int32_t g_known[SCAN_KNOWN_MAX];
-static uint32_t g_visited; /* bit i: g_known[i] was listened to in this scan */
-static bool g_known_new;
-
-static void known_add(int32_t khz)
-{
-	if (khz < 1840000 || khz > 2780000) return;
-	for (int i = 0; i < SCAN_KNOWN_MAX; i++)
-		if (g_known[i] == khz) return;
-	memmove(&g_known[1], &g_known[0], sizeof(g_known) - sizeof(g_known[0]));
-	g_known[0] = khz;
-	g_visited <<= 1;
-	g_known_new = true;
-}
+/* The frequencies to listen to first. In RTC RAM: internal RAM is short. */
+RTC_DATA_ATTR struct known scan_known;
 
 /* Points of this scan worth more chances: a signal that gave no cell, or where an image says its cell is. */
 static struct {
@@ -673,30 +675,6 @@ static void hint_add(int32_t khz)
 	g_hint[g_hints].khz = khz;
 	g_hint[g_hints++].visited = false;
 }
-
-void scan_known_load(const char *text)
-{
-	memset(g_known, 0, sizeof(g_known));
-	for (int i = 0; i < SCAN_KNOWN_MAX && *text; i++) {
-		char *end;
-		const long v = strtol(text, &end, 10);
-		if (end == text) break;
-		g_known[i] = v >= 18400 && v <= 27800 ? (int32_t)v * 100 : 0;
-		text = *end ? end + 1 : end;
-	}
-	g_known_new = false;
-}
-
-void scan_known_text(char out[SCAN_KNOWN_TEXT])
-{
-	size_t at = 0;
-	out[0] = '\0';
-	for (int i = 0; i < SCAN_KNOWN_MAX; i++)
-		if (g_known[i]) at += (size_t)snprintf(out + at, SCAN_KNOWN_TEXT - at, "%s%ld", at ? "," : "", (long)(g_known[i] / 100));
-	g_known_new = false;
-}
-
-bool scan_known_changed(void) { return g_known_new; }
 
 /* One scan. The points are heard in blocks: one capture (16 MHz) holds every raster point around its LO, so each point
  * is listened to twice for the price of the search alone. What may be a cell (a glimpse) is then tuned to and its
@@ -724,8 +702,10 @@ struct glimpse {
 };
 
 /* A known cell this close, heard in this scan: its PSS leaks here, nothing to listen again for. */
+static int32_t g_again_khz; /* read_again(): this one is listened to all the same */
 static bool cell_near(int32_t khz)
 {
+	if (g_again_khz) return false;
 	for (int i = 0; i < g_run.n; i++)
 		if (labs(g_run.out[i].khz - khz) <= 500 && g_run.out[i].pass == g_run.pass) return true;
 	return false;
@@ -794,7 +774,7 @@ static void take(struct cell *f, int32_t khz)
 	int j = 0;
 	/* A cell far off the LO shows at two raster points: the one nearer its offset 0 stays. */
 	while (j < g_run.n && !(out[j].pci == f->pci && labs(out[j].khz - khz) <= 300)) j++;
-	if (j < g_run.n && out[j].pass == g_run.pass && fabsf(out[j].cfo_hz) <= fabsf(f->cfo_hz)) return;
+	if (j < g_run.n && out[j].pass == g_run.pass && !(g_again_khz && !out[j].sib1) && fabsf(out[j].cfo_hz) <= fabsf(f->cfo_hz)) return;
 	if (image_near(khz, f->pci)) return;
 	f->khz = khz;
 	f->band = scan_band(khz);
@@ -837,9 +817,8 @@ static void take(struct cell *f, int32_t khz)
 		j = g_run.n++;
 		out[j] = *f;
 	}
-	if (f->nprb) known_add(khz);
-	for (int i = 0; i < SCAN_KNOWN_MAX; i++)
-		if (g_known[i] == khz) g_visited |= 1U << i;
+	if (f->nprb) known_heard(&scan_known, khz, f->pci, wall_clock(), wall_clock_sure() != 0);
+	known_visited(&scan_known, khz, true);
 	P("scan: cell at %ld.%ld MHz PCI %d%s\n", (long)(khz / 1000), (long)(khz % 1000 / 100), f->pci,
 	  f->nprb ? "" : " (no MIB)");
 	if (f->nprb && f->layout == CS_FDD_NORMAL && g_blocks < 0) blocks_check(f);
@@ -1070,20 +1049,23 @@ static bool block(int32_t first, int count, int step)
 	return rc != -2 && !key_hit();
 }
 
-/* The known frequencies in the ranges not listened to in this scan, and its hints, each up to 4 times. */
+/* The known frequencies in the ranges not listened to in this scan, and its hints, each up to 4 times; a known one that
+ * several scans missed gets one. */
 static bool visit_known(const int32_t (*ranges)[2], int nranges)
 {
-	for (int i = 0; i < SCAN_KNOWN_MAX; i++) {
-		const int32_t khz = g_known[i];
+	int left = 2 * KNOWN_MAX; /* a full list could turn round for ever */
+	for (int i = 0; i < scan_known.n && left > 0; i++) {
+		const int32_t khz = scan_known.e[i].khz;
+		const int times = scan_known.e[i].missed < 3 ? 4 : 1, lost = scan_stats.not_heard + scan_stats.not_tunable;
 		bool in = false;
 		for (int r = 0; r < nranges; r++) in |= khz >= ranges[r][0] && khz <= ranges[r][1];
-		if (!in || (g_visited >> i & 1U)) continue;
+		if (!in || (scan_known.e[i].flags & KNOWN_VISITED)) continue;
 		if (scan_progress) scan_progress(khz, g_run.n, g_run.permille, NULL);
-		for (int k = 0; k < 4 && !cell_near(khz); k++)
+		for (int k = 0; k < times && !cell_near(khz); k++)
 			if (!block(khz, 1, 100)) return false;
-		for (int j = 0; j < SCAN_KNOWN_MAX; j++) /* it may have moved: a cell's SIB5 adds to the front */
-			if (g_known[j] == khz) g_visited |= 1U << j;
-		i = -1;
+		known_visited(&scan_known, khz, scan_stats.not_heard + scan_stats.not_tunable == lost);
+		left--;
+		i = -1; /* a cell's SIB5 adds to the front */
 	}
 	for (int i = 0; i < g_hints; i++) { /* the list may grow here */
 		const int32_t khz = g_hint[i].khz;
@@ -1097,6 +1079,27 @@ static bool visit_known(const int32_t (*ranges)[2], int nranges)
 	}
 	return true;
 }
+
+#if CONFIG_LTE_PHY_ANY_CELL
+/* The cells of this pass whose SIB1 could be read and was not: a weak one fades, now may be better. False: a key. */
+static bool read_again(void)
+{
+	for (int i = 0; i < g_run.n; i++) {
+		const struct cell *c = &g_run.out[i];
+		if (c->sib1 || c->sib1_no_mem || !c->sib1_tries || c->pass != g_run.pass || c->ports == 1) continue;
+		const int32_t khz = c->khz;
+		P("scan: PCI %d at %ld.%ld MHz again, for its SIB1\n", c->pci, (long)(khz / 1000), (long)(khz % 1000 / 100));
+		bool go = true;
+		for (int k = 0; k < 3 && go && !g_run.out[i].sib1; k++) {
+			g_again_khz = khz;
+			go = block(khz, 1, 100);
+			g_again_khz = 0;
+		}
+		if (!go) return false;
+	}
+	return true;
+}
+#endif
 
 int scan_run(const int32_t (*ranges)[2], int nranges, int step, int shifts, struct cell *out, int max)
 {
@@ -1123,12 +1126,12 @@ int scan_run_from(const int32_t (*ranges)[2], int nranges, int step, int shifts,
 		}
 	}
 	/* One point: the caller wants that one. A stopped scan had its known ones. */
-	g_visited = 0;
+	known_begin(&scan_known, total > 1 && !from && scan_pass <= 1);
 	g_hints = 0;
 	g_told_khz = 0;
 	g_run.permille = 0;
 	if (from)
-		for (int i = 0; i < SCAN_KNOWN_MAX; i++) g_visited |= 1U << i;
+		for (int i = 0; i < scan_known.n; i++) scan_known.e[i].flags |= KNOWN_VISITED;
 	else if (total > 1 && !visit_known(ranges, nranges) && (stopped = scan_stop(ranges[0][0])))
 		*next = ranges[0][0];
 	/* Blocks not proven on this board: a later pass listens in the plain way, in case they hear nothing here. Their edges
@@ -1162,6 +1165,10 @@ int scan_run_from(const int32_t (*ranges)[2], int nranges, int step, int shifts,
 			}
 		}
 	}
+#if CONFIG_LTE_PHY_ANY_CELL
+	if (!stopped && total > 1 && !read_again() && scan_stop(ranges[nranges - 1][1])) *next = ranges[nranges - 1][1];
+#endif
+	if (total > 1 && !from && scan_pass <= 1) known_end(&scan_known); /* a monitor is one scan */
 	n = g_run.n;
 	qsort(out, (size_t)n, sizeof(*out), by_khz);
 	scan_stats.points = points;

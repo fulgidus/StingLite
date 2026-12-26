@@ -28,7 +28,7 @@ static int put(const char *key, const void *p, size_t n)
 	if (err == ESP_OK) err = nvs_commit(h);
 	if (err == ESP_ERR_NVS_NOT_ENOUGH_SPACE) {
 		full = true;
-		printf("scan: no room in NVS to keep it over a restart\n");
+		printf("scan: no SD card and no room in the flash: a restart will lose this scan\n");
 		if (nvs_erase_all(h) == ESP_OK) (void)nvs_commit(h);
 	}
 	nvs_close(h);
@@ -57,15 +57,38 @@ int scan_saved_place(const struct scan_place *p)
 	return put("place", &k, sizeof(k));
 }
 
+static bool ours(const struct kept *k, int max)
+{
+	struct kept now;
+	stamp(&now);
+	return !memcmp(k->build, now.build, sizeof(k->build)) && k->cell_bytes == now.cell_bytes && k->place.n >= 0 && k->place.n <= max &&
+	       k->place.next_khz > 0;
+}
+
+bool scan_saved_write(FILE *f, const struct cell *cells, const struct scan_place *p)
+{
+	struct kept k;
+	memset(&k, 0, sizeof(k));
+	k.place = *p;
+	stamp(&k);
+	return fwrite(&k, sizeof(k), 1, f) == 1 && (p->n == 0 || fwrite(cells, sizeof(*cells), (size_t)p->n, f) == (size_t)p->n);
+}
+
+bool scan_saved_read(FILE *f, struct cell *out, int max, struct scan_place *p)
+{
+	struct kept k;
+	if (fread(&k, sizeof(k), 1, f) != 1 || !ours(&k, max) || fread(out, sizeof(*out), (size_t)k.place.n, f) != (size_t)k.place.n) return false;
+	*p = k.place;
+	return true;
+}
+
 bool scan_saved_load(struct cell *out, int max, struct scan_place *p)
 {
-	struct kept k, now;
+	struct kept k;
 	nvs_handle_t h;
 	size_t n = sizeof(k);
 	if (nvs_open(space, NVS_READONLY, &h) != ESP_OK) return false;
-	stamp(&now);
-	bool ok = nvs_get_blob(h, "place", &k, &n) == ESP_OK && n == sizeof(k) && !memcmp(k.build, now.build, sizeof(k.build)) &&
-		  k.cell_bytes == now.cell_bytes && k.place.n >= 0 && k.place.n <= max && k.place.next_khz > 0;
+	bool ok = nvs_get_blob(h, "place", &k, &n) == ESP_OK && n == sizeof(k) && ours(&k, max);
 	for (int i = 0; ok && i < k.place.n; i++) {
 		char key[8];
 		key_of(i, key);

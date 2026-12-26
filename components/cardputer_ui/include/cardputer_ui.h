@@ -7,6 +7,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdio.h>
 
 #include "serial_tail.h"
 #include "ui_layout.h"
@@ -85,6 +86,10 @@ enum ui_sd cardputer_ui_sd_open(void);
 void cardputer_ui_sd_close(void);
 void cardputer_ui_sd_folder(const char *name);
 bool cardputer_ui_sd_add(const char *name, const char *head, const char *line);
+/* A whole file in that folder: replaced in one step, read (NULL: none; the caller closes it), removed. */
+bool cardputer_ui_sd_save(const char *name, bool (*write)(FILE *f, void *arg), void *arg);
+FILE *cardputer_ui_sd_read(const char *name);
+void cardputer_ui_sd_remove(const char *name);
 /* What the Serial page shows; it is read while the page is drawn. */
 void cardputer_ui_serial(const struct serial_tail *t);
 /* The help overlay (the `?` legend). */

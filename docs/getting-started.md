@@ -35,7 +35,9 @@ gives you.
 | `scan <band>` | One band, e.g. `scan 1` |
 | `scan <from> <to>` | A range in MHz, e.g. `scan 2110 2170` |
 | `monitor <from> <to>` / `monitor` | The same scan again and again until a key: the table stays, each pass reads its cells again. `monitor on` / `monitor off` makes every full `scan` do this (kept in flash) |
-| `known` / `known clear` | The frequencies a scan listens to first: where a cell was read, and those its SIB5 names as neighbours. Kept in flash, so they show where the board was; `clear` forgets them |
+| `known` / `known clear` | The cells and frequencies a scan listens to first: where a cell was read, and those its SIB5 names as neighbours, with the date each was last heard and how many scans in a row missed it. Kept in flash (Cardputer: on the SD card), so they show where the board was; `clear` forgets them. A cell goes 7 days after it was last heard, or, where no date can tell, after 10 scans that listened there and did not hear it |
+| `settime <time>` / `settime` | Sets the clock (UTC, or with the hours ahead of it): `settime 2026-12-25 11:22 +1`; from a computer `echo "settime $(date +%s)" > /dev/ttyACM0` in a second terminal. Without a time: what it is and how to set it. A cell that broadcasts SIB16 sets it too. Lost when the power goes |
+| `help` | The commands, a line each |
 | `nr` / `nr <band>` / `nr <MHz>` | 5G NR cells (n1, n3 above 1840 MHz, n7, n25, n30, n34, n38-n41, n66, n70): SSB frequency, PCI, signal and the MIB. Faster after an LTE `scan` has stored the crystal. No SIB1, so no operator name |
 | `lock <MHz> [PCI]` | Signal meter for the strongest cell there (or that PCI), a line about every second; any key stops |
 | `xtal` / `xtal set <ppb>` / `xtal clear` | Show / store by hand (a value you measured, e.g. with `ppb` below and `lock`) / forget the crystal correction |
@@ -43,7 +45,7 @@ gives you.
 | `diag <MHz>` | One raster point with every step of the search printed (the crystal value is not stored) |
 | `ppb <value>` | Sets the crystal correction (ppb, positive when the board's clock runs high) until the next reset, without storing it: for a board whose cells never give a MIB. A steady `lock` offset of +46.9 kHz at 2137.5 MHz is `ppb -21941` |
 | `gain <index>` | Fixed receive gain, an index into the radio's gain table, not dB (the start sets 40; `-1` hands it to the radio's AGC) |
-| `heap` | Free internal RAM, its low point, and the unused stack of the scan task |
+| `heap` | Free internal RAM, its low point, the unused stack of the scan task, and how full the flash store (NVS) is |
 
 **How it listens:** each capture holds 16 MHz, so one is searched for 91 raster points at once, and each point is heard
 twice in each of the 6 slots that cover the PSS. Two weak traces at the same place are followed up at once: the board tunes there and
@@ -111,10 +113,18 @@ surface and the keys drive it; the USB console stays as it is.
   right, with or without Fn) move, `Enter` acts (opens a cell, follows it on Meter, changes a setting), `ESC` (the
   top-left `` ` `` key) goes back to Overview, `l` follows the strongest cell, `x` measures the clock, `d` opens Diag,
   `r` restarts, `?` or `h` shows the keys. Typed commands (`scan 3`) go through the USB console, as on the other boards.
-- **After a restart** a full scan that was not finished can go on (G0): its cells and place are kept in flash, for the
-  same firmware build only. It does not start by itself. A finished scan, or a new one, removes them.
+- **After a restart** a full scan that was not finished can go on (G0): its cells and place are kept in `scan.bin` on the
+  SD card (in flash without one), for the same firmware build only. It does not start by itself. A finished scan, or a new one, removes them.
+- **Known cells** are kept in `known.csv` on the SD card, whatever *log on SD* says: frequency, PCI, date last heard (UTC),
+  scans that missed it. **It tells where you were.** `known clear` deletes it. Without a card they go to flash, without dates, and when that
+  is full they last until the power goes. The flash store is 20 KB shared with M5Launcher and its programs; this one never
+  erases what is not its own.
+- **Date and time:** the board forgets them when the power goes. `settime` on the USB port sets them (a blue clock in the title
+  bar), or a cell that broadcasts the time (SIB16, not all do; green clock). Any transmitter can send a wrong date, so
+  one cell alone never makes the board forget others by date: that takes the USB port, or two frequencies that
+  agree. A date with a `?` in the list came from one cell.
 - **Settings** (kept in flash): *sound* (default on: a tune with the splash screen, a coin for a new
-  cell, two groups of three beeps for a hint, a rising "whoop whoop" for a serious verdict); *log on SD* (default off); *serial on SD* (default off); *log folder*; *15/20 MHz* (default read; "skip" leaves these cells at their MIB); *monitor* (default off).
+  cell, two groups of three beeps for a hint, a rising "whoop whoop" for a serious verdict); *log on SD* (default off); *serial on SD* (default off); *log folder*; *15/20 MHz* (default read; "skip" leaves these cells at their MIB); *monitor* (default off); *forget after* (7 days) *or after* (10 scans without it): when a known cell goes.
   *audio test* plays all four, also with the sounds off or during a scan. The page says when a sound could not
   play, and why.
 - **Monitor** (Settings, off until switched on): G0 or `n` starts a full scan that begins again when it ends, until G0. The

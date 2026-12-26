@@ -6,6 +6,7 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 
 #include "cardputer_ui.h"
 #include "cardputer_internal.h"
@@ -60,7 +61,7 @@ static void draw_screen(const struct ui_state *s, const struct ui_model *m, cons
 	const struct ui_batt batt = ui_batt_icon(m->batt_pct, m->charging);
 
 	ui_top_row(s->help ? "Keys" : ui_state_title(s), m->batt_pct, m->charging, row);
-	cp_row_top(0, row, batt, m->run, m->paused, m->usb, m->tick);
+	cp_row_top(0, row, batt, m->run, m->paused, m->usb, m->clock, m->tick);
 	for (int i = 0; i < UI_CONTENT_ROWS; i++) cp_row_text(1 + i, i < n ? lines[i] : "", i == sel);
 	ui_hint_row(ui_state_hint(s, m), row);
 	cp_row_text(UI_ROWS - 1, row, false);
@@ -147,8 +148,8 @@ void cardputer_ui_render(const struct ui_state *s, const struct ui_model *m)
 				fmt_line(lines[n++], UI_C_LABEL "priority " UI_C_TEXT "lte %d%s  2g/3g %d%s", m->lte_prio,
 					 m->lte_set ? "" : " (unset)", m->legacy_prio, m->legacy_set ? "" : " (unset)");
 		}
-		if (m->crystal_stored) fmt_line(lines[n++], UI_C_LABEL "clock    " UI_C_TEXT "corrected %+.1f ppm", m->crystal_ppb / 1000.0);
-		else fmt_line(lines[n++], UI_C_LABEL "clock    not measured yet, slower scan");
+		if (m->crystal_stored) fmt_line(lines[n++], UI_C_LABEL "crystal  " UI_C_TEXT "corrected %+.1f ppm", m->crystal_ppb / 1000.0);
+		else fmt_line(lines[n++], UI_C_LABEL "crystal  not measured yet, slower scan");
 		break;
 	case UI_PAGE_CELLS: {
 		const int first = (s->sel / UI_CONTENT_ROWS) * UI_CONTENT_ROWS;
@@ -264,35 +265,68 @@ void cardputer_ui_render(const struct ui_state *s, const struct ui_model *m)
 			UI_C_BAD "folder name not usable",
 		};
 
-		sel = s->set;
 		static const char *const sound[] = {UI_C_GOOD "on", UI_C_BAD "on, chip not answering", UI_C_BAD "on, no memory for it",
 						    UI_C_BAD "on, did not play"};
 
-		fmt_line(lines[n++], "sound        %s", m->sound ? sound[m->sound_state] : UI_C_LABEL "off");
-		fmt_line(lines[n++], "audio test   %s", !m->sound_tested ? UI_C_LABEL "enter plays them all"
-			 : m->sound_state == UI_SOUND_OK ? UI_C_GOOD "played" : sound[m->sound_state] + strlen(UI_C_BAD "on, "));
-		fmt_line(lines[n++], "log on SD    %s", log[m->log]);
-		fmt_line(lines[n++], "serial on SD %s", m->serial ? UI_C_WARN "on" : UI_C_LABEL "off");
-		if (s->edit) fmt_line(lines[n++], "log folder   " UI_C_LIVE "%s_", s->text);
-		else fmt_line(lines[n++], "log folder   " UI_C_LABEL "%s", m->folder);
-		fmt_line(lines[n++], "15/20 MHz    %s", m->wide ? UI_C_GOOD "read" : UI_C_LABEL "skip");
-		fmt_line(lines[n++], "monitor      %s", m->monitor ? UI_C_GOOD "on, scans until G0" : UI_C_LABEL "off");
+		enum { shown = UI_CONTENT_ROWS - 2 }; /* the rest scrolls; two rows below for the help and the card */
+		const int first = s->set < shown / 2 ? 0 : s->set > UI_SET_COUNT - 1 - shown / 2 ? UI_SET_COUNT - shown : s->set - shown / 2;
+
+		sel = s->set - first;
+		for (int i = first; i < first + shown; i++) switch ((enum ui_setting)i) {
+		case UI_SET_SOUND: fmt_line(lines[n++], "sound        %s", m->sound ? sound[m->sound_state] : UI_C_LABEL "off"); break;
+		case UI_SET_TEST:
+			fmt_line(lines[n++], "audio test   %s", !m->sound_tested ? UI_C_LABEL "enter plays them all"
+				 : m->sound_state == UI_SOUND_OK ? UI_C_GOOD "played" : sound[m->sound_state] + strlen(UI_C_BAD "on, "));
+			break;
+		case UI_SET_LOG: fmt_line(lines[n++], "log on SD    %s", log[m->log]); break;
+		case UI_SET_SERIAL: fmt_line(lines[n++], "serial on SD %s", m->serial ? UI_C_WARN "on" : UI_C_LABEL "off"); break;
+		case UI_SET_FOLDER:
+			if (s->edit) fmt_line(lines[n++], "log folder   " UI_C_LIVE "%s_", s->text);
+			else fmt_line(lines[n++], "log folder   " UI_C_LABEL "%s", m->folder);
+			break;
+		case UI_SET_WIDE: fmt_line(lines[n++], "15/20 MHz    %s", m->wide ? UI_C_GOOD "read" : UI_C_LABEL "skip"); break;
+		case UI_SET_MONITOR: fmt_line(lines[n++], "monitor      %s", m->monitor ? UI_C_GOOD "on, scans until G0" : UI_C_LABEL "off"); break;
+		case UI_SET_DAYS:
+			if (m->days) fmt_line(lines[n++], "forget after %d day%s", m->days, m->days == 1 ? "" : "s");
+			else fmt_line(lines[n++], "forget after " UI_C_LABEL "never by date");
+			break;
+		case UI_SET_SCANS:
+			if (m->scans) fmt_line(lines[n++], "  or after   %d scans without it", m->scans);
+			else fmt_line(lines[n++], "  or after   " UI_C_LABEL "never by scans");
+			break;
+		default: break;
+		}
 		if (s->edit) fmt_line(lines[n++], UI_C_LABEL "letters, digits and -");
 		else if (s->set == UI_SET_SERIAL) fmt_line(lines[n++], UI_C_WARN "shows where you are, even with anon");
 		else if (s->set == UI_SET_MONITOR) fmt_line(lines[n++], UI_C_LABEL "G0 starts it; sounds only for news");
+		else if (s->set == UI_SET_DAYS) fmt_line(lines[n++], UI_C_LABEL "%d known; by date if the clock is set", m->known);
+		else if (s->set == UI_SET_SCANS) fmt_line(lines[n++], UI_C_LABEL "%d known; for those without a date", m->known);
 		else fmt_line(lines[n++], UI_C_LABEL "log: %s", log_what[m->log]);
-		fmt_line(lines[n++], UI_C_LABEL "SD card      %s", card[m->sd]);
+		if (m->unsaved) fmt_line(lines[n++], UI_C_BAD "not saved: the flash is full");
+		else fmt_line(lines[n++], UI_C_LABEL "SD card      %s", card[m->sd]);
 		break;
 	}
 	case UI_PAGE_DIAG:
 		if (m->crystal_stored)
-			fmt_line(lines[n++], UI_C_LABEL "clock    " UI_C_TEXT "%+d ppb, saved", m->crystal_ppb);
+			fmt_line(lines[n++], UI_C_LABEL "crystal  " UI_C_TEXT "%+d ppb, saved", m->crystal_ppb);
 		else
-			fmt_line(lines[n++], UI_C_LABEL "clock    " UI_C_TEXT "not measured yet (%d ppb)", m->crystal_ppb);
+			fmt_line(lines[n++], UI_C_LABEL "crystal  " UI_C_TEXT "not measured yet (%d ppb)", m->crystal_ppb);
 		fmt_line(lines[n++], UI_C_LABEL "gain     " UI_C_TEXT "%s", s_gain[0] ? s_gain : "40");
 		fmt_line(lines[n++], UI_C_LABEL "memory   " UI_C_TEXT "%s", s_heap[0] ? s_heap : "-");
 		fmt_line(lines[n++], UI_C_LABEL "build    " UI_C_TEXT "%s", s_stamp[0] ? s_stamp : "cell_scan");
 		fmt_line(lines[n++], UI_C_LABEL "battery  " UI_C_TEXT "%d mV", cp_batt_mv());
+		if (m->clock != UI_CLOCK_NONE) {
+			const time_t t = (time_t)m->utc;
+			struct tm d;
+			char when[20];
+
+			(void)gmtime_r(&t, &d);
+			(void)strftime(when, sizeof(when), "%Y-%m-%d %H:%M", &d);
+			fmt_line(lines[n++], UI_C_LABEL "time     %s%s UTC" UI_C_LABEL " %s", m->clock == UI_CLOCK_USB ? UI_C_LIVE : UI_C_GOOD, when,
+				 m->clock == UI_CLOCK_USB ? "usb" : "cell");
+		} else {
+			fmt_line(lines[n++], UI_C_LABEL "time     not set: settime on USB");
+		}
 		fmt_line(lines[n++], UI_C_LABEL "keyboard %s", cp_kbd_ready() ? UI_C_TEXT "ok" : UI_C_BAD "not found");
 		fmt_line(lines[n++], UI_C_LABEL "colours  " UI_C_BAD "red " UI_C_WARN "amber " UI_C_GOOD "green " UI_C_LIVE "blue");
 		break;
@@ -407,3 +441,6 @@ void cardputer_ui_sd_folder(const char *name) { cp_sd_folder(name); }
 void cardputer_ui_serial(const struct serial_tail *t) { s_serial = t; }
 void cardputer_ui_sd_close(void) { cp_sd_close(); }
 bool cardputer_ui_sd_add(const char *name, const char *head, const char *line) { return cp_sd_add(name, head, line); }
+bool cardputer_ui_sd_save(const char *name, bool (*write)(FILE *f, void *arg), void *arg) { return cp_sd_save(name, write, arg); }
+FILE *cardputer_ui_sd_read(const char *name) { return cp_sd_read(name); }
+void cardputer_ui_sd_remove(const char *name) { cp_sd_remove(name); }

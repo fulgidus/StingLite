@@ -89,4 +89,55 @@ bool cp_sd_add(const char *name, const char *head, const char *line)
 	return ok;
 }
 
+static void path_of(char path[24 + UI_FOLDER_MAX], const char *name, const char *more)
+{
+	(void)snprintf(path, 24 + UI_FOLDER_MAX, "/sd/%s/%s%s", s_folder, name, more);
+}
+
+/* Written beside the old one first: whenever the power goes, one of the two is whole. */
+bool cp_sd_save(const char *name, bool (*write)(FILE *f, void *arg), void *arg)
+{
+	char path[24 + UI_FOLDER_MAX], fresh[24 + UI_FOLDER_MAX];
+
+	if (!s_card) return false;
+	path_of(path, name, "");
+	path_of(fresh, name, ".new");
+	FILE *f = fopen(fresh, "w");
+	bool ok = f != NULL;
+
+	if (f) {
+		ok = write(f, arg);
+		ok = fclose(f) == 0 && ok;
+	}
+	if (ok) {
+		(void)unlink(path);
+		ok = rename(fresh, path) == 0;
+	}
+	if (!ok) unmount();
+	return ok;
+}
+
+FILE *cp_sd_read(const char *name)
+{
+	char path[24 + UI_FOLDER_MAX];
+
+	if (!s_card) return NULL;
+	path_of(path, name, "");
+	FILE *f = fopen(path, "r");
+	if (f) return f;
+	path_of(path, name, ".new"); /* cut between the two steps of a save */
+	return fopen(path, "r");
+}
+
+void cp_sd_remove(const char *name)
+{
+	char path[24 + UI_FOLDER_MAX];
+
+	if (!s_card) return;
+	path_of(path, name, "");
+	(void)unlink(path);
+	path_of(path, name, ".new");
+	(void)unlink(path);
+}
+
 #endif

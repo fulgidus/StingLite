@@ -165,7 +165,7 @@ int esp_sdr_sib7_parse(const uint8_t *si, size_t size, struct esp_sdr_sib_priori
 /* The priorities carried by one SystemInformation message (sib-TypeAndInfo list): every entry is walked
  * (a real cell bundles SIB2 + SIB3 in the same message, SIB5 in a later window of its own period). The
  * highest LTE priority (SIB3 serving, SIB5 neighbour) and the highest legacy one (SIB6 UTRA, SIB7 GERAN)
- * are reported; seen_mask has one bit per SIB number 2..11 that was decoded. Returns 0, -ENOMSG when the
+ * are reported; seen_mask has one bit per SIB number 2..16 that was decoded. Returns 0, -ENOMSG when the
  * payload is not SystemInformation-r8, or -ENOTSUP when an entry cannot be walked (unknown SIB or an
  * extension): the caller keeps what was collected before it (out is still filled). */
 struct esp_sdr_si_priority {
@@ -174,6 +174,7 @@ struct esp_sdr_si_priority {
 	uint64_t seen_mask;
 	unsigned n_carriers;		/* SIB5's neighbour frequencies (dl-CarrierFreq, EARFCN) */
 	uint16_t carrier[8];
+	int64_t utc_s;			/* SIB16's time, Unix seconds; 0: none */
 };
 int esp_sdr_si_scan(const uint8_t *si, size_t size, struct esp_sdr_si_priority *out);
 struct esp_sdr_sib2_rach {

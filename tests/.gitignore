@@ -22,3 +22,4 @@ ui_state_test
 kbd_decode_test
 scan_log_test
 sound_tones_test
+known_test

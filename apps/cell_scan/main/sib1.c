@@ -74,6 +74,8 @@ int sib1_cell(const uint8_t *b, int size, struct sib1_info *out, struct sib1_sch
 			if (type <= 8) {
 				sched->sib_schedule_mask |= (uint64_t)1 << (type + 3);
 				if (k < 32) sched->sched_mask[k] |= (uint64_t)1 << (type + 3);
+			} else if (type == 13 && !ext && k < 32) { /* SIB16, the time: in its message's mask only */
+				sched->sched_mask[k] |= (uint64_t)1 << 16;
 			}
 		}
 	}

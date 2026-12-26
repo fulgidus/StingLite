@@ -250,9 +250,9 @@ static void icon_run(int x, enum ui_run run, bool paused, unsigned tick)
 }
 
 /* Top bar: title on the left; on the right the radio's icon, the battery and its percent (in the text). */
-void cp_row_top(int row, const char *text, struct ui_batt batt, enum ui_run run, bool paused, bool usb, unsigned tick)
+void cp_row_top(int row, const char *text, struct ui_batt batt, enum ui_run run, bool paused, bool usb, enum ui_clock clock, unsigned tick)
 {
-	const uint8_t extra[] = {batt.cells, batt.bolt, (uint8_t)run, paused, usb, run == UI_RUN_IDLE ? 0 : (uint8_t)(tick % 4)};
+	const uint8_t extra[] = {batt.cells, batt.bolt, (uint8_t)run, paused, usb, (uint8_t)clock, run == UI_RUN_IDLE ? 0 : (uint8_t)(tick % 4)};
 	const int bx = CP_TEXT_X + (UI_COLS - 6) * 6 - 18, by = CP_TEXT_Y + 1; /* left of "100%+" */
 	const uint16_t bc = colours[batt.bolt || batt.cells > 1 ? C_GOOD : batt.cells ? C_WARN : C_BAD];
 
@@ -272,6 +272,21 @@ void cp_row_top(int row, const char *text, struct ui_batt batt, enum ui_run run,
 			strip_fill(x + 1, y + 3, 7, 2, c);
 			strip_fill(x + 3, y + 5, 3, 1, c);
 			strip_fill(x + 4, y + 6, 1, 2, c);
+		}
+		if (clock != UI_CLOCK_NONE) { /* the date is set: blue from the USB port, green from a cell */
+			const uint16_t c = colours[clock == UI_CLOCK_USB ? C_LIVE : C_GOOD];
+			const int x = bx - 58, y = CP_TEXT_Y;
+
+			strip_fill(x + 2, y, 5, 1, c);
+			strip_fill(x + 2, y + 8, 5, 1, c);
+			strip_fill(x, y + 2, 1, 5, c);
+			strip_fill(x + 8, y + 2, 1, 5, c);
+			strip_fill(x + 1, y + 1, 1, 1, c);
+			strip_fill(x + 7, y + 1, 1, 1, c);
+			strip_fill(x + 1, y + 7, 1, 1, c);
+			strip_fill(x + 7, y + 7, 1, 1, c);
+			strip_fill(x + 4, y + 2, 1, 3, c);
+			strip_fill(x + 4, y + 4, 3, 1, c);
 		}
 		strip_fill(bx, by, 16, 1, bc);
 		strip_fill(bx, by + 6, 16, 1, bc);

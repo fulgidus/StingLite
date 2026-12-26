@@ -5,6 +5,7 @@
 #ifndef CARDPUTER_INTERNAL_H_
 #define CARDPUTER_INTERNAL_H_
 
+#include <stdio.h>
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -17,7 +18,7 @@ int cp_display_init(void);
 /* A row is drawn only when it changed. In a text UI_C_* change the colour from there on (they take no room), and
  * UI_BAR, a byte 1 + percent and a byte with the width in characters draw a bar. sel: the selected line's background. */
 void cp_row_text(int row, const char *text, bool sel);
-void cp_row_top(int row, const char *text, struct ui_batt batt, enum ui_run run, bool paused, bool usb, unsigned tick);
+void cp_row_top(int row, const char *text, struct ui_batt batt, enum ui_run run, bool paused, bool usb, enum ui_clock clock, unsigned tick);
 
 #define UI_C_TEXT  "\x01"
 #define UI_C_LABEL "\x02"	/* what a value is; also what is not known */
@@ -53,6 +54,9 @@ void cp_sd_close(void);
 /* The folder of the logs (UI_FOLDER_MAX characters at most); made when the card is there. */
 void cp_sd_folder(const char *name);
 bool cp_sd_add(const char *name, const char *head, const char *line);
+bool cp_sd_save(const char *name, bool (*write)(FILE *f, void *arg), void *arg);
+FILE *cp_sd_read(const char *name);
+void cp_sd_remove(const char *name);
 
 /* cardputer_batt.c: 0 on success. cp_batt_tick() samples when 2 s have passed: true with a new value. */
 int cp_batt_init(void);

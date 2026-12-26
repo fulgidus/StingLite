@@ -57,11 +57,11 @@ int scan_log_full(char *out, size_t size, const struct cell *c, enum scan_cell_v
 		(double)c->snr_db, (double)c->cfo_hz, (long)c->ppb, c->nprb, c->ports, c->sfn, scan_sib1_why(c), c->sib1_tries,
 		c->sib1_rc, plmn, id, c->layout != CS_FDD_NORMAL, c->n_sched, c->sib_schedule_mask, c->sib_seen_mask,
 		c->si_overflow, lte, legacy, c->prach_index, c->null_cipher, c->redirect_rat, c->imsi_verdict,
-		v == SCAN_CELL_CLEAN && !c->sib1 ? "not read" : scan_cell_verdict_name(v));
+		scan_cell_verdict_name(v));
 	return whole(len, size);
 }
 
-int scan_log_anon(char *out, size_t size, const struct cell *c, const enum scan_cell_verdict *v, int n, bool finished)
+int scan_log_anon(char *out, size_t size, const enum scan_cell_verdict *v, int n, bool finished)
 {
 	static const enum scan_cell_verdict kinds[] = {SCAN_CELL_CLEAN, SCAN_CELL_HINT, SCAN_CELL_LEGACY_ONLY,
 						       SCAN_CELL_DOWNGRADE, SCAN_CELL_REDIRECT, SCAN_CELL_IDENTITY_ASKED,
@@ -70,10 +70,7 @@ int scan_log_anon(char *out, size_t size, const struct cell *c, const enum scan_
 	int count[nkinds] = {0}, unread = 0;
 
 	for (int i = 0; i < n; i++) {
-		if (v[i] == SCAN_CELL_CLEAN && !c[i].sib1) {
-			unread++;
-			continue;
-		}
+		unread += v[i] == SCAN_CELL_NOT_READ;
 		for (int k = 0; k < nkinds; k++) count[k] += v[i] == kinds[k];
 	}
 	return whole(snprintf(out, size, "%s,%d,%d,%d,%d,%d,%d,%d,%d,%d\n", finished ? "finished" : "stopped", n, unread, count[0],

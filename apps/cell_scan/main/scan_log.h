@@ -20,6 +20,6 @@ int scan_log_scan(char *out, size_t size, const struct scan_stats *s, int cells,
 /* One line for a whole scan, only counts. No cell number, network, frequency, band, signal, time or order: nothing that
  * leads to a place or a person, not even two lines put together. */
 extern const char scan_log_anon_head[];
-int scan_log_anon(char *out, size_t size, const struct cell *c, const enum scan_cell_verdict *v, int n, bool finished);
+int scan_log_anon(char *out, size_t size, const enum scan_cell_verdict *v, int n, bool finished);
 
 #endif
