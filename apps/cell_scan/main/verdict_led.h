@@ -13,7 +13,8 @@
 #include "scan_verdict.h"
 
 /* The LED states (0xRRGGBB):
- *   green   clean scan: cells heard, nothing odd
+ *   green   clean scan: every cell heard was read, nothing odd
+ *   white   nothing odd, but at least one cell was heard and not read (no SIB1): no all-clear
  *   amber   a possible problem: a soft hint (incomplete SIB1, an anomaly, an identity mismatch) or
  *           legacy only (legacy advertised, no LTE priority)
  *   red     a problem: prefers legacy, or a captured handshake with a stripped cipher
@@ -22,6 +23,7 @@
 enum verdict_led_state {
 	VERDICT_LED_OFF = 0x000000,
 	VERDICT_LED_GREEN = 0x00ff00,
+	VERDICT_LED_WHITE = 0x404040, /* three LEDs in one: a quarter of the level, no glare */
 	VERDICT_LED_AMBER = 0xffa000,
 	VERDICT_LED_RED = 0xff0000,
 	VERDICT_LED_BLUE = 0x0000ff,
@@ -40,6 +42,7 @@ enum verdict_handshake {
 /* 0xRRGGBB the LED holds for a scan, from the detection engine's verdict (scan_verdict.h):
  *   cipher_stripped / identity_asked / redirect / downgrade -> red
  *   legacy_only / hint                                      -> amber
+ *   not_read                                                -> white (blue as for clean)
  *   clean (with cells)                                      -> green (blue for a clean handshake pulse)
  *   no cells                                                -> off
  * A null cipher handshake (hs) is red too, a clean one is shown as the blue pulse. */
@@ -47,7 +50,7 @@ uint32_t verdict_led_rgb(enum scan_cell_verdict v, bool any_cell, enum verdict_h
 
 /* The animation shown by the firmware, one step at a time (a step is a colour and how long to keep it):
  *   startup    a fast rainbow sweep once (before the first scan)
- *   verdict    green / amber / red / off, steady
+ *   verdict    green / white / amber / red / off, steady
  *   handshake  a short blue pulse after a capture, then back to the verdict */
 enum {
 	VERDICT_STEP_MS = 120,         /* one rainbow step */

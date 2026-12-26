@@ -22,7 +22,8 @@ uint32_t verdict_led_rgb(enum scan_cell_verdict v, bool any_cell, enum verdict_h
 		break;
 	}
 	if (hs == VERDICT_HS_CLEAN) return VERDICT_LED_BLUE;
-	return VERDICT_LED_GREEN;                    /* cells heard, nothing odd */
+	if (v == SCAN_CELL_NOT_READ) return VERDICT_LED_WHITE; /* nothing odd, but not every cell was read */
+	return VERDICT_LED_GREEN;                    /* cells heard and read, nothing odd */
 }
 
 /* The startup rainbow: hue from 0 to 360 degrees over VERDICT_STEP_STARTUP steps (a fast sweep, red ->

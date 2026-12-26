@@ -31,18 +31,25 @@ jobs:
           cd apps/cell_scan
           idf.py -B build set-target esp32s3
           idf.py -B build build
-      - name: Merge into one image, collect the web flasher parts
+          # The same with the prompt on UART0, for boards with only a USB-UART port. Its own sdkconfig: no mix with the first.
+          idf.py -B build-uart -D SDKCONFIG=build-uart/sdkconfig -D CONSOLE_UART=1 set-target esp32s3
+          idf.py -B build-uart -D SDKCONFIG=build-uart/sdkconfig -D CONSOLE_UART=1 build
+      - name: Merge each build into one image, collect the web flasher parts
         shell: bash
         run: |
           . "$IDF_PATH/export.sh"
-          b=apps/cell_scan/build
+          collect() { # build folder, merged image, folder of the parts
+            mkdir -p "$3"
+            (cd "$1" && python -m esptool --chip esp32s3 merge-bin -o "$GITHUB_WORKSPACE/out/$2" @flash_args)
+            cp "$1/bootloader/bootloader.bin" "$1/partition_table/partition-table.bin" "$1/cell_scan.bin" "$3/"
+          }
           mkdir -p out
-          (cd $b && python -m esptool --chip esp32s3 merge-bin -o ../../../out/cell_scan-merged.bin @flash_args)
-          cp $b/bootloader/bootloader.bin $b/partition_table/partition-table.bin $b/cell_scan.bin out/
-          cp docs/flash/index.html docs/flash/manifest.json out/
+          collect apps/cell_scan/build cell_scan-merged.bin out
+          collect apps/cell_scan/build-uart cell_scan-uart-merged.bin out/uart
+          cp docs/flash/*.html docs/flash/*.css docs/flash/*.json out/
           version="${GITHUB_REF_NAME} $(date -u +%F) ${GITHUB_SHA::7}"
-          sed -i "s|\"version\": \"dev\"|\"version\": \"$version\"|" out/manifest.json
-          (cd out && sha256sum *.bin > SHA256SUMS)
+          sed -i "s|\"version\": \"dev\"|\"version\": \"$version\"|" out/manifest*.json
+          (cd out && sha256sum *.bin uart/*.bin > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
           name: cell_scan
@@ -53,6 +60,7 @@ jobs:
         with:
           files: |
             out/cell_scan-merged.bin
+            out/cell_scan-uart-merged.bin
             out/bootloader.bin
             out/partition-table.bin
             out/cell_scan.bin
@@ -61,6 +69,7 @@ jobs:
             Receive-only LTE cell scanner for ESP32-S3 WROOM boards (no transmit code).
             One file: `esptool.py --chip esp32s3 write_flash 0x0 cell_scan-merged.bin` (this also clears the stored
             crystal value; the next scan measures it again). Or the three parts at 0x0, 0x8000 and 0x10000.
+            Board with only a USB-UART port (CH343, CP2102): `cell_scan-uart-merged.bin`, its prompt is on that port.
   # The browser flasher (docs/flash with the images) on GitHub Pages: only when the owner has enabled Pages and set
   # the repository variable FLASH_PAGES to true. From main only (the github-pages environment's rule).
   pages:

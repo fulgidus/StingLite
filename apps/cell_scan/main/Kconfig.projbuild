@@ -14,7 +14,7 @@ menu "cell_scan"
         default -1 if CELL_SCAN_BOARD_CARDPUTER
         help
             GPIO of the WS2812 RGB LED that shows the scan verdict (red: prefers legacy,
-            amber: a soft hint, green: clean). The ESP32-S3 SuperMini's onboard RGB LED is
+            amber: a soft hint, white: a cell not read, green: clean). The ESP32-S3 SuperMini's onboard RGB LED is
             on GPIO48 (GRB order); -1 disables the LED and leaves the console as the surface.
             Some SuperMini batches wire other pins: check the board's pinout if it stays dark.
             The Cardputer ADV has no WS2812 data pin (GPIO38 only powers the LED), so the LED
