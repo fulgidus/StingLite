@@ -122,7 +122,7 @@ surface and the keys drive it; the USB console stays as it is.
   top-left `` ` `` key) goes back to Overview, `l` follows the strongest cell, `x` measures the clock, `d` opens Diag,
   `r` restarts, `?` or `h` shows the keys, `c` takes a screenshot. On **Serial**, `Enter` starts
   typing a command (`scan 3`), `Enter` sends it and `ESC` stops typing; there `;` `,` `.` `/` are characters. The commands are those of
-  the USB console, also during a scan. 
+  the USB console, also during a scan. What came in, typed there or on the computer, is blue; the answers are white. 
 - **Screenshots:** `c` saves the screen on the SD card as `shot-261226-190310.png` (UTC), or `shot-0001.png` while the clock is
   not set, in the folder `shots` beside the logs. Over USB, `python3 scripts/screenshot.py --port /dev/ttyACM0` saves it on the computer (no other
   program may have the port open). Both work during a scan. A picture of the cells **tells where you were**.

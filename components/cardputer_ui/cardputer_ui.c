@@ -34,6 +34,22 @@ static void fmt_line(char out[LINE], const char *fmt, ...)
 	va_end(ap);
 }
 
+/* A row of the Serial page: what came in is blue, what this board says white. */
+static void serial_line(char out[LINE], const char *row)
+{
+	size_t at = 0;
+	int in = 0;
+
+	for (; *row && at + 2 < LINE; row++) {
+		if ((*row & SERIAL_IN) != in) {
+			in = *row & SERIAL_IN;
+			out[at++] = in ? UI_C_LIVE[0] : UI_C_TEXT[0];
+		}
+		out[at++] = (char)(*row & 0x7f);
+	}
+	out[at] = '\0';
+}
+
 static const char *level_colour(enum ui_level l)
 {
 	return l == UI_LVL_GOOD ? UI_C_GOOD : l == UI_LVL_WARN ? UI_C_WARN : l == UI_LVL_BAD ? UI_C_BAD : UI_C_LABEL;
@@ -380,7 +396,7 @@ void cardputer_ui_render(const struct ui_state *s, const struct ui_model *m)
 		char rows[UI_CONTENT_ROWS][UI_COLS + 1];
 
 		if (s_serial) n = serial_rows(s_serial, rows[0], UI_CONTENT_ROWS - s->edit, UI_COLS);
-		for (int i = 0; i < n; i++) fmt_line(lines[i], "%s", rows[i]);
+		for (int i = 0; i < n; i++) serial_line(lines[i], rows[i]);
 		if (s->edit) { /* the end of a long command */
 			const int len = (int)strlen(s->text), cut = len > UI_COLS - 3 ? len - (UI_COLS - 3) : 0;
 
