@@ -25,6 +25,7 @@ void cp_row_top(int row, const char *text, struct ui_batt batt, enum ui_run run,
 /* The backlight, 0..100 %, and the panel's own sleep with the backlight off. */
 void cp_display_light(int percent);
 int cp_display_light_seen(void);
+void cp_sound_off(void);
 void cp_display_sleep(bool on);
 
 /* The splash logo, on the rows row to row + 2. */

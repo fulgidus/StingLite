@@ -719,6 +719,8 @@ void board_pause_set(int seconds, int deep)
 	if (deep >= 0) (void)board_value_store("ui_deep", g_model.deep = deep != 0);
 }
 
+void board_quiet_set(int how) { cp_sleep_quiet = how; }
+
 static char g_nap[80] = "none since the start"; /* the last pause */
 
 void board_rest_print(void)
@@ -1298,6 +1300,7 @@ bool board_nap_over(struct cell *cells, int max, struct scan_place *p) { (void)c
 void board_screen_set(int dim_s, int dark_s) { (void)dim_s; (void)dark_s; }
 void board_pause_set(int seconds, int deep) { (void)seconds; (void)deep; }
 void board_rest_print(void) {}
+void board_quiet_set(int how) { (void)how; }
 void board_crystal(int32_t ppb, bool stored) { (void)ppb; (void)stored; }
 void board_diag_info(const char *stamp, const char *heap, const char *gain)
 {

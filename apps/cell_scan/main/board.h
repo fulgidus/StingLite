@@ -51,6 +51,7 @@ enum { BOARD_NAP_MAX = 86400 };
 void board_screen_set(int dim_s, int dark_s);
 void board_pause_set(int seconds, int deep);
 void board_rest_print(void);
+void board_quiet_set(int how); /* a test: cp_sleep_quiet, until the next start */
 /* After board_display_init(): the settings and the start sound behind a splash of 3 s; a key ends it sooner. */
 void board_started(void);
 
