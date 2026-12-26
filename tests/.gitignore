@@ -24,3 +24,4 @@ scan_log_test
 sound_tones_test
 known_test
 busy_line_test
+serial_tail_test
