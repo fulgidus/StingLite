@@ -34,6 +34,9 @@ jobs:
           # The same with the prompt on UART0, for boards with only a USB-UART port. Its own sdkconfig: no mix with the first.
           idf.py -B build-uart -D SDKCONFIG=build-uart/sdkconfig -D CONSOLE_UART=1 set-target esp32s3
           idf.py -B build-uart -D SDKCONFIG=build-uart/sdkconfig -D CONSOLE_UART=1 build
+          # The M5Stack Cardputer ADV: screen, keys, 8 MB flash (as scripts/make_cardputer_bin.sh).
+          idf.py -B build-cardputer -D SDKCONFIG=build-cardputer/sdkconfig -D CARDPUTER=1 set-target esp32s3
+          idf.py -B build-cardputer -D SDKCONFIG=build-cardputer/sdkconfig -D CARDPUTER=1 build
       - name: Merge each build into one image, collect the web flasher parts
         shell: bash
         run: |
@@ -46,10 +49,14 @@ jobs:
           mkdir -p out
           collect apps/cell_scan/build cell_scan-merged.bin out
           collect apps/cell_scan/build-uart cell_scan-uart-merged.bin out/uart
+          # Cardputer: the app image alone (M5Launcher installs that), its bootloader and partitions for the browser.
+          mkdir -p out/cardputer
+          cp apps/cell_scan/build-cardputer/cell_scan.bin out/cell_scan-cardputer.bin
+          cp apps/cell_scan/build-cardputer/{bootloader/bootloader,partition_table/partition-table}.bin out/cardputer/
           cp docs/flash/*.html docs/flash/*.css docs/flash/*.json out/
           version="${GITHUB_REF_NAME} $(date -u +%F) ${GITHUB_SHA::7}"
           sed -i "s|\"version\": \"dev\"|\"version\": \"$version\"|" out/manifest*.json
-          (cd out && sha256sum *.bin uart/*.bin > SHA256SUMS)
+          (cd out && sha256sum *.bin uart/*.bin cardputer/*.bin > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
           name: cell_scan
@@ -61,6 +68,7 @@ jobs:
           files: |
             out/cell_scan-merged.bin
             out/cell_scan-uart-merged.bin
+            out/cell_scan-cardputer.bin
             out/bootloader.bin
             out/partition-table.bin
             out/cell_scan.bin
@@ -70,6 +78,7 @@ jobs:
             One file: `esptool.py --chip esp32s3 write_flash 0x0 cell_scan-merged.bin` (this also clears the stored
             crystal value; the next scan measures it again). Or the three parts at 0x0, 0x8000 and 0x10000.
             Board with only a USB-UART port (CH343, CP2102): `cell_scan-uart-merged.bin`, its prompt is on that port.
+            M5Stack Cardputer ADV: `cell_scan-cardputer.bin`, to install with M5Launcher from the SD card.
   # The browser flasher (docs/flash with the images) on GitHub Pages: only when the owner has enabled Pages and set
   # the repository variable FLASH_PAGES to true. From main only (the github-pages environment's rule).
   pages:

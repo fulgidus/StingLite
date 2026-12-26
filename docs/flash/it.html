@@ -14,7 +14,7 @@
 </head>
 <body>
 <header>
-<nav><b>root@stinglite:~#</b><a href="#flash">Installa</a><a href="#limits">Limiti</a><a href="https://github.com/fulgidus/StingLite">GitHub</a><a href="./" lang="en" hreflang="en">English</a></nav>
+<nav><b>root@stinglite:~#</b><a href="#flash">Installa</a><a href="#cardputer">Cardputer</a><a href="#limits">Limiti</a><a href="https://github.com/fulgidus/StingLite">GitHub</a><a href="./" lang="en" hreflang="en">English</a></nav>
 <pre class="logo" aria-hidden="true">███████╗████████╗██╗███╗   ██╗ ██████╗ ██╗     ██╗████████╗███████╗
 ██╔════╝╚══██╔══╝██║████╗  ██║██╔════╝ ██║     ██║╚══██╔══╝██╔════╝
 ███████╗   ██║   ██║██╔██╗ ██║██║  ███╗██║     ██║   ██║   █████╗
@@ -72,28 +72,48 @@ verdict: 2 cells, clean 0, not read 1, hint 0, legacy only 0, downgrade 1, redir
 <p><a href="cell_scan-merged.bin" download>Immagine per USB nativa</a>, <a href="cell_scan-uart-merged.bin" download>immagine per USB-UART</a>, <a href="SHA256SUMS">checksum</a>. Ognuna è un solo file da scrivere all'indirizzo 0x0; così si cancella anche il valore del quarzo, che la scansione successiva misura di nuovo.</p>
 <pre><code>python -m esptool --chip esp32s3 write_flash 0x0 cell_scan-merged.bin</code></pre>
 <p>Versione: <b id="version">ultimo main</b>, compilata da GitHub dal ramo main.</p>
-<h3>M5Stack Cardputer ADV</h3>
-<p>Una versione con schermo e tastiera è in lavorazione. Per ora non c'è nulla da scaricare.</p>
 </section>
-<section class="alt">
+<section id="cardputer" class="alt">
+<h2>Sul M5Stack Cardputer ADV</h2>
+<p>Lo stesso scanner, con schermo, tasti, suoni e registrazioni sulla scheda SD. È fatto per l'ADV: il primo Cardputer ha una tastiera diversa. Premi G0 per avviare e fermare la scansione, <code>?</code> per gli altri tasti.</p>
+<div class="two">
+<div>
+<h3>Con M5Launcher</h3>
+<p>Il launcher resta. Copia il file sulla scheda SD, apri la scheda dal launcher, scegli il file e installalo.</p>
+<a class="btn" href="cell_scan-cardputer.bin" download>Scarica il .bin</a>
+</div>
+<div>
+<h3>Dal browser</h3>
+<p class="warn">Così cancelli M5Launcher e i programmi installati con lui. La scheda SD non viene toccata.</p>
+<p>Spegni l'interruttore laterale, tieni premuto G0 mentre colleghi il cavo USB, poi rilascialo e premi il pulsante qui sotto.</p>
+<esp-web-install-button manifest="manifest-cardputer.json">
+<button slot="activate">Installa sul Cardputer ADV</button>
+<span slot="unsupported">Questo browser non può scrivere sulle schede: usa Chrome o Edge su un computer.</span>
+<span slot="not-allowed">Serve una pagina sicura (https).</span>
+</esp-web-install-button>
+</div>
+</div>
+<p>Per tornare indietro, installa di nuovo <a href="https://bmorcelli.github.io/Launcher/webflasher.html">M5Launcher</a>.</p>
+</section>
+<section>
 <h2>Cosa significa il risultato</h2>
 <p>Ogni scansione si chiude con una riga <code>verdict</code>. Sulle schede con un LED RGB sul GPIO48, lo mostra anche il LED.</p>
 <dl>
 <dt style="--led:#e02020">Rosso</dt><dd>Una cella mette il 3G o il 2G davanti all'LTE. Merita un controllo.</dd>
-<dt style="--led:#ffa000">Ambra</dt><dd>Qualcosa di insolito, spesso innocuo: basta che più operatori condividano la stessa cella.</dd>
+<dt style="--led:#ffa000">Ambra</dt><dd>Qualcosa di insolito, spesso innocuo.</dd>
 <dt style="--led:#fff">Bianco</dt><dd>Niente di strano, ma almeno una cella è stata sentita senza riuscire a leggerla. Non è un via libera.</dd>
 <dt style="--led:#12b012">Verde</dt><dd>Tutte le celle sentite sono state lette, senza trovare nulla di strano.</dd>
 <dt>Spento</dt><dd>Nessuna cella sentita.</dd>
 </dl>
 </section>
-<section id="limits">
+<section id="limits" class="alt">
 <h2>Cosa non può fare</h2>
 <ul>
 <li><b>Non dimostra che ci sia un IMSI catcher, né che non ci sia.</b> Legge quello che le celle trasmettono a tutti. Non è mai stato provato contro uno vero.</li>
 <li><b>Non sente il 2G né il 3G,</b> solo l'LTE, più una prima ricerca di celle 5G ancora poco provata (<code>nr</code>).</li>
 <li><b>Non sente le bande basse.</b> Le bande 5, 8, 12, 13, 20, 28 e 71 stanno sotto la portata della radio, il 5G n78 sopra. Una cella lì passa inosservata.</li>
-<li><b>È provato sulle bande 1 e 7.</b> Le bande 2, 4, 23, 25, 30, 65, 66 e 70 sono a portata ma mai provate. Della banda 3 sente solo da 1840 MHz in su. Le celle TDD al massimo le elenca, senza leggerle.</li>
-<li><b>Legge i dettagli solo delle celle larghe 10, 15 e 20 MHz;</b> per 15 e 20 MHz serve una scheda con PSRAM. Le celle deboli restano spesso "not read".</li>
+<li><b>Finora ha ricevuto celle sulle bande 1, 3 e 7.</b> Le bande 2, 4, 23, 25, 30, 65, 66 e 70 sono a portata ma mai provate. Della banda 3 sente solo da 1840 MHz in su. Le celle TDD al massimo le elenca, senza leggerle.</li>
+<li><b>Legge i dettagli solo delle celle larghe 10, 15 e 20 MHz.</b> Le celle deboli restano spesso "not read".</li>
 <li><b>Non vede cosa dicono le celle a un singolo telefono,</b> come la richiesta della sua identità o la cifratura spenta. La riga <code>verdict</code> ha già i contatori, ma per ora nulla li riempie.</li>
 </ul>
 <p class="warn">Una scansione rivela dove sei: prima di pubblicarla nascondi identità della cella, codice d'area e operatore.</p>

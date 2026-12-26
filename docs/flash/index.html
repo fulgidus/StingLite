@@ -14,7 +14,7 @@
 </head>
 <body>
 <header>
-<nav><b>root@stinglite:~#</b><a href="#flash">Flash it</a><a href="#limits">Limits</a><a href="https://github.com/fulgidus/StingLite">GitHub</a><a href="it.html" lang="it" hreflang="it">Italiano</a></nav>
+<nav><b>root@stinglite:~#</b><a href="#flash">Flash it</a><a href="#cardputer">Cardputer</a><a href="#limits">Limits</a><a href="https://github.com/fulgidus/StingLite">GitHub</a><a href="it.html" lang="it" hreflang="it">Italiano</a></nav>
 <pre class="logo" aria-hidden="true">███████╗████████╗██╗███╗   ██╗ ██████╗ ██╗     ██╗████████╗███████╗
 ██╔════╝╚══██╔══╝██║████╗  ██║██╔════╝ ██║     ██║╚══██╔══╝██╔════╝
 ███████╗   ██║   ██║██╔██╗ ██║██║  ███╗██║     ██║   ██║   █████╗
@@ -72,28 +72,48 @@ verdict: 2 cells, clean 0, not read 1, hint 0, legacy only 0, downgrade 1, redir
 <p><a href="cell_scan-merged.bin" download>Native USB image</a>, <a href="cell_scan-uart-merged.bin" download>USB-UART image</a>, <a href="SHA256SUMS">checksums</a>. Each is one file to write at address 0x0; this also clears the stored crystal value, and the next scan measures it again.</p>
 <pre><code>python -m esptool --chip esp32s3 write_flash 0x0 cell_scan-merged.bin</code></pre>
 <p>Version: <b id="version">latest main</b>, built by GitHub from the main branch.</p>
-<h3>M5Stack Cardputer ADV</h3>
-<p>A version with screen and keyboard is in the works. There is nothing to download yet.</p>
 </section>
-<section class="alt">
+<section id="cardputer" class="alt">
+<h2>On the M5Stack Cardputer ADV</h2>
+<p>The same scanner with screen, keys, sounds and logs on the SD card. It is made for the ADV: the first Cardputer has a different keyboard. Press G0 to start and stop a scan, <code>?</code> for the other keys.</p>
+<div class="two">
+<div>
+<h3>With M5Launcher</h3>
+<p>Keeps the launcher. Copy the file to the SD card, open the card in the launcher, pick the file and install it.</p>
+<a class="btn" href="cell_scan-cardputer.bin" download>Download the .bin</a>
+</div>
+<div>
+<h3>From the browser</h3>
+<p class="warn">This erases M5Launcher and the programs installed with it. The SD card is not touched.</p>
+<p>Turn the side switch off, hold G0 while you plug in the USB cable, then release it and press the button here.</p>
+<esp-web-install-button manifest="manifest-cardputer.json">
+<button slot="activate">Flash the Cardputer ADV</button>
+<span slot="unsupported">This browser cannot flash boards: use Chrome or Edge on a computer.</span>
+<span slot="not-allowed">Flashing needs a secure page (https).</span>
+</esp-web-install-button>
+</div>
+</div>
+<p>To go back, install <a href="https://bmorcelli.github.io/Launcher/webflasher.html">M5Launcher</a> again.</p>
+</section>
+<section>
 <h2>What a result means</h2>
 <p>Each scan ends with a verdict line. On boards with an RGB LED on GPIO48, the LED shows it too.</p>
 <dl>
 <dt style="--led:#e02020">Red</dt><dd>A cell ranks 3G or 2G above LTE. Worth a closer look.</dd>
-<dt style="--led:#ffa000">Amber</dt><dd>Something unusual, often harmless: several operators sharing one cell is enough.</dd>
+<dt style="--led:#ffa000">Amber</dt><dd>Something unusual, often harmless.</dd>
 <dt style="--led:#fff">White</dt><dd>Nothing odd, but at least one cell was heard and could not be read. Not an all-clear.</dd>
 <dt style="--led:#12b012">Green</dt><dd>Every cell heard was read, and nothing odd was found.</dd>
 <dt>Off</dt><dd>No cell heard.</dd>
 </dl>
 </section>
-<section id="limits">
+<section id="limits" class="alt">
 <h2>What it cannot do</h2>
 <ul>
 <li><b>It does not prove there is an IMSI catcher, or that there is none.</b> It reads what cells broadcast to everyone. It has never been tried against a real one.</li>
 <li><b>It does not hear 2G or 3G,</b> only LTE, plus a first, little tested search for 5G cells (<code>nr</code>).</li>
 <li><b>It does not hear low bands.</b> Bands 5, 8, 12, 13, 20, 28 and 71 are below its radio's range, and 5G n78 is above it. A cell there goes unnoticed.</li>
-<li><b>Tested on bands 1 and 7.</b> Bands 2, 4, 23, 25, 30, 65, 66 and 70 are in reach but untried. Of band 3 it hears only from 1840 MHz up. TDD cells are at most listed, not read.</li>
-<li><b>It reads details from 10, 15 and 20 MHz wide cells only;</b> 15 and 20 MHz need a board with PSRAM. Weak cells often stay "not read".</li>
+<li><b>It has received cells on bands 1, 3 and 7 so far.</b> Bands 2, 4, 23, 25, 30, 65, 66 and 70 are in reach but untried. Of band 3 it hears only from 1840 MHz up. TDD cells are at most listed, not read.</li>
+<li><b>It reads details from 10, 15 and 20 MHz wide cells only.</b> Weak cells often stay "not read".</li>
 <li><b>It does not see what cells tell a single phone,</b> such as a request for its identity or encryption turned off. The verdict line has counters for these, but nothing fills them yet.</li>
 </ul>
 <p class="warn">A scan tells where you are: hide cell identity, area code and operator before you post one.</p>
