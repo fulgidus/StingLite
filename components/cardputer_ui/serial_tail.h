@@ -7,7 +7,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-enum { SERIAL_ROOM = 1024 };
+enum { SERIAL_ROOM = 1024, SERIAL_IN = 0x80 };	/* SERIAL_IN: this character came in, from the computer or the keys */
 
 struct serial_tail {
 	char b[SERIAL_ROOM];
@@ -16,6 +16,10 @@ struct serial_tail {
 
 /* Text only: a line feed stays, a tab is a space, other control characters go. */
 void serial_put(struct serial_tail *t, const char *s, size_t n);
+/* The same for what came in: marked with SERIAL_IN in the rows. */
+void serial_put_in(struct serial_tail *t, const char *s, size_t n);
+/* A command that nothing echoes, on a line of its own after "> ". */
+void serial_put_command(struct serial_tail *t, const char *s, size_t n);
 /* Bytes waiting for the log (more than SERIAL_ROOM: the oldest are lost). */
 uint32_t serial_waiting(const struct serial_tail *t);
 /* The next up to size - 1 of them, NUL terminated; *lost: how many were overwritten before. Returns the length. */

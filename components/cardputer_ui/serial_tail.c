@@ -3,14 +3,25 @@
 
 #include <string.h>
 
-void serial_put(struct serial_tail *t, const char *s, size_t n)
+static void put(struct serial_tail *t, const char *s, size_t n, int mark)
 {
 	for (size_t i = 0; i < n; i++) {
 		const char c = s[i] == '\t' ? ' ' : s[i];
 
 		if (c != '\n' && ((unsigned char)c < 0x20 || (unsigned char)c > 0x7e)) continue;
-		t->b[t->in++ % SERIAL_ROOM] = c;
+		t->b[t->in++ % SERIAL_ROOM] = (char)(c == '\n' ? c : c | mark);
 	}
+}
+
+void serial_put(struct serial_tail *t, const char *s, size_t n) { put(t, s, n, 0); }
+void serial_put_in(struct serial_tail *t, const char *s, size_t n) { put(t, s, n, SERIAL_IN); }
+
+void serial_put_command(struct serial_tail *t, const char *s, size_t n)
+{
+	if (t->in && t->b[(t->in - 1) % SERIAL_ROOM] != '\n') serial_put(t, "\n", 1);
+	serial_put_in(t, "> ", 2);
+	serial_put_in(t, s, n);
+	serial_put(t, "\n", 1);
 }
 
 uint32_t serial_waiting(const struct serial_tail *t) { return t->in - t->out; }
@@ -21,7 +32,7 @@ size_t serial_take(struct serial_tail *t, char *out, size_t size, uint32_t *lost
 
 	*lost = serial_waiting(t) > SERIAL_ROOM ? serial_waiting(t) - SERIAL_ROOM : 0;
 	t->out += *lost;
-	while (n + 1 < size && t->out != t->in) out[n++] = t->b[t->out++ % SERIAL_ROOM];
+	while (n + 1 < size && t->out != t->in) out[n++] = (char)(t->b[t->out++ % SERIAL_ROOM] & 0x7f);
 	if (size) out[n] = '\0';
 	return n;
 }

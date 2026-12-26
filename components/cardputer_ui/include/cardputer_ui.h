@@ -25,6 +25,7 @@ struct ui_actions {
 	void (*reset)(void);
 	void (*setting)(enum ui_setting which);  /* its next value */
 	void (*shot)(void);
+	void (*line)(const char *command);       /* typed on the Serial page */
 };
 
 enum { UI_CELLS_MAX = 64 }; /* 32 of this run and 32 earlier ones */

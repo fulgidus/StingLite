@@ -105,6 +105,24 @@ static enum ui_action while_running(struct ui_state *s, enum ui_action act, enum
 	}
 }
 
+/* A key while a command is typed on the Serial page. The arrow keys are ; , . / there. */
+static enum ui_action line_key(struct ui_state *s, struct ui_event e)
+{
+	const size_t n = strlen(s->text);
+
+	if (e.key == UI_KEY_ESC) {
+		s->edit = false;
+	} else if (e.key == UI_KEY_ENTER) {
+		return n > 0 ? UI_ACT_LINE : UI_ACT_NONE;
+	} else if (e.ch == '\b') {
+		if (n > 0) s->text[n - 1] = '\0';
+	} else if (e.ch >= ' ' && e.ch <= '~' && n < UI_LINE_MAX) {
+		s->text[n] = e.ch;
+		s->text[n + 1] = '\0';
+	}
+	return UI_ACT_NONE;
+}
+
 /* A key while the folder's name is typed: letters, digits and -, which every FAT card takes. */
 static enum ui_action edit_key(struct ui_state *s, struct ui_event e)
 {
@@ -140,7 +158,7 @@ enum ui_action ui_state_key(struct ui_state *s, struct ui_event e, const struct 
 		s->edit = false;
 		e = (struct ui_event){UI_KEY_ASCII, 's'};
 	}
-	if (s->edit) return edit_key(s, e);
+	if (s->edit) return s->page == UI_PAGE_SERIAL ? line_key(s, e) : edit_key(s, e);
 
 	if (s->help) {		/* any key only closes the legend, but it can have its picture taken */
 		if (e.key == UI_KEY_ASCII && ui_action_of(e.ch) == UI_ACT_SHOT) return UI_ACT_SHOT;
@@ -168,7 +186,7 @@ enum ui_action ui_state_key(struct ui_state *s, struct ui_event e, const struct 
 			s->set = clamp_sel(s->set + 1, UI_SET_COUNT);
 		break;
 	case UI_KEY_ENTER:
-		if (s->page == UI_PAGE_SETTINGS && s->set == UI_SET_FOLDER) {
+		if (s->page == UI_PAGE_SERIAL || (s->page == UI_PAGE_SETTINGS && s->set == UI_SET_FOLDER)) {
 			s->edit = true;
 			s->text[0] = '\0';
 		} else if (s->page == UI_PAGE_SETTINGS)
@@ -313,7 +331,7 @@ const char *ui_state_hint(const struct ui_state *s, const struct ui_model *m)
 	case UI_PAGE_SETTINGS:
 		return s->edit ? "type a name  enter save  esc cancel" : "^ v select  enter change  < > pages";
 	case UI_PAGE_SERIAL:
-		return "< > pages  esc overview  ? help";
+		return s->edit ? "enter send  esc stop typing" : "enter type a command  < > pages  ? help";
 	case UI_PAGE_DIAG:
 		return "r restart  < > pages  ? help";
 	default:

@@ -21,6 +21,7 @@
 #if CONFIG_CELL_SCAN_BOARD_CARDPUTER
 
 #include "cardputer_ui.h"
+_Static_assert(UI_LINE_MAX == BUSY_LINE - 1, "a typed command must also fit while a scan runs");
 #include "driver/usb_serial_jtag.h"
 #include "esp_random.h"
 #include "esp_rtc_time.h"
@@ -257,11 +258,14 @@ static void serial_flush(void)
 
 static TaskHandle_t g_task;	/* the one that scans and runs the screens */
 
+static int g_in = -1;	/* the character that board_getc() gave last: the shell echoes it before it asks for the next */
+
 /* sdr_console_set_tap(): any task. The card is written from ours only, before the next text would push this one out. */
 static void serial_tap(const char *buf, size_t len)
 {
 	portENTER_CRITICAL(&g_serial_lock);
-	serial_put(&g_serial, buf, len);
+	if (len == 1 && buf[0] == g_in) serial_put_in(&g_serial, buf, len);
+	else serial_put(&g_serial, buf, len);
 	portEXIT_CRITICAL(&g_serial_lock);
 	if (g_model.serial && serial_waiting(&g_serial) > SERIAL_ROOM * 3 / 4 && xTaskGetCurrentTaskHandle() == g_task) serial_flush();
 }
@@ -868,7 +872,7 @@ static void setting(enum ui_setting which)
 		log_card();
 	} else if (which == UI_SET_FOLDER) {
 		serial_flush();
-		(void)snprintf(g_model.folder, sizeof(g_model.folder), "%s", g_state.text);
+		(void)snprintf(g_model.folder, sizeof(g_model.folder), "%.*s", UI_FOLDER_MAX, g_state.text);
 		store("ui_folder", 0, g_model.folder);
 		cardputer_ui_sd_folder(g_model.folder);
 		log_card(); /* makes the folder and says whether it can */
@@ -1122,6 +1126,20 @@ static void stop_running(void)
 	g_stop = g_model.stopping = true;
 }
 
+/* A command typed on the Serial page: board_getc() gives it to the console as if it came in on the USB port. */
+static char g_line[UI_LINE_MAX + 2];
+static int g_line_at;
+
+static void line_typed(const char *command)
+{
+	(void)snprintf(g_line, sizeof(g_line), "%s\n", command);
+	g_line_at = 0;
+	if (!g_busy) return; /* the shell echoes it */
+	sdr_console_set_tap(NULL); /* for the computer only: busy_echo() has it for the page */
+	sdr_console_printf("> %s", g_line);
+	sdr_console_set_tap(serial_tap);
+}
+
 /* One waiting key through the screens. */
 static void board_keys(void)
 {
@@ -1164,9 +1182,35 @@ static bool board_poll(void)
 	return g_stop;
 }
 
+/* While the radio works nothing echoes a command: the Serial page gets it when its line is whole. */
+static void busy_echo(int ch)
+{
+	static char text[BUSY_LINE];
+	static size_t n;
+
+	if (ch == '\r' || ch == '\n') {
+		portENTER_CRITICAL(&g_serial_lock);
+		if (n) serial_put_command(&g_serial, text, n);
+		portEXIT_CRITICAL(&g_serial_lock);
+		n = 0;
+	} else if (ch == 0x08 || ch == 0x7f) {
+		if (n) n--;
+	} else if (ch >= 0x20 && n < sizeof(text)) {
+		text[n++] = (char)ch;
+	}
+}
+
+static int came_in(int ch)
+{
+	if (g_busy && ch >= 0) busy_echo(ch);
+	g_in = g_busy ? -1 : ch;
+	return ch;
+}
+
 /* The shell's input: the keys drive the screens, the text comes from the USB console as on the other boards. */
 static int board_getc(void)
 {
+	if (g_line[g_line_at]) return came_in(g_line[g_line_at++]);
 	if (g_busy) {
 		if (board_poll()) {
 			g_stop = false;
@@ -1179,13 +1223,13 @@ static int board_getc(void)
 	}
 	const int ch = sdr_console_getc();
 	if (ch >= 0) g_usb_us = esp_timer_get_time();
-	return ch;
+	return came_in(ch);
 }
 
 void board_display_init(const struct board_actions *b)
 {
 	const struct ui_actions a = {.scan = b->scan, .scan_new = b->scan_new, .stop = stop_running, .lock = b->lock,
-				     .xtal = b->xtal, .diag = b->diag, .reset = b->reset, .setting = setting, .shot = shot_key};
+				     .xtal = b->xtal, .diag = b->diag, .reset = b->reset, .setting = setting, .shot = shot_key, .line = line_typed};
 
 	const int rc = cardputer_ui_init(&a);
 	g_key_us = INT64_MIN / 2; /* board_started() starts the screen's time; after a pause it stays at rest until a key */
