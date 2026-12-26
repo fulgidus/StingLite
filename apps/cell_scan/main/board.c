@@ -59,22 +59,93 @@ static enum ui_level verdict_level(enum scan_cell_verdict v)
 	return v == SCAN_CELL_CLEAN ? UI_LVL_GOOD : v == SCAN_CELL_NOT_READ ? UI_LVL_UNKNOWN : v == SCAN_CELL_HINT || v == SCAN_CELL_LEGACY_ONLY ? UI_LVL_WARN : UI_LVL_BAD;
 }
 
-/* Cell i of the last scan as the screens show it. */
+/* The list: this run's cells, then the known ones that it has not heard, in the order of g_state.sort. */
+enum { FROM_KNOWN = 128 }; /* in ui_row.at: an index in scan_known, not in g_scan_cells */
+static struct ui_row g_rows[UI_CELLS_MAX];
+static int g_nrows;
+static struct { int32_t khz; int pci; } g_sel; /* the selected cell: it stays selected when the list changes; khz 0: none */
+static struct { struct cell c; int32_t khz; int pci; bool have; } g_old; /* the earlier cell read from the card last; khz 0: none */
+
+static const struct known_cell *known_of(int32_t khz, int pci)
+{
+	for (int i = 0; i < scan_known.n; i++)
+		if (scan_known.e[i].pci == pci && labs((long)(scan_known.e[i].khz - khz)) <= 300) return &scan_known.e[i];
+	return NULL;
+}
+
+static void list_make(void)
+{
+	const unsigned now = (unsigned)(esp_timer_get_time() / 1000000) + 1;
+	const int cur = g_scan_cells && g_model.ncells > 0 ? g_model.ncells : 0;
+	int n = 0;
+
+	for (int i = 0; i < cur && i < SCAN_CELLS_MAX; i++) {
+		const struct cell *c = &g_scan_cells[i];
+		const struct known_cell *k = c->heard_s ? NULL : known_of(c->khz, c->pci);
+
+		g_rows[n++] = (struct ui_row){.khz = c->khz, .pci = (int16_t)c->pci, .at = (uint8_t)i, /* those of this run are the latest */
+					      .seen = c->heard_s ? UINT32_MAX - (now > c->heard_s ? now - c->heard_s : 0) : k ? k->seen : 0};
+	}
+	const int ncur = n;
+	for (int i = 0; i < scan_known.n && n < UI_CELLS_MAX; i++) {
+		const struct known_cell *k = &scan_known.e[i];
+
+		if (k->pci < 0 || ui_find_row(g_rows, ncur, k->khz, k->pci) >= 0) continue;
+		g_rows[n++] = (struct ui_row){.khz = k->khz, .pci = k->pci, .at = (uint8_t)(FROM_KNOWN + i), .seen = k->seen};
+	}
+	for (int i = 0; i < n; i++) g_rows[i].ch = scan_earfcn_of_khz(g_rows[i].khz);
+	ui_sort_rows(g_rows, n, g_state.sort);
+	g_nrows = n;
+	const int at = g_sel.khz ? ui_find_row(g_rows, n, g_sel.khz, g_sel.pci) : -1;
+	if (at >= 0) g_state.sel = at;
+	else g_sel.khz = 0; /* forgotten: the place in the list stays */
+	if (g_state.sel >= n) g_state.sel = n > 0 ? n - 1 : 0;
+}
+
+/* After a key: the cell it left selected. */
+static void list_selected(void)
+{
+	if (g_state.sel < 0 || g_state.sel >= g_nrows) return;
+	g_sel.khz = g_rows[g_state.sel].khz;
+	g_sel.pci = g_rows[g_state.sel].pci;
+}
+
+static void ui_cell_from(const struct cell *c, struct ui_cell *u);
+
+/* Row i of the list as the screens show it. */
 static void ui_cell_at(int i, struct ui_cell *u)
 {
-	const struct cell *c = &g_scan_cells[i];
+	const struct ui_row *r = &g_rows[i];
+	const bool known = r->at >= FROM_KNOWN;
+	const bool have = known && g_old.khz && g_old.have && g_old.pci == r->pci && g_old.khz == r->khz;
 
 	memset(u, 0, sizeof(*u));
-	u->khz = c->khz;
-	u->band = scan_band_of_khz(c->khz);
-	u->pci = c->pci;
+	if (!known) ui_cell_from(&g_scan_cells[r->at], u);
+	else if (have) ui_cell_from(&g_old.c, u);
+	u->old = known || !g_scan_cells[r->at].heard_s; /* or from before the start */
+	u->bare = known && !have;
+	u->khz = r->khz;
+	u->band = scan_band_of_khz(r->khz);
+	u->pci = r->pci;
+	u->channel = r->ch;
+	if (!u->old) return;
+	const struct known_cell *k = known_of(r->khz, r->pci);
+	if (!k || !k->seen) return;
+	char at[WALL_CLOCK_TEXT];
+	wall_clock_text(k->seen, at);
+	(void)snprintf(u->when, sizeof(u->when), "%.16s%s", at, /* no seconds */
+		       k->flags & KNOWN_DOUBT ? " UTC?" : " UTC");
+}
+
+static void ui_cell_from(const struct cell *c, struct ui_cell *u)
+{
 	u->signal_db = (int)(c->signal_db * 10.0f + (c->signal_db < 0 ? -0.5f : 0.5f));
 	u->snr_db = (int)(c->snr_db * 10.0f + (c->snr_db < 0 ? -0.5f : 0.5f));
 	u->width_mhz = c->nprb ? (c->nprb == 6 ? 1 : c->nprb / 5) : 0;
 	u->ports = c->ports;
 	u->sib1 = c->sib1;
 	const unsigned now = (unsigned)(esp_timer_get_time() / 1000000) + 1;
-	u->age_s = !c->heard_s ? -1 : now > c->heard_s ? (int)(now - c->heard_s) : 0;
+	u->age_s = now > c->heard_s ? (int)(now - c->heard_s) : 0;
 	if (c->sib1) {
 		u->tac = c->si.tac;
 		u->cell_id = c->si.cell_id;
@@ -134,9 +205,9 @@ static void ui_cell_at(int i, struct ui_cell *u)
 void board_cells(const struct cell *cells, int n)
 {
 	if (n < 0 || !cells) n = 0;
-	if (n > UI_CELLS_MAX) n = UI_CELLS_MAX;
+	if (n > SCAN_CELLS_MAX) n = SCAN_CELLS_MAX;
 	g_scan_cells = cells;
-	cardputer_ui_set_cells(ui_cell_at, n);
+	g_model.ncells = n;
 }
 
 static int tenths(float db) { return (int)(db * 10.0f + (db < 0 ? -0.5f : 0.5f)); }
@@ -281,6 +352,117 @@ static void drop_scan(void)
 	card_end();
 }
 
+/* What was read of each known cell: a file of its own in cells/, "26800-60.csv" (100 kHz units, PCI) with a line as in
+ * full.csv. The known list says which of them are kept. */
+static const char cells_dir[] = "cells";
+enum { CELL_FILE = 24, CELL_LINE = 400 };
+static struct { int32_t khz; int pci; char name[16]; } g_find; /* for the two below */
+
+static bool cell_file(const char *name, int32_t *khz, int *pci)
+{
+	long tenths;
+	int end = 0;
+
+	if (sscanf(name, "%ld-%d.csv%n", &tenths, pci, &end) != 2 || !end || name[end] || strlen(name) >= sizeof(g_find.name)) return false;
+	*khz = (int32_t)(tenths * 100);
+	return true;
+}
+
+static void find_cell(const char *name, long bytes)
+{
+	int32_t khz;
+	int pci;
+
+	(void)bytes;
+	if (!g_find.name[0] && cell_file(name, &khz, &pci) && pci == g_find.pci && labs((long)(khz - g_find.khz)) <= 300)
+		(void)snprintf(g_find.name, sizeof(g_find.name), "%s", name);
+}
+
+static void find_orphan(const char *name, long bytes)
+{
+	int32_t khz;
+	int pci;
+
+	(void)bytes;
+	if (!g_find.name[0] && cell_file(name, &khz, &pci) && !known_of(khz, pci)) (void)snprintf(g_find.name, sizeof(g_find.name), "%s", name);
+}
+
+/* The card is open. False: there is no file of this cell. */
+static bool cell_path(int32_t khz, int pci, char path[CELL_FILE])
+{
+	g_find.khz = khz, g_find.pci = pci, g_find.name[0] = '\0';
+	cardputer_ui_sd_list(cells_dir, find_cell);
+	(void)snprintf(path, CELL_FILE, "%s/%s", cells_dir, g_find.name);
+	return g_find.name[0] != '\0';
+}
+
+static bool write_cell(FILE *f, void *line) { return fputs(scan_log_full_head, f) >= 0 && fputs(line, f) >= 0; }
+
+/* line: scan_log_full()'s of this cell. */
+static void cell_save(const struct cell *c, char *line)
+{
+	char path[CELL_FILE];
+
+	if (g_old.pci == c->pci) g_old.khz = 0; /* read again when it is shown */
+	if (!known_of(c->khz, c->pci) || !card_begin()) return;
+	const bool have = cell_path(c->khz, c->pci, path);
+	if (!have) (void)snprintf(path, sizeof(path), "%s/%ld-%d.csv", cells_dir, (long)(c->khz / 100), c->pci);
+	/* A weak reading without SIB1 does not take the place of a better one. */
+	if ((c->sib1 || !have) && !cardputer_ui_sd_save(path, write_cell, line)) g_model.sd = UI_SD_ERROR;
+	card_end();
+}
+
+/* Out go the files of the cells that the known list has forgotten. */
+static void cells_sweep(void)
+{
+	char path[CELL_FILE];
+
+	if (!card_begin()) return;
+	for (int i = 0; i < 2 * KNOWN_MAX; i++) {
+		g_find.name[0] = '\0';
+		cardputer_ui_sd_list(cells_dir, find_orphan);
+		if (!g_find.name[0]) break;
+		(void)snprintf(path, sizeof(path), "%s/%s", cells_dir, g_find.name);
+		cardputer_ui_sd_remove(path);
+	}
+	card_end();
+}
+
+/* The line kept of a cell. */
+static bool cell_line(int32_t khz, int pci, char line[CELL_LINE])
+{
+	char path[CELL_FILE];
+	bool ok = false;
+
+	if (!card_begin()) return false;
+	FILE *f = cell_path(khz, pci, path) ? cardputer_ui_sd_read(path) : NULL;
+	if (f) {
+		while (fgets(line, CELL_LINE, f)) ok = true; /* the second, after the columns' names */
+		(void)fclose(f);
+	}
+	card_end();
+	return ok;
+}
+
+/* The earlier cell that a page shows, from the card into g_old, once. */
+static void __attribute__((noinline)) old_load(void)
+{
+	char line[CELL_LINE];
+	const struct ui_row *r = &g_rows[g_state.sel];
+
+	if (g_state.sel >= g_nrows || r->at < FROM_KNOWN || (g_old.khz == r->khz && g_old.pci == r->pci)) return;
+	g_old.khz = r->khz, g_old.pci = r->pci;
+	g_old.have = cell_line(r->khz, r->pci, line) && scan_log_full_read(line, &g_old.c);
+}
+
+void board_known_print(int32_t khz, int pci)
+{
+	char line[CELL_LINE];
+
+	if (cell_line(khz, pci, line)) sdr_console_printf("%s%s", scan_log_full_head, line);
+	else sdr_console_printf("known: nothing kept of PCI %d at %ld.%ld MHz on the SD card\n", pci, (long)(khz / 1000), (long)(khz % 1000 / 100));
+}
+
 static bool write_known(FILE *f, void *arg)
 {
 	char line[KNOWN_LINE];
@@ -323,6 +505,7 @@ void board_known_save(void)
 		if (ok) {
 			(void)board_value_clear(known_key);
 			scan_known.changed = false;
+			cells_sweep();
 			return;
 		}
 	}
@@ -338,6 +521,8 @@ void board_known_clear(void)
 	if (!card_begin()) return;
 	cardputer_ui_sd_remove(known_file);
 	card_end();
+	cells_sweep();
+	g_old.khz = 0;
 }
 
 static void list_file(const char *name, long bytes) { sdr_console_printf("  %-16s %ld bytes\n", name, bytes); }
@@ -354,7 +539,7 @@ void board_logs(const char *name, int lines)
 	sdr_console_set_tap(NULL); /* a log printed is not logged again, and the card opens one file at a time */
 	if (!name) {
 		sdr_console_printf("logs: in the folder %s\n", g_model.folder);
-		cardputer_ui_sd_list(list_file);
+		cardputer_ui_sd_list(NULL, list_file);
 	} else {
 		FILE *f = cardputer_ui_sd_read(name);
 		const size_t len = strlen(name);
@@ -387,10 +572,10 @@ static void new_cell(struct cell *c, int32_t khz, int n, int permille)
 
 	if (tell) c->told = (uint8_t)(level + 1);
 	if (g_keep && g_scan_cells) keep_scan(i, khz, n, permille);
-	if (g_model.log == UI_LOG_FULL) {
-		char line[400];
-		if (scan_log_full(line, sizeof(line), c, v, g_boot, (unsigned)(esp_timer_get_time() / 1000000), wall_clock()) > 0)
-			log_line("full.csv", scan_log_full_head, line);
+	char line[CELL_LINE];
+	if (scan_log_full(line, sizeof(line), c, v, g_boot, (unsigned)(esp_timer_get_time() / 1000000), wall_clock()) > 0) {
+		if (g_model.log == UI_LOG_FULL) log_line("full.csv", scan_log_full_head, line);
+		cell_save(c, line);
 	}
 	/* Once for a cell, also over a monitor's passes; again only when a reading makes it worse. The coin is for cells never
 	 * read before; a warning sounds for a known one too. */
@@ -443,6 +628,7 @@ void board_scan_start(const struct cell *cells, bool keep, bool resume)
 	log_card();
 	if (!resume) drop_scan();
 	g_keep = keep;
+	g_old.khz = 0; /* there may be another card now */
 	g_anon_due = true;
 	g_kept_permille = resume ? g_model.permille : 0;
 	g_scan_cells = cells;
@@ -701,6 +887,7 @@ static void load_settings(void)
 	g_model.pause_s = board_value_load("ui_pause", &v) == 0 && v >= 0 && v <= BOARD_NAP_MAX ? (int)v : 0;
 	g_model.deep = board_value_load("ui_deep", &v) != 0 || v != 0;
 	g_boot = (unsigned)esp_random();
+	g_state.sort = board_value_load("ui_sort", &v) == 0 && v >= 0 && v < UI_SORT_COUNT ? (enum ui_sort)v : UI_SORT_MHZ_UP;
 	g_model.sound = board_value_load("ui_sound", &v) != 0 || v != 0; /* on until switched off */
 	g_model.log = board_value_load("ui_log", &v) == 0 && v > UI_LOG_OFF && v < UI_LOG_COUNT ? (enum ui_log)v : UI_LOG_OFF;
 	g_model.wide = scan_wide = board_value_load("ui_wide", &v) != 0 || v != 0;
@@ -794,7 +981,10 @@ void board_diag_info(const char *stamp, const char *heap, const char *gain)
 void board_model(struct ui_model *m)
 {
 	if (!m) return;
+	list_make();
+	cardputer_ui_set_cells(ui_cell_at, g_nrows);
 	*m = g_model;
+	m->nlist = g_nrows;
 	m->known = scan_known.n;
 	m->utc = wall_clock();
 	m->clock = wall_clock_from() == WALL_CLOCK_USB ? UI_CLOCK_USB : m->utc ? UI_CLOCK_CELL : UI_CLOCK_NONE;
@@ -808,6 +998,7 @@ void board_frame(void)
 
 	if (!s || g_light == UI_LIGHT_OFF) return;
 	board_model(&m);
+	if (s->page == UI_PAGE_DETAILS || s->page == UI_PAGE_CAPTURE) old_load();
 	cardputer_ui_render(s, &m);
 }
 
@@ -831,7 +1022,12 @@ static void board_keys(void)
 	light_tick();
 	if (dark) return; /* it only wakes the screen */
 	board_model(&m);
+	const enum ui_sort sort = g_state.sort;
+	const int sel = g_state.sel;
+	const enum ui_page page = g_state.page;
 	cardputer_ui_key(&g_state, e, &m); /* starts a scan too: it comes back when that ends */
+	if (g_state.sel != sel || g_state.page != page || g_state.sort != sort) list_selected();
+	if (g_state.sort != sort) store("ui_sort", g_state.sort, NULL);
 	board_frame();
 }
 
@@ -923,6 +1119,7 @@ void board_known_save(void)
 void board_known_clear(void) { (void)board_value_clear(known_key); }
 void board_logs(const char *name, int lines) { (void)name; (void)lines; sdr_console_printf("logs: this board has no SD card\n"); }
 void board_make_room(void) {}
+void board_known_print(int32_t khz, int pci) { (void)khz; (void)pci; sdr_console_printf("known: this board has no SD card\n"); }
 void board_message(const char *line) { (void)line; }
 void board_scan_start(const struct cell *cells, bool keep, bool resume) { (void)cells; (void)keep; (void)resume; }
 void board_lock_start(void) {}

@@ -90,20 +90,29 @@ bool cp_sd_add(const char *name, const char *head, const char *line)
 	return ok;
 }
 
-static void path_of(char path[24 + UI_FOLDER_MAX], const char *name, const char *more)
+enum { PATH = 44 + UI_FOLDER_MAX };
+
+static void path_of(char path[PATH], const char *name, const char *more)
 {
-	(void)snprintf(path, 24 + UI_FOLDER_MAX, "/sd/%s/%s%s", s_folder, name, more);
+	(void)snprintf(path, PATH, "/sd/%s/%s%s", s_folder, name, more);
 }
 
 /* Written beside the old one first: whenever the power goes, one of the two is whole. */
 bool cp_sd_save(const char *name, bool (*write)(FILE *f, void *arg), void *arg)
 {
-	char path[24 + UI_FOLDER_MAX], fresh[24 + UI_FOLDER_MAX];
+	char path[PATH], fresh[PATH];
 
 	if (!s_card) return false;
 	path_of(path, name, "");
 	path_of(fresh, name, ".new");
 	FILE *f = fopen(fresh, "w");
+	if (!f && strchr(name, '/')) { /* the first one in its folder */
+		path_of(path, name, "");
+		*strrchr(path, '/') = '\0';
+		(void)mkdir(path, 0775);
+		path_of(path, name, "");
+		f = fopen(fresh, "w");
+	}
 	bool ok = f != NULL;
 
 	if (f) {
@@ -120,7 +129,7 @@ bool cp_sd_save(const char *name, bool (*write)(FILE *f, void *arg), void *arg)
 
 FILE *cp_sd_read(const char *name)
 {
-	char path[24 + UI_FOLDER_MAX];
+	char path[PATH];
 
 	if (!s_card) return NULL;
 	path_of(path, name, "");
@@ -132,7 +141,7 @@ FILE *cp_sd_read(const char *name)
 
 void cp_sd_remove(const char *name)
 {
-	char path[24 + UI_FOLDER_MAX];
+	char path[PATH];
 
 	if (!s_card) return;
 	path_of(path, name, "");
@@ -141,14 +150,14 @@ void cp_sd_remove(const char *name)
 	(void)unlink(path);
 }
 
-void cp_sd_list(void (*each)(const char *name, long bytes))
+void cp_sd_list(const char *sub, void (*each)(const char *name, long bytes))
 {
-	char path[8 + UI_FOLDER_MAX + 1 + 256];
+	char path[PATH + 256];
 	const struct dirent *e;
 	struct stat st;
 
 	if (!s_card) return;
-	const int at = snprintf(path, sizeof(path), "/sd/%s", s_folder);
+	const int at = snprintf(path, PATH, "/sd/%s%s%s", s_folder, sub ? "/" : "", sub ? sub : "");
 	DIR *d = opendir(path);
 	while (d && (e = readdir(d)) != NULL) {
 		(void)snprintf(path + at, sizeof(path) - (size_t)at, "/%s", e->d_name);

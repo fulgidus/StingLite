@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* The Cardputer screen state machine and key routing. Pure C, host-testable:
- * left/right cycle the pages, up/down move the cells selection (0..ncells-1), enter acts on
+ * left/right cycle the pages, up/down move the cells selection (0..nlist-1), enter acts on
  * the page (overview: scan, cells: open details, details: back to cells), esc returns to the
  * overview (or closes the help overlay), ? / h toggle help, and the letters are quick actions.
  * All of it also works while a scan or a lock runs (while_running). */
@@ -10,10 +10,9 @@
 #include <stdio.h>
 #include <string.h>
 
-/* The page ring. The plan's walk says left from the overview lands on Details (the last page
- * before the overview in the ring) and right lands on Cells, so the ring is
- * Overview -> Cells -> Capture -> Meter -> Settings -> Diag -> Serial -> Details -> Overview. */
-static const enum ui_page pagering[UI_PAGE_COUNT] = {
+/* The page ring. Details is not in it: it opens from Cells, and left and right leave it as they leave Cells. */
+enum { RING = UI_PAGE_COUNT - 1 };
+static const enum ui_page pagering[RING] = {
 	UI_PAGE_OVERVIEW,
 	UI_PAGE_CELLS,
 	UI_PAGE_CAPTURE,
@@ -21,14 +20,14 @@ static const enum ui_page pagering[UI_PAGE_COUNT] = {
 	UI_PAGE_SETTINGS,
 	UI_PAGE_DIAG,
 	UI_PAGE_SERIAL,
-	UI_PAGE_DETAILS,
 };
 
 static int ring_pos(enum ui_page p)
 {
 	int i;
 
-	for (i = 0; i < (int)UI_PAGE_COUNT; i++)
+	if (p == UI_PAGE_DETAILS) p = UI_PAGE_CELLS;
+	for (i = 0; i < RING; i++)
 		if (pagering[i] == p)
 			return i;
 	return 0;
@@ -38,9 +37,9 @@ static enum ui_page page_next(enum ui_page p, int step)
 {
 	int pos = ring_pos(p) + step;
 
-	pos %= (int)UI_PAGE_COUNT;
+	pos %= RING;
 	if (pos < 0)
-		pos += (int)UI_PAGE_COUNT;
+		pos += RING;
 	return pagering[pos];
 }
 
@@ -125,7 +124,7 @@ static enum ui_action edit_key(struct ui_state *s, struct ui_event e)
 
 enum ui_action ui_state_key(struct ui_state *s, struct ui_event e, const struct ui_model *m)
 {
-	int ncells = m ? m->ncells : 0;
+	int ncells = m ? m->nlist : 0;
 	enum ui_action act = UI_ACT_NONE;
 
 	if (!s)
@@ -153,13 +152,13 @@ enum ui_action ui_state_key(struct ui_state *s, struct ui_event e, const struct 
 		s->page = page_next(s->page, 1);
 		break;
 	case UI_KEY_UP:
-		if (s->page == UI_PAGE_CELLS)
+		if (s->page == UI_PAGE_CELLS || s->page == UI_PAGE_DETAILS)
 			s->sel = clamp_sel(s->sel - 1, ncells);
 		else if (s->page == UI_PAGE_SETTINGS)
 			s->set = clamp_sel(s->set - 1, UI_SET_COUNT);
 		break;
 	case UI_KEY_DOWN:
-		if (s->page == UI_PAGE_CELLS)
+		if (s->page == UI_PAGE_CELLS || s->page == UI_PAGE_DETAILS)
 			s->sel = clamp_sel(s->sel + 1, ncells);
 		else if (s->page == UI_PAGE_SETTINGS)
 			s->set = clamp_sel(s->set + 1, UI_SET_COUNT);
@@ -172,7 +171,7 @@ enum ui_action ui_state_key(struct ui_state *s, struct ui_event e, const struct 
 			act = UI_ACT_SETTING;
 		else if (s->page == UI_PAGE_OVERVIEW)
 			act = UI_ACT_SCAN;
-		else if (s->page == UI_PAGE_CELLS)
+		else if (s->page == UI_PAGE_CELLS && ncells > 0)
 			s->page = UI_PAGE_DETAILS;
 		else if (s->page == UI_PAGE_DETAILS)
 			s->page = UI_PAGE_CELLS;
@@ -186,6 +185,8 @@ enum ui_action ui_state_key(struct ui_state *s, struct ui_event e, const struct 
 		if (e.ch == '?' || e.ch == 'h' || e.ch == 'H') {
 			s->help = true;
 			act = UI_ACT_HELP;
+		} else if (s->page == UI_PAGE_CELLS && (e.ch == 'o' || e.ch == 'O')) {
+			s->sort = (enum ui_sort)((s->sort + 1) % UI_SORT_COUNT);
 		} else {
 			act = ui_action_of(e.ch);
 		}
@@ -195,6 +196,36 @@ enum ui_action ui_state_key(struct ui_state *s, struct ui_event e, const struct 
 		break;
 	}
 	return m && m->run != UI_RUN_IDLE ? while_running(s, act, m->run, e.key == UI_KEY_ENTER) : act;
+}
+
+/* a before b: < 0 */
+static int row_order(const struct ui_row *a, const struct ui_row *b, enum ui_sort by)
+{
+	int d = 0;
+
+	if (by <= UI_SORT_SEEN_DOWN) d = (a->seen > b->seen) - (a->seen < b->seen);
+	else if (by >= UI_SORT_CH_UP) d = (a->ch > b->ch) - (a->ch < b->ch);
+	if (!d && by >= UI_SORT_MHZ_UP) d = (a->khz > b->khz) - (a->khz < b->khz);
+	if (d) return by % 2 ? -d : d;
+	return a->khz != b->khz ? (a->khz > b->khz) - (a->khz < b->khz) : a->pci - b->pci;
+}
+
+void ui_sort_rows(struct ui_row *r, int n, enum ui_sort by)
+{
+	for (int i = 1; i < n; i++) {
+		const struct ui_row x = r[i];
+		int k = i;
+
+		for (; k > 0 && row_order(&x, &r[k - 1], by) < 0; k--) r[k] = r[k - 1];
+		r[k] = x;
+	}
+}
+
+int ui_find_row(const struct ui_row *r, int n, int32_t khz, int pci)
+{
+	for (int i = 0; i < n; i++)
+		if (r[i].pci == pci && r[i].khz - khz <= 300 && khz - r[i].khz <= 300) return i;
+	return -1;
 }
 
 enum ui_light ui_light_of(int64_t idle_s, int dim_s, int dark_s)
@@ -228,8 +259,11 @@ const char *ui_state_title(const struct ui_state *s)
 	switch (s->page) {
 	case UI_PAGE_OVERVIEW:
 		return "Overview";
-	case UI_PAGE_CELLS:
-		return "Cells";
+	case UI_PAGE_CELLS: {
+		static const char *const by[UI_SORT_COUNT] = {"Cells: last seen ^", "Cells: last seen v", "Cells: MHz ^",
+							      "Cells: MHz v", "Cells: channel ^", "Cells: channel v"};
+		return s->sort < UI_SORT_COUNT ? by[s->sort] : "Cells";
+	}
 	case UI_PAGE_DETAILS:
 		return "Details";
 	case UI_PAGE_CAPTURE:
@@ -261,9 +295,9 @@ const char *ui_state_hint(const struct ui_state *s, const struct ui_model *m)
 			return "G0 resume  n new  < > pages  ? help";
 		return "G0 scan  < > pages  ? help";
 	case UI_PAGE_CELLS:
-		return "^ v select  enter open  < > pages";
+		return "^ v select  enter open  o order  < >";
 	case UI_PAGE_DETAILS:
-		return "enter list  esc overview  < > pages";
+		return "^ v next cell  enter list  < > pages";
 	case UI_PAGE_CAPTURE:
 		return "< > pages  esc overview  ? help";
 	case UI_PAGE_METER:

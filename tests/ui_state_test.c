@@ -36,7 +36,7 @@ int main(void)
 
 	memset(&m, 0, sizeof(m));
 	memset(&s, 0, sizeof(s));
-	m.ncells = 2;
+	m.ncells = 1, m.nlist = 2;
 	m.sel = 0;
 	m.batt_pct = 72;
 	s.page = UI_PAGE_OVERVIEW;
@@ -44,18 +44,54 @@ int main(void)
 	s.help = false;
 	s.set = 0;
 
-	/* left from overview wraps to the last page in the ring (Details) */
+	/* left from overview wraps to the last page of the ring */
 	act = ui_state_key(&s, key(UI_KEY_LEFT), &m);
-	fail = chk(s.page == UI_PAGE_DETAILS && act == UI_ACT_NONE, "left from overview -> details", fail);
-	/* right from details -> overview (the ring wraps) */
+	fail = chk(s.page == UI_PAGE_SERIAL && act == UI_ACT_NONE, "left from overview -> serial", fail);
 	ui_state_key(&s, key(UI_KEY_RIGHT), &m);
-	fail = chk(s.page == UI_PAGE_OVERVIEW, "right from details wraps to overview", fail);
+	fail = chk(s.page == UI_PAGE_OVERVIEW, "right from serial wraps to overview", fail);
+	/* Details opens from the list only */
+	for (int i = 0; i < 2 * UI_PAGE_COUNT; i++) {
+		ui_state_key(&s, key(i < UI_PAGE_COUNT ? UI_KEY_RIGHT : UI_KEY_LEFT), &m);
+		fail = chk(s.page != UI_PAGE_DETAILS, "left and right never reach details", fail);
+	}
+	s.page = UI_PAGE_CELLS;
+	ui_state_key(&s, key(UI_KEY_ENTER), &m);
+	ui_state_key(&s, key(UI_KEY_DOWN), &m);
+	fail = chk(s.page == UI_PAGE_DETAILS && s.sel == 1, "down in details: the next cell", fail);
+	ui_state_key(&s, key(UI_KEY_DOWN), &m);
+	fail = chk(s.sel == 1, "it stops at the last one", fail);
+	ui_state_key(&s, key(UI_KEY_UP), &m);
+	fail = chk(s.page == UI_PAGE_DETAILS && s.sel == 0, "up in details: the one before", fail);
+	ui_state_key(&s, key(UI_KEY_RIGHT), &m);
+	fail = chk(s.page == UI_PAGE_CAPTURE, "right leaves details as it leaves the list", fail);
+	m.nlist = 0, s.page = UI_PAGE_CELLS;
+	ui_state_key(&s, key(UI_KEY_ENTER), &m);
+	fail = chk(s.page == UI_PAGE_CELLS, "an empty list opens nothing", fail);
+	m.nlist = 2;
 
-	/* left from details -> diag (the ring: ... Diag -> Details -> Overview) */
-	ui_state_key(&s, key(UI_KEY_LEFT), &m);
-	ui_state_key(&s, key(UI_KEY_LEFT), &m);
-	fail = chk(s.page == UI_PAGE_SERIAL, "left twice from overview -> serial", fail);
+	/* o: the list's order, on its page only */
+	for (int i = 1; i <= UI_SORT_COUNT; i++) {
+		fail = chk(ui_state_key(&s, ch('o'), &m) == UI_ACT_NONE && (int)s.sort == i % UI_SORT_COUNT, "o: the next order", fail);
+		fail = chk(strlen(ui_state_title(&s)) <= 19 && !strncmp(ui_state_title(&s), "Cells: ", 7), "the title says it, left of the icons", fail);
+	}
 	s.page = UI_PAGE_OVERVIEW;
+	ui_state_key(&s, ch('o'), &m);
+	fail = chk(s.sort == UI_SORT_SEEN_UP, "o does nothing elsewhere", fail);
+	{
+		/* band 1 has lower channels than band 3 at lower frequencies */
+		const struct ui_row in[4] = {{50, 2680000, 3350, 60, 0}, {0, 1842500, 1575, 9, 1}, {90, 2150000, 400, 67, 2}, {90, 2150000, 400, 5, 3}};
+		static const char *const want[UI_SORT_COUNT] = {"1032", "3201", "1320", "0321", "3210", "0132"};
+		for (int by = 0; by < UI_SORT_COUNT; by++) {
+			struct ui_row r[4];
+			char got[5] = "";
+			memcpy(r, in, sizeof(r));
+			ui_sort_rows(r, 4, (enum ui_sort)by);
+			for (int i = 0; i < 4; i++) got[i] = (char)('0' + r[i].at);
+			if (strcmp(got, want[by])) printf("order %d: %s\n", by, got);
+			fail = chk(!strcmp(got, want[by]), "the order", fail);
+		}
+		fail = chk(ui_find_row(in, 4, 2150200, 5) == 3 && ui_find_row(in, 4, 2150400, 5) == -1 && ui_find_row(in, 4, 2680000, 61) == -1, "a cell found again", fail);
+	}
 	ui_state_key(&s, key(UI_KEY_RIGHT), &m);
 	fail = chk(s.page == UI_PAGE_CELLS, "right from overview -> cells", fail);
 
@@ -63,16 +99,16 @@ int main(void)
 	ui_state_key(&s, key(UI_KEY_DOWN), &m);
 	fail = chk(s.sel == 1, "down once -> sel 1", fail);
 	ui_state_key(&s, key(UI_KEY_DOWN), &m);
-	fail = chk(s.sel == 1, "down clamps at ncells-1", fail);
+	fail = chk(s.sel == 1, "down clamps at the list's end", fail);
 	ui_state_key(&s, key(UI_KEY_UP), &m);
 	fail = chk(s.sel == 0, "up -> sel 0", fail);
 	ui_state_key(&s, key(UI_KEY_UP), &m);
 	fail = chk(s.sel == 0, "up clamps at 0", fail);
 	/* a single cell: down stays 0 */
-	m.ncells = 1;
+	m.nlist = 1;
 	ui_state_key(&s, key(UI_KEY_DOWN), &m);
-	fail = chk(s.sel == 0, "down with ncells 1 stays 0", fail);
-	m.ncells = 2;
+	fail = chk(s.sel == 0, "down with one cell stays 0", fail);
+	m.ncells = 1, m.nlist = 2;
 
 	/* enter: cells -> details, details -> cells, overview -> scan */
 	act = ui_state_key(&s, key(UI_KEY_ENTER), &m);
@@ -100,7 +136,7 @@ int main(void)
 	/* while a scan runs the pages work and only s stops it */
 	m.run = UI_RUN_SCAN;
 	s.page = UI_PAGE_OVERVIEW;
-	for (int i = 0; i < UI_PAGE_COUNT; i++) {
+	for (int i = 0; i < UI_PAGE_COUNT - 1; i++) { /* Details is not on the way */
 		fail = chk(ui_state_key(&s, key(UI_KEY_RIGHT), &m) == UI_ACT_NONE, "scan: right only changes page", fail);
 		fail = chk(ui_state_key(&s, ch('s'), &m) == UI_ACT_STOP, "scan: s stops on any page", fail);
 	}
@@ -167,7 +203,7 @@ int main(void)
 	s.page = UI_PAGE_OVERVIEW;
 	fail = chk(strcmp(ui_state_title(&s), "Overview") == 0, "title overview", fail);
 	s.page = UI_PAGE_CELLS;
-	fail = chk(strcmp(ui_state_title(&s), "Cells") == 0, "title cells", fail);
+	fail = chk(strcmp(ui_state_title(&s), "Cells: last seen ^") == 0, "title cells", fail);
 	s.page = UI_PAGE_DETAILS;
 	fail = chk(strcmp(ui_state_title(&s), "Details") == 0, "title details", fail);
 	s.page = UI_PAGE_CAPTURE;

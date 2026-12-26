@@ -11,7 +11,7 @@
 enum ui_page {
 	UI_PAGE_OVERVIEW,   /* verdict, cell count, crystal, battery */
 	UI_PAGE_CELLS,      /* list of cells; up/down selects; enter -> details */
-	UI_PAGE_DETAILS,    /* the selected cell's fields + priority verdict */
+	UI_PAGE_DETAILS,    /* the selected cell's fields; only from the list, up/down: the next one */
 	UI_PAGE_CAPTURE,    /* what the DL chain saw: RA-RNTI, null cipher, redirect, IMSI request */
 	UI_PAGE_METER,      /* the lock's signal, else the strongest cells */
 	UI_PAGE_SETTINGS,   /* sound, log on the SD card, 15/20 MHz cells */
@@ -45,8 +45,15 @@ enum ui_setting { UI_SET_SOUND, UI_SET_TEST, UI_SET_DIM, UI_SET_DARK, UI_SET_LOG
 enum ui_light { UI_LIGHT_FULL, UI_LIGHT_DIM, UI_LIGHT_OFF };
 enum ui_clock { UI_CLOCK_NONE, UI_CLOCK_USB, UI_CLOCK_CELL }; /* where the date and time came from */
 
+/* The list's order: `o` on its page takes the next. The channel is the EARFCN. */
+enum ui_sort { UI_SORT_SEEN_UP, UI_SORT_SEEN_DOWN, UI_SORT_MHZ_UP, UI_SORT_MHZ_DOWN, UI_SORT_CH_UP, UI_SORT_CH_DOWN, UI_SORT_COUNT };
+struct ui_row { uint32_t seen; int32_t khz, ch; int16_t pci; uint8_t at; }; /* seen: larger is later, 0: unknown; at: the caller's */
+void ui_sort_rows(struct ui_row *r, int n, enum ui_sort by);
+/* The row of this cell, which may have moved a point or two; -1: gone. */
+int ui_find_row(const struct ui_row *r, int n, int32_t khz, int pci);
+
 struct ui_model {                                          /* the data the screens show */
-	int ncells, sel;                                         /* list selection (0..ncells-1) */
+	int ncells, nlist, sel;                                  /* cells of this run; with the earlier ones, as in the list; 0..nlist-1 */
 	enum ui_run run; int scan_khz, permille;                 /* permille: how much of the scan is done */
 	bool monitor; int pass;                                  /* the setting; the pass that runs, 0: a single scan */
 	int dim_s, dark_s;                                       /* no key for so long: the screen dims, goes off; 0: never */
@@ -85,7 +92,7 @@ enum ui_action {
 };
 
 /* edit: the folder's name is typed into text; enter gives UI_ACT_SETTING with set UI_SET_FOLDER, esc drops it. */
-struct ui_state { enum ui_page page; int sel; bool help; int set; bool edit; char text[UI_FOLDER_MAX + 1]; };
+struct ui_state { enum ui_page page; int sel; bool help; int set; enum ui_sort sort; bool edit; char text[UI_FOLDER_MAX + 1]; };
 
 /* Apply a key: page switching, selection, help toggle, quick-action letters. Fills *act.
  * While help is open any key closes it (act stays UI_ACT_NONE, the page does not move).

@@ -164,14 +164,17 @@ static void cmd_monitor(char **w, int n)
 	once_more = false;
 }
 
-/* known: the cells and frequencies a scan listens to first; known clear: forget them. */
+/* known: the cells and frequencies a scan listens to first; known clear: forget them; known <MHz> <PCI>: what is kept of one. */
 static void cmd_known(char **w, int n)
 {
 	if (n == 2 && !strcmp(w[1], "clear")) {
 		memset(&scan_known, 0, sizeof(scan_known));
 		board_known_clear();
+	} else if (n == 3) {
+		board_known_print(mhz_to_khz(w[1]), atoi(w[2]));
+		return;
 	} else if (n == 2) {
-		P("usage: known [clear]\n");
+		P("usage: known [clear | <MHz> <PCI>]\n");
 		return;
 	}
 	if (!scan_known.n) P("known: none yet\n");
@@ -257,6 +260,7 @@ static void cmd_help(void)
 		"pause [<s>|off] [deep|light]  a monitor's pause after each scan, and its sleep (Cardputer); G0 wakes it, USB is off",
 		"screen dim|off <s>|never      when the Cardputer's screen dims and goes off without a key",
 		"known [clear]           the cells a scan listens to first, and when they were last heard",
+		"known <MHz> <PCI>       what the SD card keeps of one of them",
 		"cells                   the table of the last scan again",
 		"logs [file [lines]]     the SD card's files; the last 40 lines of one, or that many (0: all); any key stops",
 		"lock <MHz> [PCI]        signal meter on one cell",
@@ -397,7 +401,7 @@ static bool run_command(char **w, int n)
 	}
 	if (!strcmp(w[0], "scan") && n <= 3) cmd_scan(w, n);
 	else if (!strcmp(w[0], "monitor") && n <= 3) cmd_monitor(w, n);
-	else if (!strcmp(w[0], "known") && n <= 2) cmd_known(w, n);
+	else if (!strcmp(w[0], "known") && n <= 3) cmd_known(w, n);
 	else if (!strcmp(w[0], "stop") && n == 1) P("stop: nothing runs\n");
 	else if (!strcmp(w[0], "status") && n == 1) cmd_status(false);
 	else if (!strcmp(w[0], "cells") && n == 1) {
@@ -464,7 +468,7 @@ static void busy_command(char *line)
 		const int found = scan_found(&permille);
 		if (found > 0) scan_print(g_cells, found);
 		else P("cells: none so far\n");
-	} else if ((n == 1 && (!strcmp(c, "known") || !strcmp(c, "xtal") || !strcmp(c, "heap"))) || !strcmp(c, "help") || !strcmp(c, "?") ||
+	} else if (((n == 1 || n == 3) && !strcmp(c, "known")) || (n == 1 && (!strcmp(c, "xtal") || !strcmp(c, "heap"))) || !strcmp(c, "help") || !strcmp(c, "?") ||
 		   !strcmp(c, "logs") || !strcmp(c, "settime") || !strcmp(c, "screen") || !strcmp(c, "pause") ||
 		   (n == 2 && !strcmp(c, "monitor") && (!strcmp(w[1], "on") || !strcmp(w[1], "off")))) {
 		(void)run_command(w, n);

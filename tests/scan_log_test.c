@@ -41,6 +41,21 @@ int main(void)
 	CHECK(scan_log_full(line, sizeof(line), &a, SCAN_CELL_CLEAN, 0xabcd, 61, 1798302357) > 0, "full line fits");
 	CHECK(fields(line) == fields(scan_log_full_head), "full: a value for each column");
 	CHECK(strstr(line, ",001-01 999-070,4242,1234567,3,0,") && strstr(line, ",clean,2026-12-26 16:25:57\n") && strstr(line, ",read,1,28,") && strstr(line, ",0x10068,"), "full: SIB1");
+	struct cell r;
+	char again[400], cut[400];
+	a.legacy_prio = 2, a.legacy_prio_set = true, a.sib_seen_mask = 0x6c, a.n_sched = 4, a.si_overflow = true, a.si.barred = true, a.redirect_rat = 2, a.imsi_verdict = 1;
+	(void)scan_log_full(line, sizeof(line), &a, SCAN_CELL_CLEAN, 0xabcd, 61, 1798302357);
+	(void)strcpy(cut, line);
+	CHECK(scan_log_full_read(cut, &r) && scan_log_full(again, sizeof(again), &r, SCAN_CELL_CLEAN, 0xabcd, 61, 1798302357) > 0 && !strcmp(line, again),
+	      "a line read back makes the same line");
+	(void)strcpy(cut, scan_log_full_head);
+	CHECK(!scan_log_full_read(cut, &r), "the columns' names are not a cell");
+	(void)strcpy(cut, "abcd,61,1842.5,3,123,-12");
+	CHECK(!scan_log_full_read(cut, &r), "a cut line is not a cell");
+	(void)scan_log_full(line, sizeof(line), &(struct cell){.khz = 2680000, .band = 7, .pci = 60, .prach_index = -1, .sib1_tries = 16, .sib1_rc = -EIO}, SCAN_CELL_NOT_READ, 1, 1, 0);
+	(void)strcpy(cut, line);
+	CHECK(scan_log_full_read(cut, &r) && !r.sib1 && !r.lte_prio_set && r.prach_index == -1 && scan_log_full(again, sizeof(again), &r, SCAN_CELL_NOT_READ, 1, 1, 0) > 0 &&
+	      !strcmp(line, again), "an unread cell read back");
 	struct cell b = {.khz = 1842500, .pci = 5, .nprb = 100, .ports = 2, .sib1_tries = 8, .sib1_rc = -EBADMSG};
 	CHECK(scan_log_full(line, sizeof(line), &b, SCAN_CELL_NOT_READ, 1, 1, 0) > 0 && fields(line) == fields(scan_log_full_head),
 	      "full: an unread cell has every column");

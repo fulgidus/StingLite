@@ -108,10 +108,11 @@ surface and the keys drive it; the USB console stays as it is.
   launcher's WebUI), open **Install** in the launcher and pick the file. The launcher writes it to an app slot
   it manages; the stored crystal value lives in NVS and survives an install (erasing the flash removes it).
 - **Screens** (left/right cycle, wrapping): **Overview** (progress, cells, verdict), **Cells** (one row per cell;
-  up/down selects), **Capture** (prach-ConfigIndex/RA-RNTI, null cipher, redirect, IMSI request, seen SIBs),
+  up/down selects, `Enter` opens it, `o` changes the order: last seen, frequency or channel (EARFCN), up or down), **Capture** (prach-ConfigIndex/RA-RNTI, null cipher, redirect, IMSI request, seen SIBs),
   **Meter** (the strongest cells during a scan, or the followed cell's level), **Settings**, **Diag** (clock
-  correction, gain, memory, stack left, build stamp, battery voltage), **Serial** (the last lines on the USB port),
-  **Details** (the selected cell). Green is
+  correction, gain, memory, stack left, build stamp, battery voltage), **Serial** (the last lines on the USB port).
+  **Details** opens only from the list; there up/down go to the next cell in the list's order. Rows all in grey are known cells
+  that this run has not heard, with the date they were last heard (UTC). Green is
   clean, amber a hint, red suspicious, grey not read. The title bar shows an icon while a scan runs, is stopped, or a
   cell is followed, and a plug while commands come in on the USB port.
 - **Keys:** the **G0** button on the edge, or `s`, starts the scan, stops it, and goes on from where it stopped; `n`
@@ -122,7 +123,8 @@ surface and the keys drive it; the USB console stays as it is.
 - **After a restart** a full scan that was not finished can go on (G0): its cells and place are kept in `scan.bin` on the
   SD card (in flash without one), for the same firmware build only. It does not start by itself. A finished scan, or a new one, removes them.
 - **Known cells** are kept in `known.csv` on the SD card, whatever *log on SD* says: frequency, PCI, date last heard (UTC),
-  scans that missed it. **It tells where you were.** `known clear` deletes it. Without a card they go to flash, without dates, and when that
+  scans that missed it. **It tells where you were.** What was read of each is in `cells/`, one file per cell, and goes when the cell is
+  forgotten; `known <MHz> <PCI>` prints it. `known clear` deletes all of it. Without a card they go to flash, without dates, and when that
   is full they last until the power goes. The flash store is 20 KB shared with M5Launcher and its programs; this one never
   erases what is not its own.
 - **Version:** the splash screen and the Diag page show the UTC date and time of the code, year first (`26-12-26 (18:56:19)`);

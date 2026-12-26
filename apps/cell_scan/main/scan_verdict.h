@@ -98,6 +98,8 @@ unsigned scan_cell_identity_anomalies(int32_t khz, unsigned sib1_band, int pci);
 int scan_band_of_khz(int32_t khz);
 /* The downlink frequency of an EARFCN (36.101 table 5.7.3-1) in the bands the S3 tunes, 0 for any other. */
 int32_t scan_khz_of_earfcn(unsigned earfcn);
+/* The other way, in the band that scan_band_of_khz() names; -1 where it names none. */
+int32_t scan_earfcn_of_khz(int32_t khz);
 
 /* A cell is "flagged" (the pocket LED amber) when any soft hint applies: incomplete SIB1, a SIB1
  * anomaly other than MULTI_PLMN (operators sharing a network: common, shown but no hint), an SI schedule anomaly, an announced-but-unseen SIB, a priority hint or an identity check. */

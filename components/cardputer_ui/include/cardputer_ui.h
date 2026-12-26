@@ -25,7 +25,7 @@ struct ui_actions {
 	void (*setting)(enum ui_setting which);  /* its next value */
 };
 
-enum { UI_CELLS_MAX = 32 };
+enum { UI_CELLS_MAX = 64 }; /* 32 of this run and 32 earlier ones */
 
 /* How a verdict is coloured, worst last. */
 enum ui_level { UI_LVL_UNKNOWN, UI_LVL_GOOD, UI_LVL_WARN, UI_LVL_BAD };
@@ -38,7 +38,10 @@ struct ui_cell {
 	int signal_db, snr_db;        /* in dB x 10 (so 0.1 dB resolution) for the meter */
 	int width_mhz;               /* 0: no MIB */
 	int ports;
-	int age_s;                   /* since it was last heard, -1: before the start */
+	int32_t channel;             /* EARFCN, -1: unknown */
+	bool old, bare;              /* not heard in this run; nothing kept but where and when */
+	char when[22];               /* old: "2026-12-25 18:05 UTC", or empty */
+	int age_s;                   /* since it was last heard, for the others */
 	bool sib1;
 	unsigned tac, cell_id;
 	bool barred;
@@ -60,7 +63,7 @@ struct ui_cell {
 
 /* Init the display, the keyboard and the battery sampler. 0 on success. */
 int cardputer_ui_init(const struct ui_actions *actions);
-/* The cells the screens show: at(i, out) fills cell i (0 <= i < n) when a page draws it; n <= UI_CELLS_MAX. */
+/* The list in its order: at(i, out) fills cell i (0 <= i < n) when a page draws it; n <= UI_CELLS_MAX. */
 void cardputer_ui_set_cells(void (*at)(int i, struct ui_cell *out), int n);
 /* Extra lines on the Diag page: gain, heap, build stamp (optional; NULL clears). */
 void cardputer_ui_diag_info(const char *stamp, const char *heap, const char *gain);
@@ -96,8 +99,9 @@ bool cardputer_ui_sd_add(const char *name, const char *head, const char *line);
 bool cardputer_ui_sd_save(const char *name, bool (*write)(FILE *f, void *arg), void *arg);
 FILE *cardputer_ui_sd_read(const char *name);
 void cardputer_ui_sd_remove(const char *name);
-/* The folder's files, one call each. */
-void cardputer_ui_sd_list(void (*each)(const char *name, long bytes));
+/* The files of that folder, or of the folder sub in it, one call each; not a place to open or remove one. A file of a
+ * subfolder is "sub/name"; saving makes the subfolder. */
+void cardputer_ui_sd_list(const char *sub, void (*each)(const char *name, long bytes));
 /* What the Serial page shows; it is read while the page is drawn. */
 void cardputer_ui_serial(const struct serial_tail *t);
 /* The help overlay (the `?` legend). */

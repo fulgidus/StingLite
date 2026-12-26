@@ -15,6 +15,10 @@ extern const char scan_log_full_head[];
 /* utc: Unix seconds, the last column; 0 (the clock is not set) leaves it empty. */
 int scan_log_full(char *out, size_t size, const struct cell *c, enum scan_cell_verdict v, unsigned boot, unsigned uptime_s, int64_t utc);
 
+/* Such a line back into a cell, as far as it holds one: enough for the screens and the verdict. It is cut into pieces.
+ * False: not a line of this kind. */
+bool scan_log_full_read(char *line, struct cell *c);
+
 /* A whole scan in numbers, also an empty one: how much of it the radio really heard. */
 extern const char scan_log_scan_head[];
 int scan_log_scan(char *out, size_t size, const struct scan_stats *s, int cells, bool finished, unsigned boot, unsigned uptime_s, int64_t utc);
