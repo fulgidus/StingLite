@@ -288,7 +288,17 @@ struct dl_control_crs {
 	srsran_tdec_t *decoder;
 	struct pusch_workspace turbo_workspace;
 	int first_cached_symbol;
+#if CONFIG_LTE_PHY_ANY_CELL
+	float gain;	/* si_channel() made the channel, over the whole subframe: soft bits times this, not normalized */
+	bool combine;	/* SIB1: add the copies before this one */
+#endif
 };
+#if CONFIG_LTE_PHY_ANY_CELL
+#define SI_GAIN(c) ((c)->gain)
+static void si_mix(int16_t *wb, int ncb, int K);
+#else
+#define SI_GAIN(c) 0.0f
+#endif
 
 static cplxf crs_interp(const cplxf *h, int off, int k);
 static inline void sfbc_pair(const cplxf *fft, const cplxf *h0, const cplxf *h1,
@@ -461,9 +471,10 @@ static int pdsch_decode(const uint32_t* words, int n, int start, int subframe, i
 				}
 				if (FOUR_PORTS)
 					sfbc_fstd(grid_at(grid, first), grid_at(grid, kabs), control->h0, control->h1,
-						  first, kabs, pair & 1, bits, true);
+						  first, kabs, pair & 1, bits, SI_GAIN(control) == 0.0f);
 				else
-					sfbc_pair(grid, control->h0, control->h1, first, kabs, bits, true);
+					sfbc_pair(grid, control->h0, control->h1, first, kabs, bits, SI_GAIN(control) == 0.0f);
+				if (SI_GAIN(control) != 0.0f) for (int i = 0; i < 4; i++) bits[i] *= SI_GAIN(control);
 				pair++;
 				first = -1;
 				nbits = 4;
@@ -488,6 +499,9 @@ static int pdsch_decode(const uint32_t* words, int n, int start, int subframe, i
 		}
 	}
 demap_done:;
+#if CONFIG_LTE_PHY_ANY_CELL
+	if (control && control->combine) si_mix(wb, Ncb, K);
+#endif
 	pusch_arena_rewind(mk);   /* free dft/td/ref/sbuf/invh; wb persists */
 	/* finalize dematch -> decoder input */
 	int16_t* demi = pusch_arena_alloc(sizeof(int16_t) * (outlen + 16));
@@ -1709,12 +1723,19 @@ static float pdcch_repetition_score(const float *soft, unsigned aggregation)
 	return power > 0.0f ? (2.0f * dot) / power : 0.0f;
 }
 
+#if CONFIG_LTE_PHY_ANY_CELL
+static bool si_distributed; /* a grant for system information on distributed blocks, which are not read here */
+#endif
+
 static bool pdcch_try_dl(const float *soft, const uint8_t *map, uint16_t rnti,
 			 const struct pdcch_location *location, struct esp_sdr_rar_dl_grant *grant)
 {
 	uint8_t bits[dci_bits];
-	return pdcch_candidate(soft + location->cce * 72, location->aggregation, map, rnti, bits, false, NULL) &&
-	       decode_localized_1a(bits, common_dl_rnti(rnti), location->cce, grant);
+	if (!pdcch_candidate(soft + location->cce * 72, location->aggregation, map, rnti, bits, false, NULL)) return false;
+#if CONFIG_LTE_PHY_ANY_CELL
+	if (rnti == 0xffff && bits[0] == 1 && bits[1] == 1) si_distributed = true;
+#endif
+	return decode_localized_1a(bits, common_dl_rnti(rnti), location->cce, grant);
 }
 
 static int pdcch_find_dl(const float *soft, const struct pdcch_location *locations, unsigned count,
@@ -2123,12 +2144,13 @@ static int pdcch_dl_grant(const uint32_t *words, int n, int start, int subframe,
 	struct pdsch_fft_job job = {.words = words, .n = n, .start = start, .symbol = 2};
 	bool early_rar = common && rnti != 0xffff;
 	bool submitted = early_rar && submit_prefetch_fft(&job, common);
-	if (FOUR_PORTS) { /* ports 2 and 3 first: their CRS are in symbol 1 */
+	const bool channel = SI_GAIN(control) != 0.0f; /* it is there already */
+	if (FOUR_PORTS && !channel) { /* ports 2 and 3 first: their CRS are in symbol 1 */
 		demod_full_symbol(words, n, start, 1, fft, true);
 		control_channel_crs_at(float_grid(fft, false), subframe, 1, g_h2, g_h3, ref, buf);
 	}
 	demod_full_symbol(words, n, start, 0, fft, true);
-	control_channel_crs(fft, subframe, h0, h1, ref, buf);
+	if (!channel) control_channel_crs(fft, subframe, h0, h1, ref, buf);
 	if (*cfi == 0) {
 		float metric;
 		(void)pcfich_from_symbol(fft, h0, h1, subframe, cfi, &metric);
@@ -2179,6 +2201,156 @@ static int pdcch_dl_grant(const uint32_t *words, int n, int start, int subframe,
 	return ret;
 }
 
+#if CONFIG_LTE_PHY_ANY_CELL
+/* System information of a weak cell. The MIB gives the carrier offset of such a cell only to a kilohertz or so, and
+ * 300 Hz turn the last data symbols by a third of a turn: symbol 0's channel alone reads the DCI, never the block. So:
+ * the offset, the start and the channel from every CRS of the subframe, and SIB1's copies added up. */
+enum { si_seg = 5, si_nseg = NCRS / si_seg };
+
+static float si_power(const cplxf *hs, int nsym, float df)
+{
+	static const float at[6] = {0.0f, 4384.0f, 7680.0f, 12064.0f, 1104.0f, 8784.0f}; /* symbols 0, 4, 7, 11, 1, 8 */
+	cplxf turn[6];
+	for (int s = 0; s < nsym; s++) {
+		const float a = -2.0f * (float)M_PI * df * at[s] / 15.36e6f;
+		turn[s] = CMPLXF(cosf(a), sinf(a));
+	}
+	float power = 0.0f;
+	for (int first = 0; first < nsym; first += 4) { /* ports 0 and 1, then 2 and 3 */
+		for (int i = 0; i < 2 * si_nseg; i++) {
+			cplxf sum = 0;
+			for (int s = first; s < nsym && s < first + 4; s++) sum += hs[s * 2 * NCRS + i] * turn[s];
+			power += crealf(sum) * crealf(sum) + cimagf(sum) * cimagf(sum);
+		}
+	}
+	return power;
+}
+
+/* The pilots of symbol s (as in si_power()): out[0..99] the port 0 or 2, out[100..199] the port 1 or 3, by frequency. */
+static void si_pilots(const uint32_t *words, int n, int start, int sf, int s, cplxf *fft, cplxf *ref, float *buf, cplxf *out)
+{
+	static const uint8_t symbol[6] = {0, 4, 7, 11, 1, 8}, swapped = 0x2a; /* port 0's pilots 3 subcarriers up: 4, 11, 8 */
+	const int l = symbol[s], up = swapped >> s & 1;
+	int kp[NCRS];
+	demod_full_symbol(words, n, start, l, fft, true);
+	crs_ref(2 * sf + (l >= 7), l % 7, 0, ref, kp, buf);
+	for (int port = 0; port < 2; port++) {
+		const int shift = (PCI + 3 * (port ^ up)) % 6;
+		for (int i = 0; i < NCRS; i++) out[port * NCRS + i] = grid_at(fft, 6 * i + shift) * conjf(ref[i]);
+	}
+}
+
+/* Sets the carrier offset, *start, and control's channel (and ports 2 and 3's). */
+static DL_COLD int si_channel(const uint32_t *words, int n, int *start, int sf, struct dl_control_crs *control)
+{
+	const int nsym = FOUR_PORTS ? 6 : 4;
+	pusch_arena_reset();
+	cplxf *fft = pusch_arena_alloc(sizeof(cplxf) * NFFT);
+	cplxf *ref = pusch_arena_alloc(sizeof(cplxf) * NCRS);
+	float *buf = pusch_arena_alloc(sizeof(float) * (2 * MAXPRB + 2 * NCRS + 8));
+	cplxf *hs = pusch_arena_alloc(sizeof(cplxf) * 2 * NCRS * nsym);
+	if (!fft || !ref || !buf || !hs) return -ENOMEM;
+	float df = 0.0f;
+	for (int round = 0; round < 2; round++) {
+		cplxf slope = 0;
+		for (int s = 0; s < nsym; s++) {
+			cplxf *h = hs + s * 2 * NCRS;
+			si_pilots(words, n, *start, sf, s, fft, ref, buf, h);
+			for (int i = 0; i + 1 < 2 * NCRS; i++) if (i != NCRS - 1) slope += h[i] * conjf(h[i + 1]);
+		}
+		if (round == 0) { /* the start: the slope over the subcarriers; the CRS are 90 kHz apart */
+			const float late = cargf(slope) / (2.0f * (float)M_PI * 6.0f) * NFFT;
+			const int move = (int)lroundf(late);
+			for (int s = 0; s < nsym; s++) { /* undo it, then add up 5 pilots each */
+				cplxf *h = hs + s * 2 * NCRS;
+				for (int i = 0; i < 2 * si_nseg; i++) {
+					cplxf sum = 0;
+					for (int k = 0; k < si_seg; k++) {
+						const float a = 2.0f * (float)M_PI * 6.0f * (float)k * late / NFFT;
+						sum += h[i * si_seg + k] * CMPLXF(cosf(a), sinf(a));
+					}
+					h[i] = sum;
+				}
+			}
+			float best = -1.0f, center = 0.0f;
+			for (int step = 80; step >= 10; step /= 8) {
+				const int reach = step == 80 ? 20 : 8;
+				for (int i = -reach; i <= reach; i++) {
+					const float f = center + (float)(i * step), p = si_power(hs, nsym, f);
+					if (p > best) best = p, df = f;
+				}
+				center = df;
+			}
+			g_cfo_hz += df;
+			*start += move;
+		}
+	}
+	/* The channel does not turn any more: the mean over the symbols, at symbol 0's (1's) pilots. */
+	float power = 0.0f;
+	for (int port = 0; port < (FOUR_PORTS ? 4 : 2); port++) {
+		cplxf *out = port == 0 ? control->h0 : port == 1 ? control->h1 : port == 2 ? g_h2 : g_h3;
+		const int first = port < 2 ? 0 : 4, last = port < 2 ? 4 : 6, own = (PCI + 3 * (port & 1)) % 6;
+		const int below = own >= 3 ? 0 : -1; /* the other symbols' pilots, 3 subcarriers off: i + below, i + below + 1 */
+		cplxf *mean = fft; /* free again */
+		for (int i = 0; i < NCRS; i++) {
+			cplxf sum = 0;
+			for (int s = first; s < last; s++) {
+				const cplxf *h = hs + (s * 2 + (port & 1)) * NCRS;
+				if ((s - first) % 2 == 0) {
+					sum += h[i];
+				} else {
+					const int a = i + below < 0 ? 0 : i + below, b = i + below + 1 < NCRS ? i + below + 1 : NCRS - 1;
+					sum += 0.5f * (h[a] + h[b]);
+				}
+			}
+			mean[i] = sum / (float)(last - first);
+		}
+		for (int i = 0; i < NCRS; i++) {
+			const cplxf a = mean[i ? i - 1 : 0], b = mean[i + 1 < NCRS ? i + 1 : i];
+			out[i] = 0.25f * a + 0.5f * mean[i] + 0.25f * b;
+			power += crealf(out[i]) * crealf(out[i]) + cimagf(out[i]) * cimagf(out[i]);
+		}
+	}
+	/* As the normalized bits on average: the sums in sfbc_soft() are twice the channel, of two ports. */
+	control->gain = power > 0.0f ? 0.5f * (float)((FOUR_PORTS ? 4 : 2) * NCRS) / power : 1.0f;
+	return 0;
+}
+
+static struct {
+	int16_t *soft;
+	uint16_t ncb, copies;
+	bool on;
+} si_held;
+
+DL_COLD void esp_sdr_si_combine(bool on)
+{
+	free(si_held.soft);
+	si_held.soft = NULL;
+	si_held.copies = 0;
+	si_held.on = on;
+}
+
+/* wb: this copy's soft bits in the circular buffer, 10000 where it has none. Adds the copies before. */
+static DL_COLD void si_mix(int16_t *wb, int ncb, int K)
+{
+	enum { none = 10000, most = 3 * 1056 }; /* no room for a long block's */
+	(void)K;
+	if (si_held.soft && si_held.ncb != ncb) esp_sdr_si_combine(true); /* another block */
+	if (!si_held.soft && ncb <= most && (si_held.soft = malloc(sizeof(*wb) * (size_t)ncb)) != NULL) {
+		for (int i = 0; i < ncb; i++) si_held.soft[i] = none;
+		si_held.ncb = (uint16_t)ncb;
+	}
+	if (!si_held.soft) return;
+	for (int i = 0; i < ncb; i++) {
+		if (si_held.soft[i] == none) continue;
+		const int sum = si_held.soft[i] + (wb[i] == none ? 0 : wb[i]);
+		wb[i] = (int16_t)(sum > 4000 ? 4000 : sum < -4000 ? -4000 : sum);
+	}
+	memcpy(si_held.soft, wb, sizeof(*wb) * (size_t)ncb);
+	si_held.copies++;
+}
+#endif
+
 DL_COLD int esp_sdr_si_from_capture(const uint32_t *words, int n, int start, int sf,
 			   uint8_t *out, size_t capacity)
 {
@@ -2200,7 +2372,21 @@ DL_COLD int esp_sdr_si_from_capture(const uint32_t *words, int n, int start, int
 #endif
 	struct esp_sdr_rar_dl_grant grant;
 	int cfi = 0;
+#if CONFIG_LTE_PHY_ANY_CELL
+	const float cfo_was = g_cfo_hz;
+	si_distributed = false;
+	int ret = si_channel(words, n, &start, sf, &control);
+	if (ret) return ret;
+	control.combine = si_held.on;
+	ret = pdcch_dl_grant(words, n, start, sf, &cfi, rnti, &grant, &control);
+	for (int other = 1, seen = cfi; ret == 0 && other <= 3; other++) { /* a weak PCFICH */
+		if (other != seen) cfi = other, ret = pdcch_dl_grant(words, n, start, sf, &cfi, rnti, &grant, &control);
+	}
+	if (ret != 1) g_cfo_hz = cfo_was;
+	if (ret == 0 && si_distributed) return -ENOTSUP;
+#else
 	int ret = pdcch_dl_grant(words, n, start, sf, &cfi, rnti, &grant, &control);
+#endif
 	if (ret != 1 || !cfi) return ret < 0 ? ret : 0;
 	if ((size_t)(grant.K / 8) > capacity) return -ENOSPC;
 	uint32_t cinit = (uint32_t)rnti * 16384U + (uint32_t)sf * 512U + (uint32_t)PCI;
@@ -2208,6 +2394,9 @@ DL_COLD int esp_sdr_si_from_capture(const uint32_t *words, int n, int start, int
 	int crc = 0;
 	ret = pdsch_decode(words, n, start, sf, grant.rb_start, grant.nprb, grant.rv,
 			   cfi, cinit, grant.K, bits, out, &crc, &control);
+#if CONFIG_LTE_PHY_ANY_CELL
+	if (ret == 0 && !crc) return -EBADMSG;
+#endif
 	return ret < 0 ? ret : crc ? grant.K / 8 - ESP_SDR_RAR_CRC_BYTES : 0;
 }
 

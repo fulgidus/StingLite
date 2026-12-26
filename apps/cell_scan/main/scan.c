@@ -411,7 +411,8 @@ static void keep_sched(struct cell *c, const struct sib1_sched *s)
 static void read_sib1(struct cell *c, uint64_t frame_start, struct esp_sdr_rx_burst *b, struct sib1_sched *sched)
 {
 	const unsigned phase = (unsigned)(c->sfn % 2) * 10U + 5U;
-	for (int attempt = 0; attempt < 8 && !c->sib1 && !stop_asked(); attempt++) {
+	esp_sdr_si_combine(true); /* SIB1 only: the other messages have the same RNTI */
+	for (int attempt = 0; attempt < 16 && !c->sib1 && !stop_asked(); attempt++) {
 		int start;
 		if (capture_sf(next_sf(frame_start, 20, phase), b, &start, NULL) != 0) continue;
 		const int start_cp = start;
@@ -425,22 +426,19 @@ static void read_sib1(struct cell *c, uint64_t frame_start, struct esp_sdr_rx_bu
 		else esp_sdr_dl_set_cfo(cfo_was);
 		uint8_t payload[128];
 		int len = esp_sdr_si_from_capture(b->words, (int)b->count, start, 5, payload, sizeof(payload));
-		if (len <= 0 && crs_sf5 && start != start_cp) {
+		if (len == 0 && crs_sf5 && start != start_cp) {
 			esp_sdr_dl_set_cfo(cfo_was);
 			len = esp_sdr_si_from_capture(b->words, (int)b->count, start_cp, 5, payload, sizeof(payload));
 		}
 		const int parsed = len > 0 ? sib1_cell(payload, len, &c->si, sched) : -1;
 		c->sib1_tries++;
-		c->sib1_rc = (int16_t)len;
-		if (scan_diag) {
-			int cfi = 0;
-			float pcfich = 0;
-			(void)esp_sdr_pcfich(b->words, (int)b->count, start, 5, &cfi, &pcfich);
-			P("diag   SIB1 10 MHz try %d: %d (start %d, CFI %d, PCFICH %.2f, sf %d coh %.2f)\n",
-			  attempt, len, start, cfi, pcfich, sf, coh);
-		}
+		if (len || !c->sib1_rc) c->sib1_rc = (int16_t)(len ? len : -ENOMSG); /* how far it got (scan_sib1_why) */
+		if (scan_diag)
+			P("diag   SIB1 10 MHz try %d: %d (start %d, cfo %+.0f -> %+.0f Hz, sync sf %d start %d coh %.2f)\n", attempt, len, start,
+			  cfo_was, esp_sdr_dl_get_cfo(), sf, fst, coh);
 		c->sib1 = parsed == 0;
 	}
+	esp_sdr_si_combine(false);
 }
 
 static void read_other_sibs(struct cell *c, const struct sib1_sched *sched, uint64_t frame_start,
@@ -833,8 +831,8 @@ static void take(struct cell *f, int32_t khz)
 		if (!cell_near(khz)) {
 			scan_stats.weak++;
 			hint_add(khz);
-			P("scan: PCI %d perhaps at %ld.%ld MHz, too weak for its MIB\n", f->pci, (long)(khz / 1000),
-			  (long)(khz % 1000 / 100));
+			P("scan: PCI %d perhaps at %ld.%ld MHz, too weak for its MIB (SNR %.1f dB, PSS %.2f)\n", f->pci, (long)(khz / 1000),
+			  (long)(khz % 1000 / 100), f->snr_db, g_real);
 		}
 		return;
 	}

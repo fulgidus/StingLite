@@ -143,6 +143,7 @@ surface and the keys drive it; the USB console stays as it is.
   searched, not tunable, not heard, listened to again, weak signals not confirmed, signals
   without a cell number, images of strong cells): **it tells where you were**, so do not share it. The
   columns `sib1`, `sib1_tries` and `sib1_rc` say if SIB1 was read, in how many captures, and why not.
+  A cell too weak to be confirmed is not in `full.csv`; its line in `serial.txt` ends with its SNR.
 - **15 and 20 MHz cells without PSRAM:** the decoder works in memory the scan and the capture already own, so it needs
   no free heap. Tried on this board with a 20 MHz cell of 4 ports (SIB1, SIB3, SIB5-7). A cell that is not read shows "not read", never "clean".
 - **Battery icon:** three cells at the top right, and a bolt when the board has power from outside. The board

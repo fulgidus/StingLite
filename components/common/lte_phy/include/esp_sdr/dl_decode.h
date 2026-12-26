@@ -187,9 +187,12 @@ struct esp_sdr_sib2_rach {
 };
 int esp_sdr_sib2_parse(const uint8_t *si, size_t size, struct esp_sdr_sib2_rach *rach);
 bool esp_sdr_prach_format0_opportunity(unsigned index, unsigned sfn, unsigned subframe);
-/* Read a CRC-checked localized format 1A SI-RNTI transmission. */
+/* Read a CRC-checked localized format 1A SI-RNTI transmission: its bytes, 0 without a grant. Any-cell builds: -EBADMSG for
+ * a grant whose block did not decode, -ENOTSUP for one on distributed blocks; start and carrier offset only need to be near (+-40 samples, 1.5 kHz). */
 int esp_sdr_si_from_capture(const uint32_t *words, int n, int start, int sf,
 			   uint8_t *out, size_t capacity);
+/* Any-cell builds: add up the copies of SIB1 (one message, its redundancy versions) until off. Each call forgets them. */
+void esp_sdr_si_combine(bool on);
 void esp_sdr_dl_set_pci(int pci);
 int esp_sdr_dl_get_pci(void);	/* -1: not known */
 /* The number of the cell on this carrier (any capture of a subframe with its CRS in both slots), set for the decoders: 0,
