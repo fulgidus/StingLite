@@ -1,0 +1,259 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* The Cardputer screen state machine and key routing. Pure C, host-testable:
+ * left/right cycle the pages, up/down move the cells selection (0..ncells-1), enter acts on
+ * the page (overview: scan, cells: open details, details: back to cells), esc returns to the
+ * overview (or closes the help overlay), ? / h toggle help, and the letters are quick actions.
+ * All of it also works while a scan or a lock runs (while_running). */
+#include "ui_state.h"
+
+#include <stddef.h>
+#include <string.h>
+
+/* The page ring. The plan's walk says left from the overview lands on Details (the last page
+ * before the overview in the ring) and right lands on Cells, so the ring is
+ * Overview -> Cells -> Capture -> Meter -> Settings -> Diag -> Serial -> Details -> Overview. */
+static const enum ui_page pagering[UI_PAGE_COUNT] = {
+	UI_PAGE_OVERVIEW,
+	UI_PAGE_CELLS,
+	UI_PAGE_CAPTURE,
+	UI_PAGE_METER,
+	UI_PAGE_SETTINGS,
+	UI_PAGE_DIAG,
+	UI_PAGE_SERIAL,
+	UI_PAGE_DETAILS,
+};
+
+static int ring_pos(enum ui_page p)
+{
+	int i;
+
+	for (i = 0; i < (int)UI_PAGE_COUNT; i++)
+		if (pagering[i] == p)
+			return i;
+	return 0;
+}
+
+static enum ui_page page_next(enum ui_page p, int step)
+{
+	int pos = ring_pos(p) + step;
+
+	pos %= (int)UI_PAGE_COUNT;
+	if (pos < 0)
+		pos += (int)UI_PAGE_COUNT;
+	return pagering[pos];
+}
+
+static int clamp_sel(int sel, int ncells)
+{
+	if (ncells <= 0)
+		return 0;
+	if (sel < 0)
+		return 0;
+	if (sel > ncells - 1)
+		return ncells - 1;
+	return sel;
+}
+
+enum ui_action ui_action_of(char ch)
+{
+	switch (ch) {
+	case 's':
+	case 'S':
+		return UI_ACT_SCAN;
+	case 'n':
+	case 'N':
+		return UI_ACT_NEW;
+	case 'l':
+	case 'L':
+		return UI_ACT_LOCK;
+	case 'x':
+	case 'X':
+		return UI_ACT_XTAL;
+	case 'd':
+	case 'D':
+		return UI_ACT_DIAG;
+	case 'r':
+	case 'R':
+		return UI_ACT_RESET;
+	case '?':
+	case 'h':
+	case 'H':
+		return UI_ACT_HELP;
+	default:
+		return UI_ACT_NONE;
+	}
+}
+
+/* What an action becomes while the radio is busy. enter: it came from Enter, not from its own letter. */
+static enum ui_action while_running(struct ui_state *s, enum ui_action act, enum ui_run run, bool enter)
+{
+	switch (act) {
+	case UI_ACT_SCAN:	/* Enter on the overview is too easy to hit while paging */
+		return enter ? UI_ACT_NONE : UI_ACT_STOP;
+	case UI_ACT_LOCK:
+		return run == UI_RUN_LOCK ? UI_ACT_STOP : UI_ACT_NONE;
+	case UI_ACT_NEW:
+		return UI_ACT_NONE;
+	case UI_ACT_XTAL:
+		s->page = UI_PAGE_DIAG;
+		return UI_ACT_NONE;
+	default:
+		return act;
+	}
+}
+
+/* A key while the folder's name is typed: letters, digits and -, which every FAT card takes. */
+static enum ui_action edit_key(struct ui_state *s, struct ui_event e)
+{
+	const size_t n = strlen(s->text);
+
+	if (e.key == UI_KEY_ESC) {
+		s->edit = false;
+	} else if (e.key == UI_KEY_ENTER && n > 0) {
+		s->edit = false;
+		return UI_ACT_SETTING;
+	} else if (e.key == UI_KEY_ASCII && e.ch == '\b') {
+		if (n > 0) s->text[n - 1] = '\0';
+	} else if (e.key == UI_KEY_ASCII && n < UI_FOLDER_MAX &&
+		   ((e.ch >= 'a' && e.ch <= 'z') || (e.ch >= 'A' && e.ch <= 'Z') || (e.ch >= '0' && e.ch <= '9') || e.ch == '-')) {
+		s->text[n] = e.ch;
+		s->text[n + 1] = '\0';
+	}
+	return UI_ACT_NONE;
+}
+
+enum ui_action ui_state_key(struct ui_state *s, struct ui_event e, const struct ui_model *m)
+{
+	int ncells = m ? m->ncells : 0;
+	enum ui_action act = UI_ACT_NONE;
+
+	if (!s)
+		return UI_ACT_NONE;
+	if (s->page < 0 || s->page >= UI_PAGE_COUNT)
+		s->page = UI_PAGE_OVERVIEW;
+	s->sel = clamp_sel(s->sel, ncells);
+
+	if (e.key == UI_KEY_BUTTON) {
+		s->edit = false;
+		e = (struct ui_event){UI_KEY_ASCII, 's'};
+	}
+	if (s->edit) return edit_key(s, e);
+
+	if (s->help) {		/* any key only closes the legend */
+		s->help = false;
+		return UI_ACT_NONE;
+	}
+
+	switch (e.key) {
+	case UI_KEY_LEFT:
+		s->page = page_next(s->page, -1);
+		break;
+	case UI_KEY_RIGHT:
+		s->page = page_next(s->page, 1);
+		break;
+	case UI_KEY_UP:
+		if (s->page == UI_PAGE_CELLS)
+			s->sel = clamp_sel(s->sel - 1, ncells);
+		else if (s->page == UI_PAGE_SETTINGS)
+			s->set = clamp_sel(s->set - 1, UI_SET_COUNT);
+		break;
+	case UI_KEY_DOWN:
+		if (s->page == UI_PAGE_CELLS)
+			s->sel = clamp_sel(s->sel + 1, ncells);
+		else if (s->page == UI_PAGE_SETTINGS)
+			s->set = clamp_sel(s->set + 1, UI_SET_COUNT);
+		break;
+	case UI_KEY_ENTER:
+		if (s->page == UI_PAGE_SETTINGS && s->set == UI_SET_FOLDER) {
+			s->edit = true;
+			s->text[0] = '\0';
+		} else if (s->page == UI_PAGE_SETTINGS)
+			act = UI_ACT_SETTING;
+		else if (s->page == UI_PAGE_OVERVIEW)
+			act = UI_ACT_SCAN;
+		else if (s->page == UI_PAGE_CELLS)
+			s->page = UI_PAGE_DETAILS;
+		else if (s->page == UI_PAGE_DETAILS)
+			s->page = UI_PAGE_CELLS;
+		else if (s->page == UI_PAGE_METER)
+			act = UI_ACT_LOCK;
+		break;
+	case UI_KEY_ESC:
+		s->page = UI_PAGE_OVERVIEW;
+		break;
+	case UI_KEY_ASCII:
+		if (e.ch == '?' || e.ch == 'h' || e.ch == 'H') {
+			s->help = true;
+			act = UI_ACT_HELP;
+		} else {
+			act = ui_action_of(e.ch);
+		}
+		break;
+	case UI_KEY_NONE:
+	default:
+		break;
+	}
+	return m && m->run != UI_RUN_IDLE ? while_running(s, act, m->run, e.key == UI_KEY_ENTER) : act;
+}
+
+const char *ui_state_title(const struct ui_state *s)
+{
+	if (!s)
+		return "Overview";
+	switch (s->page) {
+	case UI_PAGE_OVERVIEW:
+		return "Overview";
+	case UI_PAGE_CELLS:
+		return "Cells";
+	case UI_PAGE_DETAILS:
+		return "Details";
+	case UI_PAGE_CAPTURE:
+		return "Capture";
+	case UI_PAGE_METER:
+		return "Meter";
+	case UI_PAGE_SETTINGS:
+		return "Settings";
+	case UI_PAGE_DIAG:
+		return "Diag";
+	case UI_PAGE_SERIAL:
+		return "Serial";
+	default:
+		return "Overview";
+	}
+}
+
+const char *ui_state_hint(const struct ui_state *s, const struct ui_model *m)
+{
+	const enum ui_run run = m ? m->run : UI_RUN_IDLE;
+
+	if (s && s->help)
+		return "any key closes";
+	switch (s ? s->page : UI_PAGE_OVERVIEW) {
+	case UI_PAGE_OVERVIEW:
+		if (run != UI_RUN_IDLE)
+			return "G0 stop  < > pages  ? help";
+		if (m && m->paused)
+			return "G0 resume  n new  < > pages  ? help";
+		return "G0 scan  < > pages  ? help";
+	case UI_PAGE_CELLS:
+		return "^ v select  enter open  < > pages";
+	case UI_PAGE_DETAILS:
+		return "enter list  esc overview  < > pages";
+	case UI_PAGE_CAPTURE:
+		return "< > pages  esc overview  ? help";
+	case UI_PAGE_METER:
+		if (run == UI_RUN_LOCK)
+			return "enter stop  < > pages  ? help";
+		if (run == UI_RUN_SCAN)
+			return "G0 stop scan  < > pages  ? help";
+		return "enter follow strongest  < > pages";
+	case UI_PAGE_SETTINGS:
+		return s->edit ? "type a name  enter save  esc cancel" : "^ v select  enter change  < > pages";
+	case UI_PAGE_SERIAL:
+		return "< > pages  esc overview  ? help";
+	case UI_PAGE_DIAG:
+		return "r restart  < > pages  ? help";
+	default:
+		return "< > pages  ? help";
+	}
+}

@@ -40,6 +40,15 @@ int main(void)
 		printf("%-38s %s (%s)\n", v->what, ok ? "ok  " : "FAIL", scan_downgrade_name(got));
 		if (!ok) fail++;
 	}
+	static const struct { unsigned earfcn; int32_t khz; } f[] = { /* 36.101 5.7.3: the first and last of a band */
+		{300, 2140000}, {600, 1930000}, {1575, 1842500}, {2749, 0}, {2750, 2620000}, {3350, 2680000}, {3449, 2689900},
+		{3450, 0}, {6300, 0}, {8040, 1930000}, {9770, 2350000}, {65535, 0},
+	};
+	for (size_t i = 0; i < sizeof(f) / sizeof(f[0]); i++) {
+		const bool ok = scan_khz_of_earfcn(f[i].earfcn) == f[i].khz;
+		printf("EARFCN %-31u %s\n", f[i].earfcn, ok ? "ok" : "FAIL");
+		fail += !ok;
+	}
 	if (fail) printf("%d FAILED\n", fail);
 	else printf("all %zu verdicts ok\n", sizeof(vecs) / sizeof(vecs[0]));
 	return fail ? 1 : 0;

@@ -6,7 +6,7 @@ LTE_PHY := ../components/common/lte_phy/system_info.c
 SCAN_VERDICT := ../apps/cell_scan/main/scan_verdict.c
 SIB1_APP := ../apps/cell_scan/main/sib1.c
 
-TESTS := sib_golden sib1_golden sib1_app_golden scan_verdict_test sib1_incomplete_test sib1_anomaly_test si_schedule_test priority_hint_test identity_check_test verdict_led_test mib_combine_test rnti_chase_test foreign_dl_test imsi_request_test sib1_wide_test sib1_tdd_test mib_accept_test si_reader_test
+TESTS := sib_golden sib1_golden sib1_app_golden scan_verdict_test sib1_incomplete_test sib1_anomaly_test si_schedule_test priority_hint_test identity_check_test verdict_led_test mib_combine_test rnti_chase_test foreign_dl_test imsi_request_test sib1_wide_test sib1_tdd_test mib_accept_test si_reader_test ui_layout_test ui_state_test kbd_decode_test scan_log_test sound_tones_test serial_tail_test known_test busy_line_test
 
 all: $(TESTS)
 
@@ -64,6 +64,30 @@ sib1_tdd_test: sib1_tdd_test.c $(SIB1_APP)
 mib_accept_test: mib_accept_test.c $(SCAN_VERDICT)
 	$(CC) $(CFLAGS) $(INC) -I ../apps/cell_scan/main $^ -o $@
 
+ui_layout_test: ui_layout_test.c ../components/cardputer_ui/ui_layout.c
+	$(CC) $(CFLAGS) -I ../components/cardputer_ui $^ -o $@
+
+ui_state_test: ui_state_test.c ../components/cardputer_ui/ui_state.c
+	$(CC) $(CFLAGS) -I ../components/cardputer_ui $^ -o $@
+
+busy_line_test: busy_line_test.c ../apps/cell_scan/main/busy_line.c
+	$(CC) $(CFLAGS) -I ../apps/cell_scan/main $^ -o $@
+
+known_test: known_test.c ../apps/cell_scan/main/known.c ../apps/cell_scan/main/wall_clock.c
+	$(CC) $(CFLAGS) -I ../apps/cell_scan/main $^ -o $@
+
+kbd_decode_test: kbd_decode_test.c ../components/cardputer_ui/kbd_decode.c
+	$(CC) $(CFLAGS) -I ../components/cardputer_ui $^ -o $@
+
+scan_log_test: scan_log_test.c ../apps/cell_scan/main/scan_log.c $(SCAN_VERDICT) ../apps/cell_scan/main/wall_clock.c
+	$(CC) $(CFLAGS) $(INC) -I ../apps/cell_scan/main $^ -o $@
+
+serial_tail_test: serial_tail_test.c ../components/cardputer_ui/serial_tail.c
+	$(CC) $(CFLAGS) -I ../components/cardputer_ui $^ -o $@
+
+sound_tones_test: sound_tones_test.c ../components/cardputer_ui/sound_tones.c
+	$(CC) $(CFLAGS) $(INC) -I ../components/cardputer_ui $^ -o $@ -lm
+
 test: $(TESTS)
 	./sib1_golden
 	./sib_golden
@@ -83,6 +107,14 @@ test: $(TESTS)
 	./sib1_tdd_test
 	./mib_accept_test
 	./si_reader_test
+	./ui_layout_test
+	./ui_state_test
+	./kbd_decode_test
+	./known_test
+	./busy_line_test
+	./scan_log_test
+	./sound_tones_test
+	./serial_tail_test
 
 clean:
 	rm -f $(TESTS)

@@ -99,6 +99,56 @@ void sss_detect(const float *x, int n, const struct pss_cand *pss, struct sss_hi
 	}
 }
 
+void sss_sum_add(const float *x, int n, const struct pss_cand *pss, bool odd, float *sum)
+{
+	float h[62][2], y[62][2], z[62][2], energy = 0;
+
+	if (!tones(x, n, (float)pss->pos, pss->cfo_hz, h) || !tones(x, n, (float)pss->pos - sss_lead[CS_FDD_NORMAL], pss->cfo_hz, y)) return;
+	for (int k = 0; k < 62; k++) { /* Z = Y conj(Y_pss conj(d)) */
+		float dr, di;
+		cs_pss_value(pss->nid2, k, &dr, &di);
+		const float hr = h[k][0] * dr + h[k][1] * di, hi = h[k][1] * dr - h[k][0] * di;
+		z[k][0] = y[k][0] * hr + y[k][1] * hi;
+		z[k][1] = y[k][1] * hr - y[k][0] * hi;
+		energy += z[k][0] * z[k][0] + z[k][1] * z[k][1];
+	}
+	if (energy <= 0) return;
+	for (int nid1 = 0; nid1 < 168; nid1++) {
+		for (int half = 0; half < 2; half++) {
+			int8_t d[62];
+			cs_sss_values(nid1, pss->nid2, half, d);
+			float re = 0, im = 0;
+			for (int k = 0; k < 62; k++) re += d[k] * z[k][0], im += d[k] * z[k][1];
+			sum[2 * nid1 + (half ^ (int)odd)] += (re * re + im * im) / (62.0f * energy);
+		}
+	}
+}
+
+void sss_sum_best(const float *sum, int hits, struct sss_hit *hit)
+{
+	memset(hit, 0, sizeof(*hit));
+	if (hits <= 0) return;
+	for (int i = 0; i < CS_SSS_SUM; i++) {
+		const float v = sum[i] / (float)hits;
+		if (v > hit->metric) {
+			hit->second = hit->metric;
+			hit->metric = v;
+			hit->nid1 = i / 2;
+			hit->sf = 5 * (i % 2);
+		} else if (v > hit->second) {
+			hit->second = v;
+		}
+	}
+	hit->layout = CS_FDD_NORMAL;
+}
+
+bool sss_sum_ok(const struct sss_hit *hit, int hits)
+{
+	/* The sum of a wrong number over `hits` noisy ones: mean 1/62 each, spread the root of hits. */
+	const float h = (float)hits;
+	return hits >= 2 && hit->metric * h * 62.0f >= h + 4.5f * sqrtf(h) + 6.0f && hit->metric >= 1.25f * hit->second;
+}
+
 int cs_identify(const float *x0, int n0, const float *x1, int n1, const struct pss_cand *cands,
 		struct cs_ident *out)
 {

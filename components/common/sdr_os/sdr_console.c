@@ -26,7 +26,10 @@ static ALWAYS_INLINE int con_hw_getc(void)
 	return c;
 }
 #else
+#include "esp_private/periph_ctrl.h"
 #include "hal/usb_serial_jtag_ll.h"
+#include "soc/rtc_cntl_struct.h"
+#define CON_USB 1
 static ALWAYS_INLINE bool con_hw_writable(void) { return usb_serial_jtag_ll_txfifo_writable(); }
 static ALWAYS_INLINE void con_hw_write(uint8_t c) { usb_serial_jtag_ll_write_txfifo(&c, 1); }
 static ALWAYS_INLINE void con_hw_flush(void) { usb_serial_jtag_ll_txfifo_flush(); }
@@ -37,6 +40,19 @@ static ALWAYS_INLINE int con_hw_getc(void)
 	return usb_serial_jtag_ll_read_rxfifo(&c, 1) == 1U ? c : -1;
 }
 #endif
+
+void sdr_console_claim(void)
+{
+#if CON_USB
+	if (!RTCCNTL.usb_conf.sw_hw_usb_phy_sel || !RTCCNTL.usb_conf.sw_usb_phy_sel) return;
+	PERIPH_RCC_ATOMIC() {
+		usb_serial_jtag_ll_enable_bus_clock(true);
+		usb_serial_jtag_ll_reset_register();
+	}
+	usb_serial_jtag_ll_phy_enable_external(false);
+	usb_serial_jtag_ll_phy_enable_pad(true);
+#endif
+}
 
 #define CON_PACKET  64U     /* USB full-speed bulk packet = the FIFO size */
 #define CON_GONE_US 500000U /* FIFO full this long: the host is gone */
@@ -105,6 +121,10 @@ static ALWAYS_INLINE void con_put(uint8_t c)
 	}
 }
 
+static void (*con_tap)(const char *buf, size_t len);
+
+void sdr_console_set_tap(void (*fn)(const char *buf, size_t len)) { con_tap = fn; }
+
 IRAM_ATTR int sdr_console_write(const char *buf, size_t len)
 {
 	bool locked = con_lock();
@@ -121,6 +141,7 @@ IRAM_ATTR int sdr_console_write(const char *buf, size_t len)
 	const bool dropped = con_dropped;
 	con_dropped = false;
 	con_unlock(locked);
+	if (locked && con_tap) con_tap(buf, len);
 	return dropped ? -1 : 0;
 }
 
@@ -178,4 +199,18 @@ int sdr_console_printf(const char *fmt, ...)
 int sdr_console_getc(void)
 {
 	return con_hw_getc();
+}
+
+/* The shell's input source (sdr_os.h): a hook when set (the Cardputer ADV keyboard), NULL otherwise. */
+static int (*getc_hook)(void);
+
+void sdr_console_set_getc(int (*fn)(void))
+{
+	getc_hook = fn;
+}
+
+int sdr_console_input_getc(void)
+{
+	if (getc_hook != NULL) return getc_hook();
+	return sdr_console_getc();
 }

@@ -43,7 +43,8 @@ int lte20_cell_set(int pci, int ports, int phich_res, bool phich_ext, int nprb)
 
 	if (ret != 0) return ret;
 	if (l20_regs.pdcch[0] == NULL) {
-		uint16_t *const r = l20_alloc((regs1 + regs2 + regs3) * sizeof(*r));
+		_Static_assert((regs1 + regs2 + regs3) * sizeof(uint16_t) == L20_REGS_BYTES, "REG lists");
+		uint16_t *const lent = l20_lent_regs(), *const r = lent != NULL ? lent : l20_alloc(L20_REGS_BYTES);
 
 		if (r == NULL) return -ENOMEM;
 		l20_regs.pdcch[0] = r, l20_regs.pdcch[1] = r + regs1, l20_regs.pdcch[2] = r + regs1 + regs2;

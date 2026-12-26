@@ -218,7 +218,7 @@ JSON {"mhz":2140.0,"band":1,"pci":37,"duplex":"FDD","cp":"normal","signal_db":-4
 crystal: 9617 ppb (cell at 1862.5 MHz, PCI 214), stored
 
 lte> lock 2140.0
-lock: 2140.0 MHz, a line about every second; any key stops
+lock: 2140.0 MHz, a line about every second until `stop`
 lock: PCI  37 signal  -47.9 dB (relative) SNR   9.4 dB [#########...........] offset    +12 Hz
 lock: PCI  37 signal  -46.2 dB (relative) SNR  11.0 dB [###########.........] offset    -35 Hz
 ```
@@ -427,7 +427,9 @@ SI`, `"sib1_barred_si":true`). The SI schedule is checked as well: a window that
 (` | si window overlaps`, `"si_window_overlap":true`) and a SIB announced in SIB1 but never decoded during
 the SI window sweep (` | announced SIB unseen`, `"si_unseen":true`). Two soft priority hints complete
 the picture: a legacy (SIB6/7) priority of 0 (` | legacy prio 0`, `"legacy_prio_zero":true`) and an LTE
-priority of 0 while a legacy one is present > 0 (` | lte prio 0 with legacy`, `"lte_prio_zero":true`).
+priority of 0 while a legacy one is present > 0 (` | lte prio 0 with legacy`, `"lte_prio_zero":true`). Several
+PLMNs alone (operators sharing a network) are shown but do not make the verdict a hint, and neither does an unseen SIB
+on a cell heard below 10 dB SNR.
 The cell identity is checked too: SIB1's `freqBandIndicator` against the band of the tuned frequency
 (` | band mismatch (SIB1 N)`, `"band_mismatch":true`) and a PCI outside 0..503 (` | pci out of range`,
 `"pci_out_of_range":true`). When SIB2 decodes, the cell's RA-RNTIs follow from its `prach-ConfigIndex`
@@ -487,7 +489,9 @@ NoModem has no token or coin. Any crypto using its name isn't mine.
   read on the chip. The 20 MHz console looks for its frequency too.
   The random access follows the cell's settings (preamble made on the chip; PRACH configurations 0-15).
 - **Boards:** tested on our ESP32-S3-WROOM-1U board. Any ESP32-S3 with 4 MB flash or more should work (same chip
-  and radio); modules with octal flash may need another flash mode in `menuconfig`.
+  and radio); modules with octal flash may need another flash mode in `menuconfig`. **M5Stack Cardputer ADV**
+  (240x135 screen, TCA8418 keyboard, battery icon: build with `scripts/make_cardputer_bin.sh`; untested on
+  hardware until a run is reported).
 - **Crystal correction per board:** run the scanner once (it stores the value), or set `LTE_BOARD_XTAL_PPB`.
 - **The scanner** received cells in bands 1, 3 and 7 so far. The radio also tunes to 1840-1880, 1930-2020,
   2110-2200, 2350-2360 and 2620-2690 MHz (all or part of bands 2, 4, 23, 25, 30, 66, 70): untested. It names TDD

@@ -40,6 +40,8 @@ extern int l20_nprb;
 int lte20_refine(const struct esp_sdr_rx_span *span, int nominal, int radius, bool *locked,
 		 float *cfo_hz);
 /* The same by the cyclic prefixes of symbols 0 and 1, for a capture of two symbols (LTE20_CTRL2_SAMPLES). */
+/* The same for the first capture of a cell: over the whole subframe when the capture holds it, without the DC. */
+int lte20_refine_wide(const struct esp_sdr_rx_span *span, int nominal, int radius, bool *locked, float *cfo_hz);
 int lte20_refine_short(const struct esp_sdr_rx_span *span, int nominal, int radius, bool *locked,
 		       float *cfo_hz);
 
@@ -63,6 +65,11 @@ struct l20_mem {
 /* Work memory of the any-cell builds (the scanner, short of internal RAM): PSRAM when the board has it, else
  * internal; other builds internal only. 16-byte aligned; free with free(). */
 void *l20_alloc(size_t n);
+#if CONFIG_LTE_PHY_ANY_CELL
+/* The PDCCH's REG lists (L20_REGS_BYTES) in the caller's memory (lte20_lend), or NULL. */
+uint16_t *l20_lent_regs(void);
+#endif
+#define L20_REGS_BYTES ((200 + 500 + 800) * sizeof(uint16_t))
 #define L20_PDCCH_BITS (87 * 72) /* 87 CCEs: CFI 3 at Ng 1/6 */
 extern struct l20_mem l20;
 /* The cell's REG tables (lte_regs_make), made by lte20_rx_sync() or lte20_cell_set() from the PCI and the MIB. */

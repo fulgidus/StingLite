@@ -18,6 +18,18 @@ int scan_band_of_khz(int32_t khz)
 	return 0;
 }
 
+int32_t scan_khz_of_earfcn(unsigned earfcn)
+{
+	static const struct { uint16_t first, last; int32_t khz; } bands[] = { /* 1, 2, 3, 4, 7, 23, 25, 30 */
+		{0, 599, 2110000}, {600, 1199, 1930000}, {1200, 1949, 1805000}, {1950, 2399, 2110000},
+		{2750, 3449, 2620000}, {7500, 7699, 2180000}, {8040, 8689, 1930000}, {9770, 9869, 2350000},
+	};
+	for (size_t i = 0; i < sizeof(bands) / sizeof(bands[0]); i++)
+		if (earfcn >= bands[i].first && earfcn <= bands[i].last)
+			return bands[i].khz + 100 * (int32_t)(earfcn - bands[i].first);
+	return 0;
+}
+
 enum scan_downgrade scan_downgrade_verdict(bool lte_prio_set, unsigned lte_prio,
 					   bool legacy_prio_set, unsigned legacy_prio)
 {
@@ -68,6 +80,11 @@ uint64_t scan_si_unseen(uint64_t announced_mask, uint64_t seen_mask)
 	return announced_mask & ours & ~seen_mask;
 }
 
+bool scan_si_unseen_counts(uint64_t announced_mask, uint64_t seen_mask, float snr_db)
+{
+	return snr_db >= 10.0f && scan_si_unseen(announced_mask, seen_mask) != 0;
+}
+
 unsigned scan_priority_hints(bool lte_prio_set, unsigned lte_prio,
 			     bool legacy_prio_set, unsigned legacy_prio)
 {
@@ -89,7 +106,7 @@ unsigned scan_cell_identity_anomalies(int32_t khz, unsigned sib1_band, int pci)
 bool scan_cell_flagged(bool sib1_incomplete, unsigned sib1_anom, unsigned si_anom, bool si_unseen,
 		       unsigned prio_hints, unsigned id_anom)
 {
-	return sib1_incomplete || sib1_anom || si_anom || si_unseen || prio_hints || id_anom;
+	return sib1_incomplete || (sib1_anom & ~(unsigned)SCAN_SIB1_ANOM_MULTI_PLMN) || si_anom || si_unseen || prio_hints || id_anom;
 }
 
 static bool mib_vote_valid(const struct scan_mib_vote *v)

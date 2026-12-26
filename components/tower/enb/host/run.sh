@@ -4,6 +4,7 @@
 #   run.sh            all of them, a line each; exit nonzero on any failure
 #   run.sh name...    only these (the names below: dl, msg4, ...), with their output
 # Every source is compiled once per kind of build into a library, build/<kind>; a test is linked with what it needs of it:
+#   any   the scanner's decoder, x86-64
 #   o2    as the firmware, x86-64          m32   32-bit: the decoder's memory and arena as on the S3
 #   asan  ASan and UBSan                   pie   32-bit with both: the S3's PIE kernels run in the interpreter pie/host/pie_emu.c
 set -eu
@@ -29,6 +30,7 @@ for f in cell_regs dft_pruned vecstub sequence crc cbsegm tc_interl_lte rm_turbo
 kind() {   # the flags of a kind of build. The x86-64 turbo decoder's struct is 9 KB larger than the S3's: a larger arena
 	case $1 in
 	o2) echo "-DPUSCH_ARENA_BYTES=36864" ;;
+	any) echo "-DPUSCH_ARENA_BYTES=36864 -DCONFIG_LTE_PHY_ANY_CELL=1" ;;
 	asan) echo "-DPUSCH_ARENA_BYTES=36864 -fsanitize=address,undefined -fno-sanitize-recover=all" ;;
 	m32) echo "-m32 -msse2 -mfpmath=sse" ;;
 	pie) echo "-DPUSCH_ARENA_BYTES=36864 -m32 -fsanitize=address,undefined -fno-sanitize-recover=all -fno-sanitize=shift-base" ;;
@@ -65,6 +67,7 @@ t() {   # name, kind, the program's arguments, then its source and any other cc 
 }
 
 t dl m32 "" "$here/dl_test.c"
+t si_offset any "" "$here/si_offset_test.c"
 t sib2 o2 "" "$enb/enb_sib2_test.c"
 t tpc asan "" "$m4/host/tpc_test.c"
 t stream o2 "" -I"$enb/proto_stream/host" "$enb/proto_stream/host/host_stream_test.c"

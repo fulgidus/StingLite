@@ -59,6 +59,15 @@ unsigned lte20_ul_mhz(unsigned band, unsigned dl_mhz);
  * other builds make theirs in lte20_rx_sync(). 0, -EINVAL, -ENOTSUP, -ENOMEM. */
 int lte20_cell_set(int pci, int ports, int phich_res, bool phich_ext, int nprb);
 
+/* Without PSRAM the decoder's 60 KB do not fit in the free heap. The caller lends three pieces it does not use between
+ * lte20_cell_set() and the last read of a cell, aligned to 16 bytes, and takes them back after it: lte20_give_back()
+ * drops what was made there (a second call does nothing). With PSRAM they are not needed. */
+#define LTE20_LEND_A 24576U
+#define LTE20_LEND_B 24576U
+#define LTE20_LEND_C 16384U
+void lte20_lend(void *a, void *b, void *c);
+void lte20_give_back(void);
+
 /* One-time tables (FFT twiddles, bin map) and the work buffers: about 31 KB of heap. 0 or -ENOMEM. */
 int lte20_init(void);
 
@@ -121,6 +130,9 @@ int lte20_pdsch(const struct esp_sdr_rx_span *span, int start, unsigned sf,
 		uint8_t *out, size_t cap);
 
 /* HARQ: a failed C-RNTI block is kept (int8, <= 4 KB heap) and its next copy within 40 ms added. */
+/* The same for SI-RNTI blocks up to 1 s apart: on only while every one read is the same message (SIB1); each call
+ * starts from nothing. */
+void lte20_combine_si(bool on);
 
 /* Cell timing: sf_abs 0 = subframe 0 of frame sfn0; SFN = (sfn0 + sf_abs / 10) % 1024. Steered by every locked
  * capture. */

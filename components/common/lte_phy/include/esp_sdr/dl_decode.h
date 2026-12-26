@@ -165,13 +165,16 @@ int esp_sdr_sib7_parse(const uint8_t *si, size_t size, struct esp_sdr_sib_priori
 /* The priorities carried by one SystemInformation message (sib-TypeAndInfo list): every entry is walked
  * (a real cell bundles SIB2 + SIB3 in the same message, SIB5 in a later window of its own period). The
  * highest LTE priority (SIB3 serving, SIB5 neighbour) and the highest legacy one (SIB6 UTRA, SIB7 GERAN)
- * are reported; seen_mask has one bit per SIB number 2..11 that was decoded. Returns 0, -ENOMSG when the
+ * are reported; seen_mask has one bit per SIB number 2..16 that was decoded. Returns 0, -ENOMSG when the
  * payload is not SystemInformation-r8, or -ENOTSUP when an entry cannot be walked (unknown SIB or an
  * extension): the caller keeps what was collected before it (out is still filled). */
 struct esp_sdr_si_priority {
 	bool lte_set, legacy_set;
 	unsigned lte, legacy;
 	uint64_t seen_mask;
+	unsigned n_carriers;		/* SIB5's neighbour frequencies (dl-CarrierFreq, EARFCN) */
+	uint16_t carrier[8];
+	int64_t utc_s;			/* SIB16's time, Unix seconds; 0: none */
 };
 int esp_sdr_si_scan(const uint8_t *si, size_t size, struct esp_sdr_si_priority *out);
 struct esp_sdr_sib2_rach {
@@ -184,9 +187,14 @@ struct esp_sdr_sib2_rach {
 };
 int esp_sdr_sib2_parse(const uint8_t *si, size_t size, struct esp_sdr_sib2_rach *rach);
 bool esp_sdr_prach_format0_opportunity(unsigned index, unsigned sfn, unsigned subframe);
-/* Read a CRC-checked localized format 1A SI-RNTI transmission. */
+/* Read a CRC-checked localized format 1A SI-RNTI transmission: its bytes, 0 without a grant. Any-cell builds: also 1A on
+ * distributed blocks and 1C (esp_sdr_si_rv() first), and -EBADMSG for a grant whose block did not decode; start and carrier offset only need to be near (+-40 samples, 1.5 kHz). */
 int esp_sdr_si_from_capture(const uint32_t *words, int n, int start, int sf,
 			   uint8_t *out, size_t capacity);
+/* Any-cell builds: add up the copies of SIB1 (one message, its redundancy versions) until off. Each call forgets them. */
+void esp_sdr_si_combine(bool on);
+/* Any-cell builds: the redundancy version of a format 1C grant, which does not carry it (TS 36.321 5.3.1). */
+void esp_sdr_si_rv(int rv);
 void esp_sdr_dl_set_pci(int pci);
 int esp_sdr_dl_get_pci(void);	/* -1: not known */
 /* The number of the cell on this carrier (any capture of a subframe with its CRS in both slots), set for the decoders: 0,

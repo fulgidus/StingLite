@@ -75,6 +75,10 @@ int esp_sdr_rx_capture_span_at(enum esp_sdr_rate rate, size_t count, uint64_t at
 			       uint32_t max_wait_us, esp_sdr_rx_span_fn_t fn, void *user,
 			       struct esp_sdr_rx_span *span);
 
+/** The TX 1 and TX 2 banks as one piece of 128 KiB work memory: free once a span's samples are used, until the next
+ * capture. Never NULL. */
+void *esp_sdr_rx_span_work(size_t *bytes);
+
 /** Copy @p count words of @p span from sample @p from into @p out (fewer when the span ends). */
 void esp_sdr_rx_span_copy(const struct esp_sdr_rx_span *span, size_t from, size_t count,
 			  uint32_t *out);

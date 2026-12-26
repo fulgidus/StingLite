@@ -169,7 +169,7 @@ int lte20_rx_capture_n(struct lte20_cell *cell, uint32_t sf_abs, unsigned sample
 		*start = nominal;
 		return 0;
 	}
-	int refined = wide ? lte20_refine(span, lead, lead - 8, &locked, &cfo) :
+	int refined = wide ? lte20_refine_wide(span, lead, lead - 8, &locked, &cfo) :
 			     lte20_refine(span, nominal, 100, &locked, &cfo);
 	bool coarse = false;
 

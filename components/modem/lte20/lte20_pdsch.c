@@ -114,6 +114,9 @@ static __attribute__((noinline)) void qam_put(struct dematch *d, cf z, float g, 
  * are weighted by their SNR. Freed on success, on a new block in that process, and 40 ms after the failure. */
 #define HARQ_MAX_BYTES 4096 /* up to 1344-bit blocks; the heap keeps 20 KB free with it */
 #define HARQ_KEEP_SF 40U
+/* lte20_combine_si(): SIB1's copies, 20 ms apart, the redundancy version in the DCI. */
+#define SI_KEEP_SF 1000U
+static bool si_combine;
 
 static struct {
 	int8_t *soft;   /* the weighted mean of the copies so far */
@@ -133,20 +136,32 @@ static void harq_free(void)
 void l20_harq_age(uint32_t now)
 {
 	l20_now = now;
-	if (held.soft != NULL && now - held.at > HARQ_KEEP_SF) harq_free();
+	if (held.soft != NULL && now - held.at > (held.rnti == 0xffffU ? SI_KEEP_SF : HARQ_KEEP_SF)) harq_free();
 }
 
 static bool harq_rnti(uint16_t rnti)
 {
-	return rnti >= 0x3dU && rnti <= 0xfff3U;
+	return (rnti >= 0x3dU && rnti <= 0xfff3U) || (si_combine && rnti == 0xffffU);
+}
+
+void lte20_combine_si(bool on)
+{
+	if (held.soft != NULL && held.rnti == 0xffffU) harq_free();
+	si_combine = on;
+}
+
+/* The held block's RNTI and process; system information has no process, those DCI bits are reserved. */
+static bool harq_same(const struct lte20_dl_grant *g)
+{
+	return held.soft != NULL && held.rnti == g->rnti && (g->rnti == 0xffffU || held.harq == g->harq);
 }
 
 /* Is the held block an earlier copy of this one? A new block in its process ends it. */
 static bool harq_match(const struct lte20_dl_grant *g, int ncb)
 {
 	l20_harq_age(l20_now);
-	if (held.soft == NULL || held.rnti != g->rnti || held.harq != g->harq) return false;
-	if (held.ndi != g->ndi || held.tbs != g->tbs || held.ncb != (uint16_t)ncb) {
+	if (!harq_same(g)) return false;
+	if ((g->rnti != 0xffffU && held.ndi != g->ndi) || held.tbs != g->tbs || held.ncb != (uint16_t)ncb) {
 		harq_free();
 		return false;
 	}
@@ -166,7 +181,7 @@ static float harq_mix(int16_t *wb, int ncb, float w)
 /* After the turbo decoder: keep a failed C-RNTI block's soft bits (weight w), drop them once it decoded. */
 static void harq_after(const struct lte20_dl_grant *g, const int16_t *wb, int ncb, bool ok, float w)
 {
-	const bool same = held.soft != NULL && held.rnti == g->rnti && held.harq == g->harq;
+	const bool same = harq_same(g);
 
 	if (ok) {
 		if (same) harq_free();
@@ -211,13 +226,15 @@ static struct pusch_workspace turbo_workspace(void **heap, int K)
 	*heap = NULL;
 #if CONFIG_LTE_PHY_ANY_CELL
 	/* Receive-only builds keep off the DAC banks' API: the same 128 KB (the decoder's own buffers come from it too)
-	 * from the heap, PSRAM on boards that have it. */
-	const size_t bytes = 128U * 1024U;
+	 * from PSRAM on boards that have it, else the capture's own banks, whose samples are demapped by now. */
+	size_t bytes = 128U * 1024U;
 
 	(void)K;
-	*heap = l20_alloc(bytes);
-	w.data = *heap;
-	w.capacity = *heap ? (uint32_t)bytes : 0U;
+#if CONFIG_SPIRAM
+	*heap = heap_caps_aligned_alloc(16, bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+#endif
+	w.data = *heap != NULL ? *heap : esp_sdr_rx_span_work(&bytes);
+	w.capacity = (uint32_t)bytes;
 	return w;
 #else
 	(void)K;

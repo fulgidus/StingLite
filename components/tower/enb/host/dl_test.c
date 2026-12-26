@@ -37,7 +37,7 @@ static void test_si(void)
 	CHECK(build_sf(5, 1, 1, NULL) == 0, "subframe 5");
 	lte_scan_capture();
 	n = esp_sdr_si_from_capture(words, RX_WORDS, START, 5, msg, sizeof(msg));
-	CHECK(n > 0 && sib1_cell(msg, n, &s1) == 0 && s1.band == 1 && s1.tac == 1, "SIB1, %d bytes", n);
+	CHECK(n > 0 && sib1_cell(msg, n, &s1, NULL) == 0 && s1.band == 1 && s1.tac == 1, "SIB1, %d bytes", n);
 	printf("system information: MIB, SIB1, SIB2\n");
 }
 

@@ -249,6 +249,47 @@ void pss_refine(const float *x, int n, struct pss_cand *c)
 	c->pos = best;
 }
 
+int cs_decimate_at(const uint32_t *words, int n, int step, int phase, float *out)
+{
+	enum { d = CS_DEC, taps = 2 * CS_DEC - 1, one = 1 << 13 };
+	int32_t hr[taps], hi[taps], si = 0, sq = 0, sr = 0, sm = 0;
+	float turn[10][2]; /* 16 samples on: step / 10 of a turn */
+	const float f = (float)step * 1e5f;
+
+	for (int k = 0; k < n; k++) {
+		si += (int32_t)(words[k] << 12) >> 22;
+		sq += (int32_t)(words[k] << 22) >> 22;
+	}
+	/* The CIC2's taps moved to the carrier; the angle is that of the tap's own sample. */
+	for (int t = 0; t < taps; t++) {
+		const float w = (float)(t < d ? t + 1 : taps - t) * (float)one / (float)(d * d), a = -two_pi * f * (float)t / CS_RAW_HZ;
+		hr[t] = (int32_t)lroundf(w * cosf(a));
+		hi[t] = (int32_t)lroundf(w * sinf(a));
+		sr += hr[t];
+		sm += hi[t];
+	}
+	for (int k = 0; k < 10; k++) {
+		const float a = -two_pi * (float)(((step * k) % 10 + 10) % 10) / 10.0f;
+		turn[k][0] = cosf(a) / (float)one;
+		turn[k][1] = sinf(a) / (float)one;
+	}
+	const float mi = (float)si / (float)n, mq = (float)sq / (float)n; /* the receiver's DC, as the taps see it */
+	const float dr = mi * (float)sr - mq * (float)sm, di = mi * (float)sm + mq * (float)sr;
+	int count = 0;
+	for (int base = phase, r = 0; base + taps <= n; base += d, count++, r = r == 9 ? 0 : r + 1) {
+		int32_t ar = 0, ai = 0;
+		for (int t = 0; t < taps; t++) {
+			const int32_t w = (int32_t)words[base + t], i = w << 12 >> 22, q = w << 22 >> 22;
+			ar += i * hr[t] - q * hi[t];
+			ai += i * hi[t] + q * hr[t];
+		}
+		const float xr = (float)ar - dr, xi = (float)ai - di;
+		out[2 * count] = xr * turn[r][0] - xi * turn[r][1];
+		out[2 * count + 1] = xr * turn[r][1] + xi * turn[r][0];
+	}
+	return count;
+}
+
 float cs_pss_peak(const float *x, int n, int nid2, float cfo_hz)
 {
 	float s[nblk][2], best = 0;

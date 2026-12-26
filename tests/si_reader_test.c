@@ -46,6 +46,29 @@ int main(void)
 		       esp_sdr_si_slot_phase(20, 16, 40), esp_sdr_si_slot_phase(0, 0, 0));
 		fail++;
 	}
+	/* SIB16 (made by hand from 36.331's ASN.1): 2026-12-25 10:22:00.37 UTC, with and without its other fields, behind a SIB12
+	 * that is skipped; without a time; cut. */
+	static const uint8_t t_full[] = {0x00, 0x42, 0x04, 0x2f, 0x75, 0x32, 0xaf, 0x91, 0x15, 0x91, 0x86, 0x00};
+	static const uint8_t t_bare[] = {0x00, 0xc0, 0x01, 0x55, 0x54, 0x42, 0x03, 0x21, 0x75, 0x32, 0xaf, 0x91, 0x14, 0x00};
+	static const uint8_t t_none[] = {0x00, 0x42, 0x00, 0x80, 0x00};
+	struct esp_sdr_si_priority si;
+	if (esp_sdr_si_scan(t_full, sizeof(t_full), &si) != 0 || si.utc_s != 1798194120 || si.seen_mask != 1ULL << 16) {
+		printf("FAIL: SIB16 with every field: %lld\n", (long long)si.utc_s);
+		fail++;
+	}
+	if (esp_sdr_si_scan(t_bare, sizeof(t_bare), &si) != 0 || si.utc_s != 1798194120) {
+		printf("FAIL: SIB16 after a SIB12: %lld\n", (long long)si.utc_s);
+		fail++;
+	}
+	if (esp_sdr_si_scan(t_none, sizeof(t_none), &si) != 0 || si.utc_s != 0) {
+		printf("FAIL: SIB16 without a time\n");
+		fail++;
+	}
+	for (size_t n = 1; n < sizeof(t_full) - 1; n++)
+		if (esp_sdr_si_scan(t_full, n, &si) == 0 || si.utc_s != 0) {
+			printf("FAIL: SIB16 cut at %u bytes\n", (unsigned)n);
+			fail++;
+		}
 	if (fail) printf("%d FAILED\n", fail);
 	else printf("si period ok\n");
 	return fail ? 1 : 0;

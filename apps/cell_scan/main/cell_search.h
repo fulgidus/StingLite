@@ -37,6 +37,9 @@ void pss_refs(bool nr);	/* the references: LTE's (pss_init) or 5G NR's */
 /* Raw receive words (I bits 19:10, Q 9:0) from sample phase: mean removed, CIC2 / 16; complex (re, im) pairs. */
 int cs_decimate_by(const uint32_t *words, int n, int d, int phase, float *out); /* CIC2 / d */
 #define cs_decimate(words, n, phase, out) cs_decimate_by(words, n, CS_DEC, phase, out)
+/* The same for the carrier step x 100 kHz above the LO (below: negative; |step| <= 60): one capture holds the raster points
+ * around its LO. */
+int cs_decimate_at(const uint32_t *words, int n, int step, int phase, float *out);
 /* The best PSS metric of root nid2 at offset cfo_hz over all positions of x (1 MS/s). */
 float cs_pss_peak(const float *x, int n, int nid2, float cfo_hz);
 /* Every lag of n (<= 1024) samples, all roots, offsets up to +-shifts x 4.88 kHz (CS_SHIFTS_WIDE: +-53.7 kHz);
@@ -57,10 +60,21 @@ struct sss_hit {
 };
 void sss_detect(const float *x, int n, const struct pss_cand *pss, struct sss_hit *hit);
 
+/* The SSS summed over several PSS of one cell (frequency division, normal CP), each a refined pss of a burst. odd: the
+ * PSS is an odd number of half frames after the first one. sum: CS_SSS_SUM floats, zeroed before the first. */
+#define CS_SSS_SUM (168 * 2)
+void sss_sum_add(const float *x, int n, const struct pss_cand *pss, bool odd, float *sum);
+/* The best of the sum after `hits` additions: metric and second as means; sf: of the first PSS. */
+void sss_sum_best(const float *sum, int hits, struct sss_hit *hit);
+/* Sure enough for a MIB try. */
+bool sss_sum_ok(const struct sss_hit *hit, int hits);
+
 /* One root's candidates on a burst decimated at both phases (x1: 8 raw samples later): each refined, the better
  * phase's SSS; the strongest SSS wins. 2: a cell (SSS >= CS_SSS_MIN and 1.8 x the next hypothesis); 1: maybe one
  * (>= CS_SSS_WEAK and 2 x; a weak or same-frequency cell, but strong cells 100-500 kHz away fake these with a wrong
  * PCI: keep only if its MIB's CRC agrees); 0: none. */
+#define CS_PSS_AGAIN 0.25f	/* worth listening again: noise alone gets here once in 300 bursts on the PC */
+#define CS_PSS_PAIR 0.24f	/* the sum of two bursts with the PSS at the same place (noise: 1 point in 20) */
 #define CS_PSS_MIN 0.3f	/* worth an SSS (noise <= 0.26 in the probe flight) */
 #define CS_SSS_MIN 0.4f	/* noise and off-raster PSS peaks <= 0.24 on the PC */
 #define CS_SSS_WEAK 0.2f

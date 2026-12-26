@@ -20,8 +20,31 @@ static void test_mib_result(void)
 	assert(scan_mib_result(&c, 1, false) && !c.xtal_ok && c.nprb == 25);
 }
 
+static void test_merge(void)
+{
+	struct cell was = {.pci = 7, .nprb = 100, .ports = 2, .sib1 = true, .n_sched = 3, .sib_seen_mask = 0x08, .lte_prio = 6,
+			   .lte_prio_set = true, .legacy_prio = 7, .legacy_prio_set = true, .prach_index = 3, .told = 2, .signal_db = -50};
+	was.si.cell_id = 1234, was.si.tac = 9;
+	/* Heard, but its messages were not read this time: they stay, the level is the new one. */
+	struct cell t = was, now = {.pci = 7, .prach_index = -1, .signal_db = -40, .heard_s = 99};
+	scan_merge(&t, &now);
+	assert(t.sib1 && t.si.cell_id == 1234 && t.nprb == 100 && t.legacy_prio == 7 && t.legacy_prio_set && t.n_sched == 3);
+	assert(t.signal_db == -40 && t.heard_s == 99 && t.told == 2 && t.prach_index == 3);
+	/* Read again with one message less: the priorities of the earlier reading stay, a new value wins. */
+	now = was, now.legacy_prio_set = false, now.legacy_prio = 0, now.sib_seen_mask = 0x20, now.lte_prio = 4, now.told = 0;
+	t = was;
+	scan_merge(&t, &now);
+	assert(t.legacy_prio_set && t.legacy_prio == 7 && t.lte_prio == 4 && t.sib_seen_mask == 0x28 && t.told == 2);
+	/* Another identity on the same frequency and PCI: nothing of the old one stays. */
+	now.si.cell_id = 4321;
+	t = was;
+	scan_merge(&t, &now);
+	assert(scan_other_cell(&was, &now) && t.si.cell_id == 4321 && !t.legacy_prio_set && t.told == 0);
+}
+
 int main(void)
 {
+	test_merge();
 	test_mib_result();
 	struct cell v[6];
 	int n = 0;

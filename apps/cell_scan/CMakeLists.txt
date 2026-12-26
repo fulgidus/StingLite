@@ -4,13 +4,17 @@ cmake_minimum_required(VERSION 3.22)
 
 # Everything is vendored: no component manager, no network at configure time.
 set(ENV{IDF_COMPONENT_MANAGER} 0)
-set(EXTRA_COMPONENT_DIRS "${CMAKE_CURRENT_LIST_DIR}/../../components/common" "${CMAKE_CURRENT_LIST_DIR}/../../components/modem")
+set(EXTRA_COMPONENT_DIRS "${CMAKE_CURRENT_LIST_DIR}/../../components/common" "${CMAKE_CURRENT_LIST_DIR}/../../components/modem"
+                         "${CMAKE_CURRENT_LIST_DIR}/../../components/cardputer_ui")
 set(SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_LIST_DIR}/../../components/modem/lte_netif/sdkconfig.lte"
                        "${CMAKE_CURRENT_LIST_DIR}/sdkconfig.defaults")
 # Boards whose USB port is a USB-UART bridge (CH343, CP2102) on UART0, not the S3's native USB:
 # idf.py -D CONSOLE_UART=1 set-target esp32s3 (set-target makes a new sdkconfig, so the setting takes)
 if(CONSOLE_UART)
   list(APPEND SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_LIST_DIR}/sdkconfig.console_uart")
+endif()
+if(CARDPUTER)
+  list(APPEND SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_LIST_DIR}/sdkconfig.cardputer.defaults")
 endif()
 
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)

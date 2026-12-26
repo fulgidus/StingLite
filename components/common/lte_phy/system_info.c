@@ -276,7 +276,8 @@ int esp_sdr_sib3_parse(const uint8_t *si, size_t size, struct esp_sdr_sib_priori
 	return sib3_body(&in, out);
 }
 
-static int sib5_body(struct rrc_bits *in, struct esp_sdr_sib_priority *out)
+/* carrier (8 EARFCNs, or NULL): the list's frequencies, *n of them. */
+static int sib5_body(struct rrc_bits *in, struct esp_sdr_sib_priority *out, uint16_t *carrier, unsigned *n_carriers)
 {
 	*out = (struct esp_sdr_sib_priority){0};
 	const bool ext = rrc_read(in, 1); /* SIB5's own ext marker */
@@ -288,7 +289,7 @@ static int sib5_body(struct rrc_bits *in, struct esp_sdr_sib_priority *out)
 		unsigned opt = rrc_read(in, 6); /* optional bitmap: p-Max, t-ReselectionEUTRA-SF,
 						    cellReselectionPriority, q-OffsetFreq,
 						    interFreqNeighCellList, interFreqBlackCellList */
-		(void)rrc_read(in, 16); /* dl-CarrierFreq ARFCN(0..65535) */
+		const unsigned freq = rrc_read(in, 16); /* dl-CarrierFreq ARFCN(0..65535) */
 		(void)rrc_read(in, 6); /* q-RxLevMin INTEGER(-70..-22) */
 		if (opt & 0x20) (void)rrc_read(in, 6); /* p-Max(-30..33) */
 		(void)rrc_read(in, 3); /* t-ReselectionEUTRA(0..7) */
@@ -322,6 +323,7 @@ static int sib5_body(struct rrc_bits *in, struct esp_sdr_sib_priority *out)
 		const int rc = carrier_ext ? skip_additions(in) : 0;
 		if (rc != 0) return rc;
 		if (in->truncated) return -EBADMSG;
+		if (carrier) carrier[(*n_carriers)++] = (uint16_t)freq;
 	}
 	out->priority = best;
 	out->present = any;
@@ -334,7 +336,7 @@ int esp_sdr_sib5_parse(const uint8_t *si, size_t size, struct esp_sdr_sib_priori
 	struct rrc_bits in = {.bytes = si, .bits = size * 8};
 	int rc = si_entry_first(&in, 3);
 	if (rc != 0) return rc;
-	return sib5_body(&in, out);
+	return sib5_body(&in, out, NULL, NULL);
 }
 
 /* SIB body, *in positioned after its entry key: reads the SIB and leaves *in past it. */
@@ -463,6 +465,19 @@ unsigned esp_sdr_si_period_ms(unsigned si_period_frames)
 	return si_period_frames * 10U;
 }
 
+/* SystemInformationBlockType16-r11: timeInfoUTC, 10 ms units since 1900-01-01 00:00 UTC. 0: it carries no time. */
+static int64_t sib16_utc_s(struct rrc_bits *in)
+{
+	(void)rrc_read(in, 1); /* extension marker: additions follow, not read */
+	const bool time_info = rrc_read(in, 1);
+	(void)rrc_read(in, 1); /* lateNonCriticalExtension */
+	if (!time_info) return 0;
+	(void)rrc_read(in, 3); /* daylight saving, leap seconds, local offset present */
+	const uint64_t high = rrc_read(in, 7);
+	const uint64_t ticks = high << 32 | rrc_read(in, 32);
+	return in->truncated ? 0 : (int64_t)(ticks / 100) - 2208988800LL;
+}
+
 int esp_sdr_si_scan(const uint8_t *si, size_t size, struct esp_sdr_si_priority *out)
 {
 	if (!si || !out || size == 0 || size > SIZE_MAX / 8) return -EINVAL;
@@ -476,8 +491,15 @@ int esp_sdr_si_scan(const uint8_t *si, size_t size, struct esp_sdr_si_priority *
 		bool ext = rrc_read(&in, 1); /* entry CHOICE extension marker */
 		if (ext) { /* SIB12 and later: an index (0..63), then an open type */
 			if (rrc_read(&in, 1)) return -ENOTSUP;
-			(void)rrc_read(&in, 6);
+			const unsigned later = rrc_read(&in, 6); /* 0 sib12, 1 sib13, ... */
+			struct rrc_bits body = in;
 			if (skip_open_type(&in) != 0) return -ENOTSUP;
+			if (later == 4) {
+				(void)rrc_read(&body, rrc_read(&body, 1) ? 15 : 7); /* the open type's length */
+				body.bits = in.pos;
+				out->utc_s = sib16_utc_s(&body);
+				out->seen_mask |= 1ULL << 16;
+			}
 			continue;
 		}
 		unsigned key = rrc_read(&in, 4); /* 0 sib2, 1 sib3, 2 sib4, 3 sib5, 4 sib6, 5 sib7, ... */
@@ -499,7 +521,8 @@ int esp_sdr_si_scan(const uint8_t *si, size_t size, struct esp_sdr_si_priority *
 			}
 			break;
 		case 3: /* sib5: inter-frequency LTE priority (max over carriers) */
-			if (sib5_body(&in, &p) != 0) return -ENOTSUP;
+			out->n_carriers = 0; /* a second SIB5 in one message replaces the first */
+			if (sib5_body(&in, &p, out->carrier, &out->n_carriers) != 0) return -ENOTSUP;
 			out->seen_mask |= 1ULL << 5;
 			if (p.present) {
 				if (!out->lte_set || p.priority > out->lte) out->lte = p.priority;
