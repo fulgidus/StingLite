@@ -38,17 +38,17 @@ int main(void)
 	a.si.tac = 4242, a.si.cell_id = 1234567, a.si.band = 3;
 	char line[400];
 
-	CHECK(scan_log_full(line, sizeof(line), &a, SCAN_CELL_CLEAN, 0xabcd, 61) > 0, "full line fits");
+	CHECK(scan_log_full(line, sizeof(line), &a, SCAN_CELL_CLEAN, 0xabcd, 61, 1798302357) > 0, "full line fits");
 	CHECK(fields(line) == fields(scan_log_full_head), "full: a value for each column");
-	CHECK(strstr(line, ",001-01 999-070,4242,1234567,3,0,") && strstr(line, ",clean\n") && strstr(line, ",read,1,28,"), "full: SIB1");
+	CHECK(strstr(line, ",001-01 999-070,4242,1234567,3,0,") && strstr(line, ",clean,2026-12-26 16:25:57\n") && strstr(line, ",read,1,28,"), "full: SIB1");
 	struct cell b = {.khz = 1842500, .pci = 5, .nprb = 100, .ports = 2, .sib1_tries = 8, .sib1_rc = -EBADMSG};
-	CHECK(scan_log_full(line, sizeof(line), &b, SCAN_CELL_NOT_READ, 1, 1) > 0 && fields(line) == fields(scan_log_full_head),
+	CHECK(scan_log_full(line, sizeof(line), &b, SCAN_CELL_NOT_READ, 1, 1, 0) > 0 && fields(line) == fields(scan_log_full_head),
 	      "full: an unread cell has every column");
-	CHECK(strstr(line, "SIB1: checksum wrong,8,") && strstr(line, ",not read\n") && !strstr(line, "clean"), "unread is not clean, and says why");
+	CHECK(strstr(line, "SIB1: checksum wrong,8,") && strstr(line, ",not read,\n") && !strstr(line, "clean"), "unread is not clean, and says why");
 	b.sib1_no_mem = true;
 	CHECK(!strcmp(scan_sib1_why(&b), "SIB1: no memory"), "why: memory");
 	b.sib1_no_mem = false;
-	CHECK(scan_log_full(line, 40, &a, SCAN_CELL_CLEAN, 1, 1) == -1, "a cut line is refused");
+	CHECK(scan_log_full(line, 40, &a, SCAN_CELL_CLEAN, 1, 1, 0) == -1, "a cut line is refused");
 
 	/* The anonymous line gets the verdicts, never the cells. */
 	const enum scan_cell_verdict v[2] = {SCAN_CELL_REDIRECT, SCAN_CELL_NOT_READ};
@@ -57,9 +57,9 @@ int main(void)
 	CHECK(fields(line) == fields(scan_log_anon_head), "anon: a value for each column");
 
 	const struct scan_stats st = {.points = 3005, .not_tunable = 217, .not_heard = 4, .again = 9, .weak = 2, .seconds = 380, .at_limit = 3, .images = 5};
-	CHECK(scan_log_scan(line, sizeof(line), &st, 0, true, 0xabcd, 400) > 0 && fields(line) == fields(scan_log_scan_head) &&
-	      !strcmp(line, "0000abcd,400,finished,3005,217,4,9,2,0,380,3,5\n"), "an empty scan has its line");
-	CHECK(scan_log_scan(line, 20, &st, 0, true, 1, 1) == -1, "scan: a cut line is refused");
+	CHECK(scan_log_scan(line, sizeof(line), &st, 0, true, 0xabcd, 400, 1798302357) > 0 && fields(line) == fields(scan_log_scan_head) &&
+	      !strcmp(line, "0000abcd,400,finished,3005,217,4,9,2,0,380,3,5,2026-12-26 16:25:57\n"), "an empty scan has its line");
+	CHECK(scan_log_scan(line, 20, &st, 0, true, 1, 1, 0) == -1, "scan: a cut line is refused");
 
 	/* The last lines of a file, also ones longer than the buffer and a last one without its end. */
 	FILE *f = tmpfile();

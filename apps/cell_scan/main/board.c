@@ -179,6 +179,19 @@ static void serial_flush(void)
 			(void)snprintf(note, sizeof(note), "\n[%u characters lost]\n", (unsigned)lost);
 			log_line("serial.txt", "", note);
 		}
+		/* The time on a line of its own, once a minute while there is text. */
+		static int64_t stamped;
+		static bool inside; /* the text so far ends within a line */
+		const int64_t now = wall_clock();
+		if (now && !inside && (now - stamped >= 60 || now < stamped)) {
+			char note[WALL_CLOCK_TEXT + 8], at[WALL_CLOCK_TEXT];
+			wall_clock_text(now, at);
+			(void)snprintf(note, sizeof(note), "[%s UTC]\n", at);
+			log_line("serial.txt", "", note);
+			stamped = now;
+		}
+		const size_t len = strlen(chunk);
+		if (len) inside = chunk[len - 1] != '\n';
 		log_line("serial.txt", "", chunk);
 	}
 	busy = false;
@@ -382,7 +395,7 @@ static void new_cell(struct cell *c, int32_t khz, int n, int permille)
 	if (g_keep && g_scan_cells) keep_scan(i, khz, n, permille);
 	if (g_model.log == UI_LOG_FULL) {
 		char line[400];
-		if (scan_log_full(line, sizeof(line), c, v, g_boot, (unsigned)(esp_timer_get_time() / 1000000)) > 0)
+		if (scan_log_full(line, sizeof(line), c, v, g_boot, (unsigned)(esp_timer_get_time() / 1000000), wall_clock()) > 0)
 			log_line("full.csv", scan_log_full_head, line);
 	}
 	/* Once for a cell, also over a monitor's passes; again only when a reading makes it worse. The coin is for cells never
@@ -412,10 +425,11 @@ static void board_progress(int32_t khz, int n, int permille, struct cell *seen)
 		g_model.lock_signal_db = tenths(seen->signal_db);
 		g_model.lock_snr_db = tenths(seen->snr_db);
 		if (g_model.log == UI_LOG_FULL && g_model.heard) {
-			char line[80];
-			(void)snprintf(line, sizeof(line), "%08x,%u,%ld.%ld,%d,%.1f,%.1f\n", g_boot, (unsigned)(esp_timer_get_time() / 1000000),
-				       (long)(khz / 1000), (long)(khz % 1000 / 100), seen->pci, (double)seen->signal_db, (double)seen->snr_db);
-			log_line("follow.csv", "boot,uptime_s,mhz,pci,signal_db,snr_db\n", line);
+			char line[100], at[WALL_CLOCK_TEXT] = "";
+			if (wall_clock()) wall_clock_text(wall_clock(), at);
+			(void)snprintf(line, sizeof(line), "%08x,%u,%ld.%ld,%d,%.1f,%.1f,%s\n", g_boot, (unsigned)(esp_timer_get_time() / 1000000),
+				       (long)(khz / 1000), (long)(khz % 1000 / 100), seen->pci, (double)seen->signal_db, (double)seen->snr_db, at);
+			log_line("follow.csv", "boot,uptime_s,mhz,pci,signal_db,snr_db,utc\n", line);
 		}
 	}
 	board_frame();
@@ -607,8 +621,8 @@ void board_scan_done(const struct cell *cells, int n)
 		if (scan_log_anon(line, sizeof(line), cvs, lim, !g_model.paused) > 0) log_line("anon.csv", scan_log_anon_head, line);
 	}
 	if (g_model.log == UI_LOG_FULL && g_anon_due) {
-		char line[120];
-		if (scan_log_scan(line, sizeof(line), &scan_stats, n, !g_model.paused, g_boot, (unsigned)(esp_timer_get_time() / 1000000)) > 0)
+		char line[140];
+		if (scan_log_scan(line, sizeof(line), &scan_stats, n, !g_model.paused, g_boot, (unsigned)(esp_timer_get_time() / 1000000), wall_clock()) > 0)
 			log_line("scans.csv", scan_log_scan_head, line);
 	}
 	g_anon_due = false;

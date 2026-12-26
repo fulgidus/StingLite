@@ -79,7 +79,7 @@ known_test: known_test.c ../apps/cell_scan/main/known.c ../apps/cell_scan/main/w
 kbd_decode_test: kbd_decode_test.c ../components/cardputer_ui/kbd_decode.c
 	$(CC) $(CFLAGS) -I ../components/cardputer_ui $^ -o $@
 
-scan_log_test: scan_log_test.c ../apps/cell_scan/main/scan_log.c $(SCAN_VERDICT)
+scan_log_test: scan_log_test.c ../apps/cell_scan/main/scan_log.c $(SCAN_VERDICT) ../apps/cell_scan/main/wall_clock.c
 	$(CC) $(CFLAGS) $(INC) -I ../apps/cell_scan/main $^ -o $@
 
 serial_tail_test: serial_tail_test.c ../components/cardputer_ui/serial_tail.c
