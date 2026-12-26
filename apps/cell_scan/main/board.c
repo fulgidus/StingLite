@@ -16,15 +16,17 @@
 #include "busy_line.h"
 #include "wall_clock.h"
 #include "sdr_os.h"
+#include "scan_saved.h"
 
 #if CONFIG_CELL_SCAN_BOARD_CARDPUTER
 
 #include "cardputer_ui.h"
 #include "driver/usb_serial_jtag.h"
 #include "esp_random.h"
+#include "esp_rtc_time.h"
+#include "esp_sdr/esp_sdr.h"
 #include "esp_timer.h"
 #include "scan_log.h"
-#include "scan_saved.h"
 #include "sdr_os.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -40,6 +42,8 @@ static bool g_anon_due;	/* a scan ran since the last anonymous line */
 static struct serial_tail g_serial;	/* the console's last output */
 static int64_t g_usb_us = INT64_MIN / 2;	/* the last byte that came in on the USB port */
 static bool g_usb_cmd;	/* the command that runs came from there */
+static int64_t g_key_us;	/* the last key: the screen's rest counts from it */
+static enum ui_light g_light;
 static bool g_stop;	/* the stop key: kept until the scan or the lock takes it */
 
 /* The detection engine's verdict for one cell (scan_verdict.h): downgrade from the priorities decoded (plus
@@ -241,25 +245,32 @@ static bool g_flash_used = true; /* the flash may hold an older copy of what is 
 
 static bool write_scan(FILE *f, void *arg) { return scan_saved_write(f, g_scan_cells, arg); }
 
-/* The scan's place and its cells: on the card, or in flash. i: the cell that changed, -1: none, all of them: -2. */
-static void keep_scan(int i, int32_t khz, int n, int permille)
+/* The scan's place and its cells: on the card, or in flash. i: the cell that changed, -1: none, all of them: -2. False: it is
+ * nowhere. */
+static bool keep_place(int i, struct scan_place *p)
 {
-	struct scan_place p = {.next_khz = khz, .n = (int16_t)n, .permille = (int16_t)permille};
-
 	if (card_begin()) {
-		const bool ok = cardputer_ui_sd_save(scan_file, write_scan, &p);
+		const bool ok = cardputer_ui_sd_save(scan_file, write_scan, p);
 		if (!ok) g_model.sd = UI_SD_ERROR;
 		card_end();
 		if (ok) {
 			if (g_flash_used) scan_saved_clear();
 			g_flash_used = false;
-			return;
+			return true;
 		}
 	}
 	if (!g_flash_used) i = -2; /* the card has gone: the flash has none of them */
 	g_flash_used = true;
-	for (int k = i == -2 ? 0 : i; k >= 0 && k < (i == -2 ? n : i + 1); k++) (void)scan_saved_cell(k, &g_scan_cells[k]);
-	(void)scan_saved_place(&p);
+	bool ok = true;
+	for (int k = i == -2 ? 0 : i; k >= 0 && k < (i == -2 ? p->n : i + 1); k++) ok &= scan_saved_cell(k, &g_scan_cells[k]) == 0;
+	return scan_saved_place(p) == 0 && ok;
+}
+
+static void keep_scan(int i, int32_t khz, int n, int permille)
+{
+	struct scan_place p = {.next_khz = khz, .n = (int16_t)n, .permille = (int16_t)permille};
+
+	(void)keep_place(i, &p);
 }
 
 static void drop_scan(void)
@@ -466,25 +477,145 @@ void board_paused(int32_t khz)
 	else if (g_scan_cells) keep_scan(-2, khz, g_model.ncells, g_model.permille); /* they are sorted now */
 }
 
+static bool load_place(struct cell *cells, int max, struct scan_place *p)
+{
+	bool have = scan_saved_load(cells, max, p); /* in flash only when the card failed after it */
+
+	if (!have && card_begin()) {
+		FILE *f = cardputer_ui_sd_read(scan_file);
+		have = f && scan_saved_read(f, cells, max, p);
+		if (f) (void)fclose(f);
+		card_end();
+	}
+	return have;
+}
+
 int32_t board_scan_restore(struct cell *cells, int max, int *n)
 {
 	struct scan_place p;
 
-	bool have = scan_saved_load(cells, max, &p); /* in flash only when the card failed after it */
-
-	if (!have && card_begin()) {
-		FILE *f = cardputer_ui_sd_read(scan_file);
-		have = f && scan_saved_read(f, cells, max, &p);
-		if (f) (void)fclose(f);
-		card_end();
-	}
-	if (!have) return 0;
+	if (!load_place(cells, max, &p) || p.pass > 0) return 0;
 	*n = p.n;
 	for (int i = 0; i < p.n; i++) cells[i].heard_s = 0; /* before this start */
 	g_model.permille = p.permille;
 	board_paused(p.next_khz);
 	board_scan_done(cells, p.n);
 	return p.next_khz;
+}
+
+/* The screen dims and goes off when no key comes for the times in Settings. */
+static void light_tick(void)
+{
+	const enum ui_light l = ui_light_of((esp_timer_get_time() - g_key_us) / 1000000, g_model.dim_s, g_model.dark_s);
+	const bool back = g_light == UI_LIGHT_OFF && l != UI_LIGHT_OFF;
+
+	if (l == g_light) return;
+	g_light = l;
+	if (back) board_frame(); /* nothing was drawn meanwhile */
+	cardputer_ui_light(l);
+}
+
+void board_screen_set(int dim_s, int dark_s)
+{
+	if (dim_s >= 0) (void)board_value_store("ui_dim", g_model.dim_s = dim_s);
+	if (dark_s >= 0) (void)board_value_store("ui_dark", g_model.dark_s = dark_s);
+	g_key_us = esp_timer_get_time(); /* from now on */
+	light_tick();
+}
+
+void board_pause_set(int seconds, int deep)
+{
+	if (seconds >= 0) (void)board_value_store("ui_pause", g_model.pause_s = seconds);
+	if (deep >= 0) (void)board_value_store("ui_deep", g_model.deep = deep != 0);
+}
+
+static char g_nap[80] = "none since the start"; /* the last pause */
+
+void board_rest_print(void)
+{
+	char dim[12], dark[12], nap[12];
+
+	ui_time_text(dim, g_model.dim_s);
+	ui_time_text(dark, g_model.dark_s);
+	ui_time_text(nap, g_model.pause_s);
+	sdr_console_printf("screen: dim %s, off %s; now %s\n", g_model.dim_s ? dim : "never", g_model.dark_s ? dark : "never",
+			   g_light == UI_LIGHT_OFF ? "off" : g_light == UI_LIGHT_DIM ? "dim" : "on");
+	sdr_console_printf("pause: %s, %s sleep; the last one: %s\n", g_model.pause_s ? nap : "none", g_model.deep ? "deep" : "light", g_nap);
+}
+
+static bool nap_done(bool deep, int32_t want_s, int64_t us, enum cp_woke by, int pass)
+{
+	(void)snprintf(g_nap, sizeof(g_nap), "%s sleep, %.1f s of %d, ended by %s", deep ? "deep" : "light", (double)us / 1e6, (int)want_s,
+		       by == CP_WOKE_BUTTON ? "G0" : by == CP_WOKE_TIMER ? "the timer" : "another start");
+	sdr_console_printf("monitor: pause after pass %d: %s\n", pass, g_nap);
+	if (by == CP_WOKE_BUTTON) sdr_console_printf("monitor: stopped with G0\n");
+	return by == CP_WOKE_BUTTON;
+}
+
+bool board_nap(const struct scan_place *m)
+{
+	const int32_t want = g_model.pause_s;
+	struct scan_place p = *m;
+	bool deep = g_model.deep;
+
+	if (!want) return false;
+	sdr_console_printf("monitor: pause of %d s after pass %d, %s sleep in 3 s; `stop` or G0 ends the monitor\n", (int)want, (int)p.pass,
+			   deep ? "deep" : "light");
+	g_model.pausing = true;
+	board_frame();
+	const bool stop = scan_wait(3000);
+	g_model.pausing = false;
+	if (stop) {
+		sdr_console_printf("monitor: stopped in the pause\n");
+		return true;
+	}
+	p.next_khz = 0;
+	p.permille = 1000;
+	p.nap_s = want;
+	p.utc = wall_clock();
+	p.clock = (uint8_t)wall_clock_from();
+	p.slept_us = (int64_t)esp_rtc_get_time_us();
+	if (deep && !keep_place(-2, &p)) {
+		sdr_console_printf("monitor: no SD card and no room in the flash to keep the cells: light sleep\n");
+		drop_scan();
+		deep = false;
+	}
+	serial_flush();
+	cardputer_ui_sd_close();
+	esp_sdr_sleep();
+	p.slept_us = (int64_t)esp_rtc_get_time_us();
+	const enum cp_woke by = cardputer_ui_sleep((uint32_t)want, deep); /* from deep sleep: board_nap_over(), after a start */
+	const int64_t us = (int64_t)esp_rtc_get_time_us() - p.slept_us;
+	esp_sdr_wake();
+	if (by == CP_WOKE_BUTTON) g_key_us = esp_timer_get_time();
+	g_light = UI_LIGHT_OFF; /* so it is now */
+	light_tick();
+	if (g_model.log != UI_LOG_OFF || g_model.serial) log_card();
+	return nap_done(false, want, us, by, (int)p.pass);
+}
+
+bool board_nap_over(struct cell *cells, int max, struct scan_place *p)
+{
+	if (!load_place(cells, max, p) || p->pass <= 0) return false;
+	g_scan_cells = cells;
+	drop_scan(); /* it goes on once */
+	const int64_t us = (int64_t)esp_rtc_get_time_us() - p->slept_us;
+	/* The timer runs on over a sleep and a restart, not without power. The launcher may have run first. */
+	if (us < 0 || us > ((int64_t)p->nap_s + 120) * 1000000) {
+		sdr_console_printf("monitor: it was in a pause when the power went: not started again\n");
+		return false;
+	}
+	enum cp_woke by = cardputer_ui_woke();
+	if (by == CP_WOKE_UNKNOWN && us < (int64_t)p->nap_s * 950000 - 1000000) by = CP_WOKE_BUTTON; /* too early for the timer */
+	if (!wall_clock() && p->utc) { /* lost on the way */
+		if (p->clock == WALL_CLOCK_USB) wall_clock_set(p->utc + us / 1000000);
+		else (void)wall_clock_cell(p->utc + us / 1000000, 0);
+	}
+	for (int i = 0; i < p->n; i++) cells[i].heard_s = 0; /* before this start */
+	const bool stop = nap_done(true, p->nap_s, us, by, (int)p->pass);
+	if (stop) g_key_us = esp_timer_get_time();
+	board_scan_done(cells, p->n);
+	return !stop;
 }
 
 static bool stored(const char *name, int32_t v, const char *text) { return (text ? board_text_store(name, text) : board_value_store(name, v)) == 0; }
@@ -516,8 +647,17 @@ static void setting(enum ui_setting which)
 	} else if (which == UI_SET_SCANS) {
 		g_model.scans = known_scans = next_of(scans, sizeof(scans), known_scans);
 		store("ui_scans", known_scans, NULL);
-	} else
-	if (which == UI_SET_SOUND) {
+	} else if (which == UI_SET_DIM) {
+		store("ui_dim", g_model.dim_s = ui_time_next(ui_light_times, UI_LIGHT_TIMES, g_model.dim_s), NULL);
+	} else if (which == UI_SET_DARK) {
+		store("ui_dark", g_model.dark_s = ui_time_next(ui_light_times, UI_LIGHT_TIMES, g_model.dark_s), NULL);
+	} else if (which == UI_SET_PAUSE) {
+		static const uint16_t pauses[] = {0, 10, 30, 60, 300, 900, 1800, 3600};
+		store("ui_pause", g_model.pause_s = ui_time_next(pauses, sizeof(pauses) / sizeof(pauses[0]), g_model.pause_s), NULL);
+	} else if (which == UI_SET_SLEEP) {
+		g_model.deep = !g_model.deep;
+		store("ui_deep", g_model.deep, NULL);
+	} else if (which == UI_SET_SOUND) {
 		g_model.sound = !g_model.sound;
 		store("ui_sound", g_model.sound, NULL);
 		if (g_model.sound) g_model.sound_state = cardputer_ui_sound_start();
@@ -556,6 +696,10 @@ static void load_settings(void)
 
 	g_model.days = known_days = board_value_load("ui_days", &v) == 0 && v >= 0 && v <= 30 ? (int)v : 7;
 	g_model.scans = known_scans = board_value_load("ui_scans", &v) == 0 && v >= 0 && v <= 50 ? (int)v : 10;
+	g_model.dim_s = board_value_load("ui_dim", &v) == 0 && v >= 0 && v <= 300 ? (int)v : 0;
+	g_model.dark_s = board_value_load("ui_dark", &v) == 0 && v >= 0 && v <= 300 ? (int)v : 0;
+	g_model.pause_s = board_value_load("ui_pause", &v) == 0 && v >= 0 && v <= BOARD_NAP_MAX ? (int)v : 0;
+	g_model.deep = board_value_load("ui_deep", &v) != 0 || v != 0;
 	g_boot = (unsigned)esp_random();
 	g_model.sound = board_value_load("ui_sound", &v) != 0 || v != 0; /* on until switched off */
 	g_model.log = board_value_load("ui_log", &v) == 0 && v > UI_LOG_OFF && v < UI_LOG_COUNT ? (enum ui_log)v : UI_LOG_OFF;
@@ -575,7 +719,10 @@ void board_started(void)
 	cardputer_ui_splash();
 	if (g_model.sound) g_model.sound_state = cardputer_ui_sound_start();
 	while (esp_timer_get_time() < splash_end && cardputer_ui_event().key == UI_KEY_NONE) sdr_sleep_us(20000);
+	g_key_us = esp_timer_get_time();
 }
+
+void board_started_again(void) { light_tick(); }
 
 void board_message(const char *line) { cardputer_ui_summary(line, UI_LVL_BAD); }
 
@@ -659,7 +806,7 @@ void board_frame(void)
 	struct ui_model m;
 	struct ui_state *s = board_state();
 
-	if (!s) return;
+	if (!s || g_light == UI_LIGHT_OFF) return;
 	board_model(&m);
 	cardputer_ui_render(s, &m);
 }
@@ -675,7 +822,14 @@ static void board_keys(void)
 	const struct ui_event e = cardputer_ui_event();
 	struct ui_model m;
 
-	if (e.key == UI_KEY_NONE) return;
+	if (e.key == UI_KEY_NONE) {
+		light_tick();
+		return;
+	}
+	const bool dark = g_light == UI_LIGHT_OFF;
+	g_key_us = esp_timer_get_time();
+	light_tick();
+	if (dark) return; /* it only wakes the screen */
 	board_model(&m);
 	cardputer_ui_key(&g_state, e, &m); /* starts a scan too: it comes back when that ends */
 	board_frame();
@@ -719,6 +873,7 @@ void board_display_init(const struct board_actions *b)
 				     .xtal = b->xtal, .diag = b->diag, .reset = b->reset, .setting = setting};
 
 	const int rc = cardputer_ui_init(&a);
+	g_key_us = INT64_MIN / 2; /* board_started() starts the screen's time; after a pause it stays at rest until a key */
 
 	g_task = xTaskGetCurrentTaskHandle();
 	load_settings();
@@ -776,6 +931,12 @@ void board_monitor_set(bool on) { (void)on; }
 void board_paused(int32_t khz) { (void)khz; }
 int32_t board_scan_restore(struct cell *cells, int max, int *n) { (void)cells; (void)max; (void)n; return 0; }
 void board_started(void) {}
+void board_started_again(void) {}
+bool board_nap(const struct scan_place *m) { (void)m; return false; }
+bool board_nap_over(struct cell *cells, int max, struct scan_place *p) { (void)cells; (void)max; (void)p; return false; }
+void board_screen_set(int dim_s, int dark_s) { (void)dim_s; (void)dark_s; }
+void board_pause_set(int seconds, int deep) { (void)seconds; (void)deep; }
+void board_rest_print(void) {}
 void board_crystal(int32_t ppb, bool stored) { (void)ppb; (void)stored; }
 void board_diag_info(const char *stamp, const char *heap, const char *gain)
 {

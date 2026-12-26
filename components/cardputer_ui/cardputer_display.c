@@ -14,6 +14,9 @@
 #if defined(ESP_PLATFORM)
 
 #include "driver/gpio.h"
+#include "driver/ledc.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "driver/spi_master.h"
 #include "esp_err.h"
 #include "esp_lcd_panel_io.h"
@@ -197,11 +200,41 @@ int cp_display_init(void)
 	for (int y = 0; y < CP_LCD_H; y += CP_STRIP_ROWS)
 		strip_send(y, CP_LCD_H - y < CP_STRIP_ROWS ? CP_LCD_H - y : CP_STRIP_ROWS);
 	esp_lcd_panel_disp_on_off(s_panel, true);
-	/* Backlight (also the RGB LED power enable): leave it high. */
-	gpio_config_t bl = {.pin_bit_mask = 1ULL << CP_LCD_BL, .mode = GPIO_MODE_OUTPUT};
-	if (gpio_config(&bl) == ESP_OK) gpio_set_level(CP_LCD_BL, 1);
 	s_ready = true;
+	cp_display_light(100);
 	return 0;
+}
+
+/* The backlight (also the RGB LED's power enable): a plain level when it is on or off, pulses only in between. */
+void cp_display_light(int percent)
+{
+	static bool pulsed;
+
+	if (!s_ready) return;
+	if (percent > 0 && percent < 100) {
+		const ledc_timer_config_t t = {.speed_mode = LEDC_LOW_SPEED_MODE, .duty_resolution = LEDC_TIMER_10_BIT, .timer_num = LEDC_TIMER_0,
+					       .freq_hz = 1000, .clk_cfg = LEDC_USE_XTAL_CLK};
+		const ledc_channel_config_t c = {.gpio_num = CP_LCD_BL, .speed_mode = LEDC_LOW_SPEED_MODE, .channel = LEDC_CHANNEL_0,
+						 .timer_sel = LEDC_TIMER_0, .duty = (uint32_t)(percent * 1023 / 100)};
+
+		if (ledc_timer_config(&t) == ESP_OK && ledc_channel_config(&c) == ESP_OK) {
+			pulsed = true;
+			return;
+		}
+		percent = 100;
+	}
+	if (pulsed) (void)ledc_stop(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, percent > 0);
+	pulsed = false;
+	const gpio_config_t bl = {.pin_bit_mask = 1ULL << CP_LCD_BL, .mode = GPIO_MODE_OUTPUT};
+	gpio_set_level(CP_LCD_BL, percent > 0);
+	(void)gpio_config(&bl); /* takes the pin back from the pulses */
+}
+
+void cp_display_sleep(bool on)
+{
+	if (!s_ready) return;
+	if (on) cp_display_light(0);
+	esp_lcd_panel_disp_sleep(s_panel, on); /* it keeps its picture */
 }
 
 void cp_row_text(int row, const char *text, bool sel)

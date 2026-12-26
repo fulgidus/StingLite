@@ -40,14 +40,18 @@ enum ui_log { UI_LOG_OFF, UI_LOG_ANON, UI_LOG_FULL, UI_LOG_COUNT };
 enum ui_sd { UI_SD_UNUSED, UI_SD_OK, UI_SD_NONE, UI_SD_ERROR, UI_SD_MEMORY, UI_SD_FOLDER };
 enum ui_sound { UI_SOUND_OK, UI_SOUND_CHIP, UI_SOUND_MEMORY, UI_SOUND_ERROR };
 enum { UI_FOLDER_MAX = 20 };                               /* characters of the log folder's name */
-enum ui_setting { UI_SET_SOUND, UI_SET_TEST, UI_SET_LOG, UI_SET_SERIAL, UI_SET_FOLDER, UI_SET_WIDE, UI_SET_MONITOR, UI_SET_DAYS,
-		  UI_SET_SCANS, UI_SET_COUNT };
+enum ui_setting { UI_SET_SOUND, UI_SET_TEST, UI_SET_DIM, UI_SET_DARK, UI_SET_LOG, UI_SET_SERIAL, UI_SET_FOLDER, UI_SET_WIDE,
+		  UI_SET_MONITOR, UI_SET_PAUSE, UI_SET_SLEEP, UI_SET_DAYS, UI_SET_SCANS, UI_SET_COUNT };
+enum ui_light { UI_LIGHT_FULL, UI_LIGHT_DIM, UI_LIGHT_OFF };
 enum ui_clock { UI_CLOCK_NONE, UI_CLOCK_USB, UI_CLOCK_CELL }; /* where the date and time came from */
 
 struct ui_model {                                          /* the data the screens show */
 	int ncells, sel;                                         /* list selection (0..ncells-1) */
 	enum ui_run run; int scan_khz, permille;                 /* permille: how much of the scan is done */
 	bool monitor; int pass;                                  /* the setting; the pass that runs, 0: a single scan */
+	int dim_s, dark_s;                                       /* no key for so long: the screen dims, goes off; 0: never */
+	int pause_s; bool deep;                                  /* a monitor's pause between two passes, 0: none; its sleep */
+	bool pausing;                                            /* it is about to sleep */
 	bool paused;                                             /* a stopped scan can go on */
 	bool stopping;                                           /* asked, not stopped yet */
 	unsigned tick;                                           /* moves the icon while the radio works */
@@ -64,6 +68,8 @@ struct ui_model {                                          /* the data the scree
 	int signal_db, snr_db;                                   /* the strongest cell of the last scan */
 	bool heard; int lock_signal_db, lock_snr_db;             /* the cell a lock follows, now */
 };
+
+enum { UI_LIGHT_TIMES = 10 };
 
 enum ui_action {
 	UI_ACT_NONE = 0,
@@ -86,6 +92,13 @@ struct ui_state { enum ui_page page; int sel; bool help; int set; bool edit; cha
  * While a scan or a lock runs the pages stay usable: only s (and l or enter on the Meter for a lock) stops it,
  * and what needs the radio does nothing. Returns the action. */
 enum ui_action ui_state_key(struct ui_state *s, struct ui_event e, const struct ui_model *m);
+/* The screen after idle_s without a key. */
+enum ui_light ui_light_of(int64_t idle_s, int dim_s, int dark_s);
+/* The times that Settings offers for the screen, in seconds, 0 (never) first; the one after s. */
+extern const uint16_t ui_light_times[UI_LIGHT_TIMES];
+int ui_time_next(const uint16_t *list, int n, int s);
+/* "off", "45 s", "5 min", "1 h" */
+void ui_time_text(char out[12], int s);
 const char *ui_state_title(const struct ui_state *s);
 const char *ui_state_hint(const struct ui_state *s, const struct ui_model *m);
 /* Quick actions: s scan, n new scan, l lock, x xtal, d diag, r reset, ? / h help. 0: none. */

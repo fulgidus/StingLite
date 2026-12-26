@@ -7,6 +7,7 @@
 #include "ui_state.h"
 
 #include <stddef.h>
+#include <stdio.h>
 #include <string.h>
 
 /* The page ring. The plan's walk says left from the overview lands on Details (the last page
@@ -194,6 +195,30 @@ enum ui_action ui_state_key(struct ui_state *s, struct ui_event e, const struct 
 		break;
 	}
 	return m && m->run != UI_RUN_IDLE ? while_running(s, act, m->run, e.key == UI_KEY_ENTER) : act;
+}
+
+enum ui_light ui_light_of(int64_t idle_s, int dim_s, int dark_s)
+{
+	if (dark_s > 0 && idle_s >= dark_s) return UI_LIGHT_OFF;
+	return dim_s > 0 && idle_s >= dim_s ? UI_LIGHT_DIM : UI_LIGHT_FULL;
+}
+
+const uint16_t ui_light_times[UI_LIGHT_TIMES] = {0, 5, 10, 15, 20, 30, 60, 120, 180, 300};
+
+/* A value typed on the console may not be in the list: the next larger one, then 0 again. */
+int ui_time_next(const uint16_t *list, int n, int s)
+{
+	for (int i = 0; i < n; i++)
+		if (list[i] > s) return list[i];
+	return list[0];
+}
+
+void ui_time_text(char out[12], int s)
+{
+	if (s <= 0) (void)snprintf(out, 12, "off");
+	else if (s % 3600 == 0) (void)snprintf(out, 12, "%d h", s / 3600 % 1000);
+	else if (s % 60 == 0) (void)snprintf(out, 12, "%d min", s / 60 % 10000);
+	else (void)snprintf(out, 12, "%d s", s % 1000000);
 }
 
 const char *ui_state_title(const struct ui_state *s)

@@ -19,6 +19,7 @@
 #include "lab_shell.h"
 #include "lte_phy_internal.h"
 #include "scan.h"
+#include "scan_saved.h"
 #include "sdr_os.h"
 #include "verdict_led.h"
 #include "wall_clock.h"
@@ -76,6 +77,45 @@ static void calibrate(void)
 
 static bool once_more; /* `monitor`: again until `stop`, whatever the setting */
 
+/* ranges[0..count-1] from `next` (0: the start); every: all the bands. pass > 1: a monitor goes on. */
+static void scan_passes(const int32_t (*ranges)[2], int count, bool every, int32_t next, int pass)
+{
+	g_next_khz = 0;
+	for (scan_pass = pass;; scan_pass++) {
+		/* Only the first pass is kept over a restart: a monitor would wear the flash. */
+		board_scan_start(g_cells, every && scan_pass == 1, next != 0 || scan_pass > 1);
+		g_n = scan_run_from(ranges, count, 100, g_stored ? 3 : CS_SHIFTS_WIDE, g_cells, next || scan_pass > 1 ? g_n : 0,
+				    SCAN_CELLS_MAX, &next);
+		if (every) g_next_khz = next;
+		scan_print(g_cells, g_n);
+		if (scan_pass == 1 || !g_stored) calibrate();
+		board_crystal(esp_sdr_get_freq_corr_ppb(), g_stored);
+		(void)known_prune(&scan_known, wall_clock_sure(), known_days, known_scans);
+		if (scan_known.changed) board_known_save();
+		board_paused(g_next_khz);
+		board_scan_done(g_cells, g_n);
+		if (next || !(once_more || (every && board_monitor(g_monitor)))) break;
+		P("monitor: pass %d done, again, until `stop`\n", scan_pass);
+		const struct scan_place m = {.n = (int16_t)g_n, .pass = scan_pass, .once = once_more, .from_khz = every ? 0 : ranges[0][0],
+					     .to_khz = every ? 0 : ranges[0][1]};
+		if (board_nap(&m)) break;
+	}
+	scan_pass = 1;
+}
+
+/* After a start that ended a monitor's deep sleep. */
+static void monitor_goes_on(const struct scan_place *p)
+{
+	const int32_t r[1][2] = {{p->from_khz, p->to_khz}};
+	const bool every = p->from_khz == 0;
+	g_n = p->n;
+	once_more = p->once;
+	board_busy(true);
+	scan_passes(every ? all_ranges : r, every ? (int)(sizeof(all_ranges) / sizeof(all_ranges[0])) : 1, every, 0, (int)p->pass + 1);
+	board_busy(false);
+	once_more = false;
+}
+
 /* scan | scan <band> | scan <from MHz> <to MHz> */
 static void cmd_scan(char **w, int n)
 {
@@ -100,25 +140,7 @@ static void cmd_scan(char **w, int n)
 		}
 		ranges = (const int32_t (*)[2])r, count = 1;
 	}
-	int32_t next = n == 1 && g_resume ? g_next_khz : 0;
-	g_next_khz = 0;
-	for (scan_pass = 1;; scan_pass++) {
-		/* Only the first pass is kept over a restart: a monitor would wear the flash. */
-		board_scan_start(g_cells, n == 1 && scan_pass == 1, next != 0 || scan_pass > 1);
-		g_n = scan_run_from(ranges, count, 100, g_stored ? 3 : CS_SHIFTS_WIDE, g_cells, next || scan_pass > 1 ? g_n : 0,
-				    SCAN_CELLS_MAX, &next);
-		if (n == 1) g_next_khz = next;
-		scan_print(g_cells, g_n);
-		if (scan_pass == 1 || !g_stored) calibrate();
-		board_crystal(esp_sdr_get_freq_corr_ppb(), g_stored);
-		(void)known_prune(&scan_known, wall_clock_sure(), known_days, known_scans);
-		if (scan_known.changed) board_known_save();
-		board_paused(g_next_khz);
-		board_scan_done(g_cells, g_n);
-		if (next || !(once_more || (n == 1 && board_monitor(g_monitor)))) break;
-		P("monitor: pass %d done, again, until `stop`\n", scan_pass);
-	}
-	scan_pass = 1;
+	scan_passes(ranges, count, n == 1, n == 1 && g_resume ? g_next_khz : 0, 1);
 }
 
 /* monitor on | off: the setting; monitor [from to]: scans again and again until `stop`, the setting stays as it is. */
@@ -187,12 +209,52 @@ static void cmd_settime(char **w, int n)
 	  "  It lasts until the power goes. A cell that broadcasts the time (SIB16) sets it by itself.\n");
 }
 
+/* "off", "never" or 0: 0; else whole seconds up to max; -1: neither. */
+static int rest_seconds(const char *w, int max)
+{
+	char *end;
+	if (!strcmp(w, "off") || !strcmp(w, "never")) return 0;
+	const long v = strtol(w, &end, 10);
+	return end != w && !*end && v >= 0 && v <= max ? (int)v : -1;
+}
+
+/* screen: the times; screen dim|off <seconds | never> */
+static void cmd_screen(char **w, int n)
+{
+	const int s = n == 3 ? rest_seconds(w[2], 300) : -1;
+	bool ok = n == 1;
+	for (int i = 0; i < UI_LIGHT_TIMES && n == 3 && !ok; i++) ok = s == ui_light_times[i] && (!strcmp(w[1], "dim") || !strcmp(w[1], "off"));
+	if (!board_has_screen()) P("screen: this board has none\n");
+	else if (!ok) P("usage: screen [dim | off  <never | 5 | 10 | 15 | 20 | 30 | 60 | 120 | 180 | 300>]\n");
+	else {
+		if (n == 3) board_screen_set(w[1][0] == 'd' ? s : -1, w[1][0] == 'o' ? s : -1);
+		board_rest_print();
+	}
+}
+
+/* pause: the monitor's; pause <seconds | off> [deep | light], pause deep | light */
+static void cmd_pause(char **w, int n)
+{
+	const char *const how = n > 1 ? w[n - 1] : "";
+	const int deep = !strcmp(how, "deep") ? 1 : !strcmp(how, "light") ? 0 : -1;
+	const bool timed = n == 3 || (n == 2 && deep < 0);
+	const int s = timed ? rest_seconds(w[1], BOARD_NAP_MAX) : -1;
+	if (!board_has_screen()) P("pause: not on this board\n");
+	else if ((timed && (s < 0 || (s > 0 && s < 5))) || (n == 3 && deep < 0)) P("usage: pause [off | <5 to %d seconds>] [deep | light]\n", BOARD_NAP_MAX);
+	else {
+		if (n > 1) board_pause_set(s, deep);
+		board_rest_print();
+	}
+}
+
 static void cmd_help(void)
 {
 	static const char *const lines[] = {
 		"scan                    every band; `scan 7` one band, `scan 2620 2690` from-to in MHz; `stop` ends it",
 		"stop                    ends a scan, a monitor or a lock; so do Ctrl-C and the Cardputer's G0",
 		"monitor [from to]       the same scan again and again; `monitor on|off` for every full scan",
+		"pause [<s>|off] [deep|light]  a monitor's pause after each scan, and its sleep (Cardputer); G0 wakes it, USB is off",
+		"screen dim|off <s>|never      when the Cardputer's screen dims and goes off without a key",
 		"known [clear]           the cells a scan listens to first, and when they were last heard",
 		"cells                   the table of the last scan again",
 		"logs [file [lines]]     the SD card's files; the last 40 lines of one, or that many (0: all); any key stops",
@@ -206,7 +268,7 @@ static void cmd_help(void)
 		"status                  what runs, the cells so far, the clock",
 		"heap                    free memory and flash",
 		"version, reset, help",
-		"While a scan runs, those that only show something, settime and monitor on|off work too.",
+		"While a scan runs, those that only show something, settime, screen, pause and monitor on|off work too.",
 	};
 	for (size_t i = 0; i < sizeof(lines) / sizeof(lines[0]); i++) P("  %s\n", lines[i]);
 }
@@ -322,6 +384,7 @@ static void cmd_status(bool busy)
 	if (busy) P("status: the radio works; pass %d, %d.%d %% done, %d cells so far\n", scan_pass, permille / 10, permille % 10, found);
 	else if (g_next_khz) P("status: a scan stopped at %ld.%ld MHz can go on; %d cells\n", (long)(g_next_khz / 1000), (long)(g_next_khz % 1000 / 100), g_n);
 	else P("status: nothing runs; %d cells in the last scan\n", g_n < 0 ? 0 : g_n);
+	if (board_has_screen()) board_rest_print();
 	P("status: monitor %s, clock %s%s, %d known cells\n", board_monitor(g_monitor) ? "on" : "off", now, wall_clock() ? " UTC" : "", scan_known.n);
 }
 
@@ -351,6 +414,8 @@ static bool run_command(char **w, int n)
 	else if (!strcmp(w[0], "nr") && n <= 2) cmd_nr(w, n);
 	else if (!strcmp(w[0], "xtal")) cmd_xtal(w, n);
 	else if (!strcmp(w[0], "settime") && n <= 4) cmd_settime(w, n);
+	else if (!strcmp(w[0], "screen") && n <= 3) cmd_screen(w, n);
+	else if (!strcmp(w[0], "pause") && n <= 3) cmd_pause(w, n);
 	else if (!strcmp(w[0], "help") || !strcmp(w[0], "?")) cmd_help();
 	else if (!strcmp(w[0], "selftest")) scan_selftest();
 	else if (!strcmp(w[0], "diag") && n == 2) { /* one raster point, every step printed; the crystal is not stored */
@@ -399,7 +464,7 @@ static void busy_command(char *line)
 		if (found > 0) scan_print(g_cells, found);
 		else P("cells: none so far\n");
 	} else if ((n == 1 && (!strcmp(c, "known") || !strcmp(c, "xtal") || !strcmp(c, "heap"))) || !strcmp(c, "help") || !strcmp(c, "?") ||
-		   !strcmp(c, "logs") || !strcmp(c, "settime") ||
+		   !strcmp(c, "logs") || !strcmp(c, "settime") || !strcmp(c, "screen") || !strcmp(c, "pause") ||
 		   (n == 2 && !strcmp(c, "monitor") && (!strcmp(w[1], "on") || !strcmp(w[1], "off")))) {
 		(void)run_command(w, n);
 	} else {
@@ -460,7 +525,10 @@ static void scan_task(void *arg)
 	board_crystal(ppb, g_stored);
 	board_diag_info(build_stamp, "press d", "40");
 	board_known_load();
-	if (rc == 0) {
+	struct scan_place nap = {0};
+	const bool again = rc == 0 && board_nap_over(g_cells, SCAN_CELLS_MAX, &nap);
+	if (rc == 0 && !again) {
+		if (nap.pass > 0) g_n = nap.n; /* a monitor that ended in its pause */
 		int kept = -1;
 		g_next_khz = board_scan_restore(g_cells, SCAN_CELLS_MAX, &kept);
 		if (g_next_khz) g_n = kept;
@@ -468,7 +536,12 @@ static void scan_task(void *arg)
 		if (why == ESP_RST_PANIC || why == ESP_RST_INT_WDT || why == ESP_RST_TASK_WDT || why == ESP_RST_BROWNOUT)
 			board_message(why == ESP_RST_BROWNOUT ? "restarted: low battery" : "restarted after a crash");
 	}
-	board_started();
+	if (again) {
+		board_started_again();
+		monitor_goes_on(&nap);
+	} else {
+		board_started();
+	}
 	board_frame();
 	static const struct lab_shell shell = {build_stamp, no_sim, sim_none, sim_clear, run};
 	lab_shell_run(&shell);

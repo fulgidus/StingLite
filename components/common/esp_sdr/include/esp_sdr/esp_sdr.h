@@ -34,6 +34,9 @@ enum esp_sdr_rate {
 
 /** Bring the radio up and tune the default frequency (safe to repeat). 0, -ENODEV (no Wi-Fi driver), -EIO. */
 int esp_sdr_init(void);
+/* Around the chip's sleep: the radio off, and on again as it was (after esp_sdr_init(); its registers must keep their power). */
+void esp_sdr_sleep(void);
+void esp_sdr_wake(void);
 
 /* true once esp_sdr_init() has brought the radio up. Read only (diagnostics that need the radio). */
 extern bool esp_sdr_ready;

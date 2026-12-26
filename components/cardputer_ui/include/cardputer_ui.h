@@ -68,6 +68,12 @@ void cardputer_ui_diag_info(const char *stamp, const char *heap, const char *gai
 void cardputer_ui_summary(const char *line, enum ui_level level);
 /* Draw the current state with the model given. */
 void cardputer_ui_render(const struct ui_state *s, const struct ui_model *m);
+/* The screen's brightness; off: nothing needs to be drawn. */
+void cardputer_ui_light(enum ui_light light);
+/* The chip sleeps, until the time is over or G0. Back only from light sleep. */
+enum cp_woke { CP_WOKE_UNKNOWN, CP_WOKE_TIMER, CP_WOKE_BUTTON };
+enum cp_woke cardputer_ui_sleep(uint32_t seconds, bool deep);
+enum cp_woke cardputer_ui_woke(void);
 /* The next key pressed, UI_KEY_NONE when none is waiting. The G0 button is s, on any page. */
 struct ui_event cardputer_ui_event(void);
 /* One key through ui_state_key(), and the action it fires. The caller redraws. */

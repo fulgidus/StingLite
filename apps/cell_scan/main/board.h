@@ -38,6 +38,19 @@ void board_monitor_set(bool on);
 void board_paused(int32_t khz);
 /* At the start: the scan that a restart cut, into cells; its next point and *n, or 0. */
 int32_t board_scan_restore(struct cell *cells, int max, int *n);
+/* A monitor's pause after a pass, with the sleep that Settings asks for; m: pass, range, once and n. True: stopped in it. No
+ * pause set: false at once. Deep sleep does not come back: after the start board_nap_over() has the cells and *p, true when
+ * the monitor goes on. */
+struct scan_place;
+bool board_nap(const struct scan_place *m);
+bool board_nap_over(struct cell *cells, int max, struct scan_place *p);
+/* The start after such a pause: no splash, no tune, the screen at rest. */
+void board_started_again(void);
+/* The console's settings for the screen's rest and the pause; -1: as it is. */
+enum { BOARD_NAP_MAX = 86400 };
+void board_screen_set(int dim_s, int dark_s);
+void board_pause_set(int seconds, int deep);
+void board_rest_print(void);
 /* After board_display_init(): the settings and the start sound behind a splash of 3 s; a key ends it sooner. */
 void board_started(void);
 

@@ -183,6 +183,18 @@ int main(void)
 	fail = chk(ui_state_key(&s, key(UI_KEY_ENTER), &m) == UI_ACT_SETTING, "enter changes a setting, also in a scan", fail);
 	m.run = UI_RUN_IDLE;
 	/* the log folder's name */
+	fail = chk(ui_light_of(1000, 0, 0) == UI_LIGHT_FULL && ui_light_of(9, 10, 30) == UI_LIGHT_FULL && ui_light_of(10, 10, 30) == UI_LIGHT_DIM &&
+		   ui_light_of(30, 10, 30) == UI_LIGHT_OFF && ui_light_of(30, 60, 30) == UI_LIGHT_OFF && ui_light_of(1000, 5, 0) == UI_LIGHT_DIM,
+		   "the screen dims, goes off, or never does", fail);
+	{
+		int v = 0, steps = 0;
+		char t[3][12];
+		do v = ui_time_next(ui_light_times, UI_LIGHT_TIMES, v), steps++; while (v && steps < 50);
+		ui_time_text(t[0], 0), ui_time_text(t[1], 45), ui_time_text(t[2], 180);
+		fail = chk(steps == UI_LIGHT_TIMES && ui_time_next(ui_light_times, UI_LIGHT_TIMES, 45) == 60 && ui_time_next(ui_light_times, UI_LIGHT_TIMES, 999) == 0,
+			   "a time goes through the whole list, also from a value outside it", fail);
+		fail = chk(!strcmp(t[0], "off") && !strcmp(t[1], "45 s") && !strcmp(t[2], "3 min"), "times as text", fail);
+	}
 	s.set = UI_SET_MONITOR;
 	fail = chk(ui_state_key(&s, key(UI_KEY_ENTER), &m) == UI_ACT_SETTING && s.set == UI_SET_MONITOR, "enter switches the monitor", fail);
 	s.set = UI_SET_FOLDER;

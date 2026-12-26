@@ -123,6 +123,10 @@ void cardputer_ui_render(const struct ui_state *s, const struct ui_model *m)
 	case UI_PAGE_OVERVIEW:
 		if (m->run == UI_RUN_LOCK) {
 			fmt_line(lines[n++], UI_C_LIVE "following a cell: see Meter");
+		} else if (m->pausing) {
+			char t[12];
+			ui_time_text(t, m->pause_s);
+			fmt_line(lines[n++], UI_C_WARN "pause" UI_C_TEXT " %s, %s sleep" UI_C_LABEL "  G0 ends it", t, m->deep ? "deep" : "light");
 		} else if (m->run == UI_RUN_SCAN) {
 			char pass[20] = "";
 			if (m->pass) (void)snprintf(pass, sizeof(pass), "  pass %d", m->pass);
@@ -271,6 +275,8 @@ void cardputer_ui_render(const struct ui_state *s, const struct ui_model *m)
 		enum { shown = UI_CONTENT_ROWS - 2 }; /* the rest scrolls; two rows below for the help and the card */
 		const int first = s->set < shown / 2 ? 0 : s->set > UI_SET_COUNT - 1 - shown / 2 ? UI_SET_COUNT - shown : s->set - shown / 2;
 
+		char t[12];
+
 		sel = s->set - first;
 		for (int i = first; i < first + shown; i++) switch ((enum ui_setting)i) {
 		case UI_SET_SOUND: fmt_line(lines[n++], "sound        %s", m->sound ? sound[m->sound_state] : UI_C_LABEL "off"); break;
@@ -278,6 +284,22 @@ void cardputer_ui_render(const struct ui_state *s, const struct ui_model *m)
 			fmt_line(lines[n++], "audio test   %s", !m->sound_tested ? UI_C_LABEL "enter plays them all"
 				 : m->sound_state == UI_SOUND_OK ? UI_C_GOOD "played" : sound[m->sound_state] + strlen(UI_C_BAD "on, "));
 			break;
+		case UI_SET_DIM:
+			ui_time_text(t, m->dim_s);
+			if (m->dim_s) fmt_line(lines[n++], "screen dims  after %s", t);
+			else fmt_line(lines[n++], "screen dims  " UI_C_LABEL "never");
+			break;
+		case UI_SET_DARK:
+			ui_time_text(t, m->dark_s);
+			if (m->dark_s) fmt_line(lines[n++], "screen off   after %s", t);
+			else fmt_line(lines[n++], "screen off   " UI_C_LABEL "never");
+			break;
+		case UI_SET_PAUSE:
+			ui_time_text(t, m->pause_s);
+			if (m->pause_s) fmt_line(lines[n++], "  pause      %s after each scan", t);
+			else fmt_line(lines[n++], "  pause      " UI_C_LABEL "none");
+			break;
+		case UI_SET_SLEEP: fmt_line(lines[n++], "  sleep      %s", m->deep ? "deep" : "light"); break;
 		case UI_SET_LOG: fmt_line(lines[n++], "log on SD    %s", log[m->log]); break;
 		case UI_SET_SERIAL: fmt_line(lines[n++], "serial on SD %s", m->serial ? UI_C_WARN "on" : UI_C_LABEL "off"); break;
 		case UI_SET_FOLDER:
@@ -299,6 +321,9 @@ void cardputer_ui_render(const struct ui_state *s, const struct ui_model *m)
 		if (s->edit) fmt_line(lines[n++], UI_C_LABEL "letters, digits and -");
 		else if (s->set == UI_SET_SERIAL) fmt_line(lines[n++], UI_C_WARN "shows where you are, even with anon");
 		else if (s->set == UI_SET_MONITOR) fmt_line(lines[n++], UI_C_LABEL "G0 starts it; sounds only for news");
+		else if (s->set == UI_SET_DIM || s->set == UI_SET_DARK) fmt_line(lines[n++], UI_C_LABEL "without a key; the next one wakes it");
+		else if (s->set == UI_SET_PAUSE) fmt_line(lines[n++], UI_C_LABEL "asleep: no USB; G0 ends the monitor");
+		else if (s->set == UI_SET_SLEEP) fmt_line(lines[n++], UI_C_LABEL "%s", m->deep ? "uses least, starts again after it" : "uses more, goes on where it was");
 		else if (s->set == UI_SET_DAYS) fmt_line(lines[n++], UI_C_LABEL "%d known; by date if the clock is set", m->known);
 		else if (s->set == UI_SET_SCANS) fmt_line(lines[n++], UI_C_LABEL "%d known; for those without a date", m->known);
 		else fmt_line(lines[n++], UI_C_LABEL "log: %s", log_what[m->log]);
@@ -437,6 +462,9 @@ enum ui_sound cardputer_ui_sound_cell(enum ui_level level)
 	return s_ready ? cp_sound(level == UI_LVL_BAD ? CP_SOUND_ALARM : level == UI_LVL_WARN ? CP_SOUND_HINT : CP_SOUND_NEW) : UI_SOUND_ERROR;
 }
 
+void cardputer_ui_light(enum ui_light light) { cp_display_light(light == UI_LIGHT_OFF ? 0 : light == UI_LIGHT_DIM ? 12 : 100); }
+enum cp_woke cardputer_ui_sleep(uint32_t seconds, bool deep) { return s_ready ? cp_sleep(seconds, deep) : CP_WOKE_UNKNOWN; }
+enum cp_woke cardputer_ui_woke(void) { return cp_woke(); }
 enum ui_sd cardputer_ui_sd_open(void) { return cp_sd_open(); }
 void cardputer_ui_sd_folder(const char *name) { cp_sd_folder(name); }
 void cardputer_ui_serial(const struct serial_tail *t) { s_serial = t; }

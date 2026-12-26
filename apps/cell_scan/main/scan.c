@@ -90,6 +90,16 @@ static bool stop_or_command(void)
 }
 
 
+bool scan_wait(uint32_t ms)
+{
+	for (const int64_t end = esp_timer_get_time() + (int64_t)ms * 1000; esp_timer_get_time() < end; sdr_sleep_ms(20))
+		if (stop_or_command()) {
+			g_key = false;
+			return true;
+		}
+	return false;
+}
+
 int scan_tune(int32_t khz)
 {
 	const int32_t mhz = (khz + 500) / 1000;

@@ -9,6 +9,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "cardputer_ui.h"
 #include "sound_tones.h"
 #include "ui_layout.h"
 #include "ui_state.h"
@@ -19,6 +20,10 @@ int cp_display_init(void);
  * UI_BAR, a byte 1 + percent and a byte with the width in characters draw a bar. sel: the selected line's background. */
 void cp_row_text(int row, const char *text, bool sel);
 void cp_row_top(int row, const char *text, struct ui_batt batt, enum ui_run run, bool paused, bool usb, enum ui_clock clock, unsigned tick);
+
+/* The backlight, 0..100 %, and the panel's own sleep with the backlight off. */
+void cp_display_light(int percent);
+void cp_display_sleep(bool on);
 
 #define UI_C_TEXT  "\x01"
 #define UI_C_LABEL "\x02"	/* what a value is; also what is not known */
@@ -37,6 +42,11 @@ bool cp_kbd_ready(void);
 /* The G0 button: 0 on success; true once for each press. */
 int cp_btn_init(void);
 bool cp_btn_hit(void);
+
+/* cardputer_sleep.c: sleeps; back only from light sleep (UNKNOWN: it did not sleep). cp_woke(): what ended the last sleep, also
+ * after a start from deep sleep, unless another program ran in between. */
+enum cp_woke cp_sleep(uint32_t seconds, bool deep);
+enum cp_woke cp_woke(void);
 
 /* Another device on the keyboard's I2C bus (400 kHz). */
 struct i2c_master_dev_t;
