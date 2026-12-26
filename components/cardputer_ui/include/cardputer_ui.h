@@ -11,6 +11,7 @@
 
 #include "serial_tail.h"
 #include "ui_layout.h"
+#include "ui_png.h"
 #include "ui_state.h"
 
 /* The quick actions a key can fire (ui_action), wired by the app. Any field may be NULL. */
@@ -23,6 +24,7 @@ struct ui_actions {
 	void (*diag)(void);
 	void (*reset)(void);
 	void (*setting)(enum ui_setting which);  /* its next value */
+	void (*shot)(void);
 };
 
 enum { UI_CELLS_MAX = 64 }; /* 32 of this run and 32 earlier ones */
@@ -71,6 +73,10 @@ void cardputer_ui_diag_info(const char *stamp, const char *heap, const char *gai
 void cardputer_ui_summary(const char *line, enum ui_level level);
 /* Draw the current state with the model given. */
 void cardputer_ui_render(const struct ui_state *s, const struct ui_model *m);
+/* The same as a PNG of about 17 KB, given to put in pieces; the panel does not change. True: put took all of it. */
+bool cardputer_ui_shot(const struct ui_state *s, const struct ui_model *m, ui_png_put put, void *arg);
+/* A message in place of the key legend, until "". */
+void cardputer_ui_note(const char *text);
 /* The screen's brightness; off: nothing needs to be drawn. */
 void cardputer_ui_light(enum ui_light light);
 /* The chip sleeps, until the time is over or G0. Back only from light sleep. */

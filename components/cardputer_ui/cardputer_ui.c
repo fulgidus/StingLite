@@ -20,6 +20,7 @@ static const struct serial_tail *s_serial;
 static bool s_ready;
 static char s_stamp[40], s_heap[48], s_gain[24], s_summary[UI_COLS + 1];
 static enum ui_level s_summary_level;
+static char s_note[UI_COLS + 1];
 
 enum { LINE = UI_COLS + 25 };	/* a row with the colour changes in it */
 
@@ -63,7 +64,7 @@ static void draw_screen(const struct ui_state *s, const struct ui_model *m, cons
 	ui_top_row(s->help ? "Keys" : ui_state_title(s), m->batt_pct, m->host || m->charging, row);
 	cp_row_top(0, row, batt, m->run, m->paused, m->usb, m->clock, m->tick);
 	for (int i = 0; i < UI_CONTENT_ROWS; i++) cp_row_text(1 + i, i < n ? lines[i] : "", i == sel);
-	ui_hint_row(ui_state_hint(s, m), row);
+	ui_hint_row(s_note[0] ? s_note : ui_state_hint(s, m), row);
 	cp_row_text(UI_ROWS - 1, row, false);
 }
 
@@ -97,7 +98,7 @@ void cardputer_ui_show_help(const struct ui_model *m)
 		UI_C_LIVE "enter" UI_C_TEXT "  open the cell / follow it",
 		UI_C_LIVE "l" UI_C_TEXT "  follow the strongest cell",
 		UI_C_LIVE "esc (`)" UI_C_TEXT "  back to Overview",
-		UI_C_LIVE "d" UI_C_TEXT " diag  " UI_C_LIVE "r" UI_C_TEXT " restart  " UI_C_LIVE "?" UI_C_TEXT " these keys",
+		UI_C_LIVE "d" UI_C_TEXT " diag  " UI_C_LIVE "r" UI_C_TEXT " restart  " UI_C_LIVE "c" UI_C_TEXT " screenshot",
 		UI_C_GOOD "clean " UI_C_WARN "hint " UI_C_BAD "suspicious " UI_C_LABEL "not read",
 	};
 	struct ui_state hs = {.page = UI_PAGE_OVERVIEW, .sel = 0, .help = true};
@@ -388,6 +389,16 @@ void cardputer_ui_render(const struct ui_state *s, const struct ui_model *m)
 	draw_screen(s, m, lp, n, sel);
 }
 
+bool cardputer_ui_shot(const struct ui_state *s, const struct ui_model *m, ui_png_put put, void *arg)
+{
+	if (!s_ready || !s || !m) return false;
+	cp_shot_begin(put, arg);
+	cardputer_ui_render(s, m);
+	return cp_shot_end();
+}
+
+void cardputer_ui_note(const char *text) { (void)snprintf(s_note, sizeof(s_note), "%s", text); }
+
 struct ui_event cardputer_ui_event(void)
 {
 	if (!s_ready) return (struct ui_event){UI_KEY_NONE, 0};
@@ -405,6 +416,7 @@ void cardputer_ui_key(struct ui_state *s, struct ui_event e, const struct ui_mod
 	case UI_ACT_XTAL: if (s_actions.xtal) s_actions.xtal(); break;
 	case UI_ACT_DIAG: if (s_actions.diag) s_actions.diag(); break;
 	case UI_ACT_RESET: if (s_actions.reset) s_actions.reset(); break;
+	case UI_ACT_SHOT: if (s_actions.shot) s_actions.shot(); break;
 	case UI_ACT_SETTING: if (s_actions.setting) s_actions.setting((enum ui_setting)s->set); break;
 	default: break;
 	}

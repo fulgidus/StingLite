@@ -1002,6 +1002,121 @@ void board_frame(void)
 	cardputer_ui_render(s, &m);
 }
 
+/* The screenshot's name: with the date, or the next free number while the clock is not set. */
+static int g_shot_no;
+static void shot_number(const char *name, long bytes)
+{
+	int no;
+
+	(void)bytes;
+	if (strlen(name) == 13 && sscanf(name, "shot-%4d.png", &no) == 1 && no > g_shot_no) g_shot_no = no;
+}
+
+enum { SHOT_NAME = 32 };
+
+static void shot_name(char out[SHOT_NAME])
+{
+	char at[WALL_CLOCK_TEXT];
+	const int64_t now = wall_clock();
+
+	if (now) { /* "2026-12-26 19:03:10" */
+		wall_clock_text(now, at);
+		(void)snprintf(out, SHOT_NAME, "shots/shot-%.2s%.2s%.2s-%.2s%.2s%.2s.png", at + 2, at + 5, at + 8, at + 11, at + 14, at + 17);
+		return;
+	}
+	g_shot_no = 0;
+	cardputer_ui_sd_list("shots", shot_number);
+	(void)snprintf(out, SHOT_NAME, "shots/shot-%04d.png", g_shot_no % 9999 + 1);
+}
+
+static bool to_file(void *arg, const void *p, size_t n) { return fwrite(p, 1, n, arg) == n; }
+
+static bool write_shot(FILE *f, void *arg)
+{
+	struct ui_model m;
+
+	(void)arg;
+	board_model(&m);
+	return cardputer_ui_shot(&g_state, &m, to_file, f);
+}
+
+static int64_t g_note_end;	/* 0: no message in place of the key legend */
+
+static void note(const char *text)
+{
+	cardputer_ui_note(text);
+	g_note_end = text[0] ? esp_timer_get_time() + 3000000 : 0;
+}
+
+/* The c key: the screen as it is, onto the card. */
+static void shot_key(void)
+{
+	char name[SHOT_NAME], text[UI_COLS + 1];
+
+	note("");
+	log_card(); /* perhaps it was put in only now */
+	if (!card_begin()) {
+		note("screenshot: no SD card");
+		return;
+	}
+	shot_name(name);
+	const bool ok = cardputer_ui_sd_save(name, write_shot, NULL);
+	if (!ok) g_model.sd = UI_SD_ERROR;
+	card_end();
+	(void)snprintf(text, sizeof(text), ok ? "saved %s" : "screenshot: the card took no file", name);
+	note(text);
+}
+
+/* Base64 lines of 76 characters on the console. */
+struct shot_text { uint8_t in[57]; size_t n; };
+
+static void shot_line(struct shot_text *t)
+{
+	static const char digit[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+	char out[78];
+	size_t at = 0;
+
+	if (!t->n) return;
+	for (size_t i = 0; i < t->n; i += 3) {
+		const uint32_t v = (uint32_t)t->in[i] << 16 | (i + 1 < t->n ? (uint32_t)t->in[i + 1] << 8 : 0) | (i + 2 < t->n ? t->in[i + 2] : 0);
+
+		out[at++] = digit[v >> 18];
+		out[at++] = digit[v >> 12 & 63];
+		out[at++] = i + 1 < t->n ? digit[v >> 6 & 63] : '=';
+		out[at++] = i + 2 < t->n ? digit[v & 63] : '=';
+	}
+	out[at++] = '\n';
+	(void)sdr_console_write(out, at);
+	t->n = 0;
+}
+
+static bool to_console(void *arg, const void *p, size_t n)
+{
+	struct shot_text *t = arg;
+
+	for (const uint8_t *b = p; n--; b++) {
+		t->in[t->n++] = *b;
+		if (t->n == sizeof(t->in)) shot_line(t);
+	}
+	return true;
+}
+
+void board_shot(void)
+{
+	struct shot_text t = {.n = 0};
+	struct ui_model m;
+
+	board_model(&m);
+	sdr_console_set_tap(NULL); /* not into serial.txt, nor on the Serial page */
+	sdr_console_printf("-----BEGIN PNG-----\n");
+	const bool ok = cardputer_ui_shot(&g_state, &m, to_console, &t);
+	shot_line(&t);
+	sdr_console_printf("-----END PNG-----\n");
+	sdr_console_set_tap(serial_tap);
+	if (!ok) sdr_console_printf("screenshot: the screen did not start\n");
+	board_frame();
+}
+
 static void stop_running(void)
 {
 	g_stop = g_model.stopping = true;
@@ -1013,6 +1128,10 @@ static void board_keys(void)
 	const struct ui_event e = cardputer_ui_event();
 	struct ui_model m;
 
+	if (g_note_end && (e.key != UI_KEY_NONE || esp_timer_get_time() > g_note_end)) {
+		note("");
+		board_frame();
+	}
 	if (e.key == UI_KEY_NONE) {
 		light_tick();
 		return;
@@ -1066,7 +1185,7 @@ static int board_getc(void)
 void board_display_init(const struct board_actions *b)
 {
 	const struct ui_actions a = {.scan = b->scan, .scan_new = b->scan_new, .stop = stop_running, .lock = b->lock,
-				     .xtal = b->xtal, .diag = b->diag, .reset = b->reset, .setting = setting};
+				     .xtal = b->xtal, .diag = b->diag, .reset = b->reset, .setting = setting, .shot = shot_key};
 
 	const int rc = cardputer_ui_init(&a);
 	g_key_us = INT64_MIN / 2; /* board_started() starts the screen's time; after a pause it stays at rest until a key */
@@ -1118,6 +1237,7 @@ void board_known_save(void)
 }
 void board_known_clear(void) { (void)board_value_clear(known_key); }
 void board_logs(const char *name, int lines) { (void)name; (void)lines; sdr_console_printf("logs: this board has no SD card\n"); }
+void board_shot(void) { sdr_console_printf("screenshot: this board has no screen\n"); }
 void board_make_room(void) {}
 void board_known_print(int32_t khz, int pci) { (void)khz; (void)pci; sdr_console_printf("known: this board has no SD card\n"); }
 void board_message(const char *line) { (void)line; }

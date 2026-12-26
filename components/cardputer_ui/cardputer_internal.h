@@ -12,6 +12,7 @@
 #include "cardputer_ui.h"
 #include "sound_tones.h"
 #include "ui_layout.h"
+#include "ui_png.h"
 #include "ui_state.h"
 
 /* cardputer_display.c: 0 on success, negative on an ESP-IDF error. One call per text row (0..10). */
@@ -27,6 +28,9 @@ void cp_display_sleep(bool on);
 
 /* The splash logo, on the rows row to row + 2. */
 void cp_logo(int row);
+/* Between the two, everything drawn goes into a PNG in place of the panel: all the rows once, from the top. True: written. */
+void cp_shot_begin(ui_png_put put, void *arg);
+bool cp_shot_end(void);
 
 #define UI_C_TEXT  "\x01"
 #define UI_C_LABEL "\x02"	/* what a value is; also what is not known */

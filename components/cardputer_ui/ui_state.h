@@ -88,6 +88,7 @@ enum ui_action {
 	UI_ACT_DIAG,
 	UI_ACT_RESET,
 	UI_ACT_HELP,
+	UI_ACT_SHOT,        /* the screen as a picture on the SD card; the help stays open */
 	UI_ACT_SETTING,     /* the next value of setting ui_state.set */
 };
 
@@ -108,7 +109,7 @@ int ui_time_next(const uint16_t *list, int n, int s);
 void ui_time_text(char out[12], int s);
 const char *ui_state_title(const struct ui_state *s);
 const char *ui_state_hint(const struct ui_state *s, const struct ui_model *m);
-/* Quick actions: s scan, n new scan, l lock, x xtal, d diag, r reset, ? / h help. 0: none. */
+/* Quick actions: s scan, n new scan, l lock, x xtal, d diag, r reset, c screenshot, ? / h help. 0: none. */
 enum ui_action ui_action_of(char ch);
 
 #endif

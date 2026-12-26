@@ -75,6 +75,9 @@ enum ui_action ui_action_of(char ch)
 	case 'r':
 	case 'R':
 		return UI_ACT_RESET;
+	case 'c':
+	case 'C':
+		return UI_ACT_SHOT;
 	case '?':
 	case 'h':
 	case 'H':
@@ -139,7 +142,8 @@ enum ui_action ui_state_key(struct ui_state *s, struct ui_event e, const struct 
 	}
 	if (s->edit) return edit_key(s, e);
 
-	if (s->help) {		/* any key only closes the legend */
+	if (s->help) {		/* any key only closes the legend, but it can have its picture taken */
+		if (e.key == UI_KEY_ASCII && ui_action_of(e.ch) == UI_ACT_SHOT) return UI_ACT_SHOT;
 		s->help = false;
 		return UI_ACT_NONE;
 	}

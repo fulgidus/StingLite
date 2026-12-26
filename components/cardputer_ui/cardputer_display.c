@@ -138,9 +138,74 @@ static void strip_text(const char *s, int first)
 	}
 }
 
+/* A screenshot: there is no picture in memory, so the rows are drawn once more, into a PNG. */
+static struct ui_png s_png;
+static bool s_shot;
+static int s_shot_y;	/* its next line */
+
+static const uint16_t more_colours[] = {COL_BG, COL_TITLE, COL_SEL, COL_LOGO, COL_LOGO_LINE};
+enum { N_COLOURS = sizeof(colours) / sizeof(colours[0]), N_MORE = sizeof(more_colours) / sizeof(more_colours[0]) };
+_Static_assert(N_COLOURS + N_MORE <= UI_PNG_COLOURS, "a colour more than the screenshot's PNG can have");
+
+static uint16_t shot_colour(int i) { return i < N_COLOURS ? colours[i] : more_colours[i - N_COLOURS]; }
+
+/* The lines up to y are black: the margins between and around the rows. */
+static void shot_blank(int y)
+{
+	static const uint8_t black[CP_LCD_W];
+
+	for (; s_shot_y < y; s_shot_y++) ui_png_row(&s_png, black);
+}
+
+static void shot_strip(int y, int h)
+{
+	shot_blank(y);
+	for (int r = 0; r < h; r++, s_shot_y++) {
+		uint8_t *px = (uint8_t *)&s_strip[r * CP_LCD_W]; /* over the pixels, which nobody needs any more: little stack is left */
+
+		for (int x = 0; x < CP_LCD_W; x++) {
+			const uint16_t c = s_strip[r * CP_LCD_W + x];
+			int i = 0;
+
+			while (i < N_COLOURS + N_MORE - 1 && shot_colour(i) != c) i++;
+			px[x] = (uint8_t)i;
+		}
+		ui_png_row(&s_png, px);
+	}
+}
+
+void cp_shot_begin(ui_png_put put, void *arg)
+{
+	uint8_t rgb[N_COLOURS + N_MORE][3];
+
+	for (int i = 0; i < N_COLOURS + N_MORE; i++) {
+		const uint16_t c = (uint16_t)(shot_colour(i) << 8 | shot_colour(i) >> 8);
+
+		rgb[i][0] = (uint8_t)((c >> 11) * 255 / 31);
+		rgb[i][1] = (uint8_t)((c >> 5 & 63) * 255 / 63);
+		rgb[i][2] = (uint8_t)((c & 31) * 255 / 31);
+	}
+	ui_png_begin(&s_png, put, arg, CP_LCD_W, CP_LCD_H, rgb, N_COLOURS + N_MORE);
+	memset(s_shown, 0, sizeof(s_shown));
+	s_shot_y = 0;
+	s_shot = true;
+}
+
+bool cp_shot_end(void)
+{
+	shot_blank(CP_LCD_H);
+	s_shot = false;
+	memset(s_shown, 0, sizeof(s_shown)); /* the panel may show something older */
+	return ui_png_end(&s_png);
+}
+
 /* The strip to the panel at line y. draw_bitmap only queues it: wait until it is out, the next row reuses the buffer. */
 static void strip_send(int y, int h)
 {
+	if (s_shot) {
+		shot_strip(y, h);
+		return;
+	}
 	esp_lcd_panel_draw_bitmap(s_panel, 0, y, CP_LCD_W, y + h, s_strip);
 	esp_lcd_panel_io_tx_param(s_io, -1, NULL, 0);
 }

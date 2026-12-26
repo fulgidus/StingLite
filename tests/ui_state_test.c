@@ -257,11 +257,21 @@ int main(void)
 	s.page = UI_PAGE_OVERVIEW;
 	fail = chk(ui_state_hint(&s, &m) != NULL && ui_state_hint(&s, NULL)[0] != 0, "hint non-empty", fail);
 
+	{
+		struct ui_state h = {.page = UI_PAGE_CELLS, .help = true};
+		struct ui_model busy = {.run = UI_RUN_SCAN};
+		fail = chk(ui_state_key(&h, ch('c'), &busy) == UI_ACT_SHOT && h.help && h.page == UI_PAGE_CELLS, "a screenshot of the help, also during a scan", fail);
+		h.help = false;
+		h.edit = true;
+		h.text[0] = '\0';
+		fail = chk(ui_state_key(&h, ch('c'), &busy) == UI_ACT_NONE && !strcmp(h.text, "c"), "c is a letter in a name", fail);
+	}
+
 	/* the letter map */
 	fail = chk(ui_action_of('s') == UI_ACT_SCAN && ui_action_of('l') == UI_ACT_LOCK
 		   && ui_action_of('x') == UI_ACT_XTAL && ui_action_of('d') == UI_ACT_DIAG
 		   && ui_action_of('r') == UI_ACT_RESET && ui_action_of('?') == UI_ACT_HELP
-		   && ui_action_of('h') == UI_ACT_HELP && ui_action_of('z') == UI_ACT_NONE
+		   && ui_action_of('c') == UI_ACT_SHOT && ui_action_of('h') == UI_ACT_HELP && ui_action_of('z') == UI_ACT_NONE
 		   && ui_action_of('S') == UI_ACT_SCAN && ui_action_of('n') == UI_ACT_NEW, "ui_action_of map", fail);
 
 	printf(fail ? "%d FAILED\n" : "ui state ok\n", fail);

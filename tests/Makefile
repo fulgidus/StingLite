@@ -6,7 +6,7 @@ LTE_PHY := ../components/common/lte_phy/system_info.c
 SCAN_VERDICT := ../apps/cell_scan/main/scan_verdict.c
 SIB1_APP := ../apps/cell_scan/main/sib1.c
 
-TESTS := sib_golden sib1_golden sib1_app_golden scan_verdict_test sib1_incomplete_test sib1_anomaly_test si_schedule_test priority_hint_test identity_check_test verdict_led_test mib_combine_test rnti_chase_test foreign_dl_test imsi_request_test sib1_wide_test sib1_tdd_test mib_accept_test si_reader_test ui_layout_test ui_logo_test ui_state_test kbd_decode_test scan_log_test sound_tones_test serial_tail_test known_test busy_line_test
+TESTS := sib_golden sib1_golden sib1_app_golden scan_verdict_test sib1_incomplete_test sib1_anomaly_test si_schedule_test priority_hint_test identity_check_test verdict_led_test mib_combine_test rnti_chase_test foreign_dl_test imsi_request_test sib1_wide_test sib1_tdd_test mib_accept_test si_reader_test ui_layout_test ui_logo_test ui_png_test ui_state_test kbd_decode_test scan_log_test sound_tones_test serial_tail_test known_test busy_line_test
 
 all: $(TESTS)
 
@@ -70,6 +70,9 @@ ui_layout_test: ui_layout_test.c ../components/cardputer_ui/ui_layout.c
 ui_logo_test: ui_logo_test.c ../components/cardputer_ui/ui_logo.c
 	$(CC) $(CFLAGS) -I ../components/cardputer_ui $^ -o $@
 
+ui_png_test: ui_png_test.c ../components/cardputer_ui/ui_png.c
+	$(CC) $(CFLAGS) -I ../components/cardputer_ui $^ -o $@
+
 ui_state_test: ui_state_test.c ../components/cardputer_ui/ui_state.c
 	$(CC) $(CFLAGS) -I ../components/cardputer_ui $^ -o $@
 
@@ -112,6 +115,7 @@ test: $(TESTS)
 	./si_reader_test
 	./ui_layout_test
 	./ui_logo_test
+	./ui_png_test
 	./ui_state_test
 	./kbd_decode_test
 	./known_test

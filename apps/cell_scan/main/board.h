@@ -62,6 +62,8 @@ void board_known_clear(void);
 void board_known_print(int32_t khz, int pci);
 /* The SD card's files, or the last lines of one (0: all). It only reads. */
 void board_logs(const char *name, int lines);
+/* The screen as a PNG in base64 on the console, between BEGIN and END lines (scripts/screenshot.py). */
+void board_shot(void);
 /* The flash is full: removes what this program can do without there. Other programs' values stay. */
 void board_make_room(void);
 

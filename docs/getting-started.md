@@ -39,9 +39,10 @@ gives you.
 | `settime <time>` / `settime` | Sets the clock (UTC, or with the hours ahead of it): `settime 2026-12-25 11:22 +1`; from a computer `echo "settime $(date +%s)" > /dev/ttyACM0` in a second terminal. Without a time: what it is and how to set it. A cell that broadcasts SIB16 sets it too. Lost when the power goes |
 | `pause <seconds> [deep\|light]` / `pause off` / `pause` | Cardputer: a monitor's pause after each scan, 5 seconds to a day, and the chip's sleep in it; alone: what is set and how the last pause went |
 | `screen dim <seconds>` / `screen off <seconds>` / `screen` | Cardputer: when the screen dims and when it goes off without a key: 5, 10, 15, 20, 30, 60, 120, 180, 300 or `never` |
-| `stop` | Ends a scan, a monitor or a lock; so do Ctrl-C and the Cardputer's G0. Other keys do nothing. While it runs, `status`, `cells`, `known`, `logs`, `settime`, `xtal`, `heap`, `version`, `help`, `screen`, `pause` and `monitor on`/`off` answer between two groups of points (a cell being read is finished first); the rest asks for `stop` |
+| `stop` | Ends a scan, a monitor or a lock; so do Ctrl-C and the Cardputer's G0. Other keys do nothing. While it runs, `status`, `cells`, `known`, `logs`, `settime`, `xtal`, `heap`, `version`, `help`, `screenshot`, `screen`, `pause` and `monitor on`/`off` answer between two groups of points (a cell being read is finished first); the rest asks for `stop` |
 | `status` | What runs and how far it is, the cells so far, the clock |
 | `cells` | The table of the last scan, or of the running one so far |
+| `screenshot` | Cardputer: the screen as a PNG in base64; `scripts/screenshot.py` asks for it and saves it |
 | `logs` / `logs <file> [lines]` | Cardputer: the files on the SD card / the last 40 lines of one, or that many (0: all). A key stops it |
 | `help` | The commands, a line each |
 | `nr` / `nr <band>` / `nr <MHz>` | 5G NR cells (n1, n3 above 1840 MHz, n7, n25, n30, n34, n38-n41, n66, n70): SSB frequency, PCI, signal and the MIB. Faster after an LTE `scan` has stored the crystal. No SIB1, so no operator name |
@@ -119,7 +120,10 @@ surface and the keys drive it; the USB console stays as it is.
   starts from the beginning. The scan goes on while the pages change. The arrow keys (`;` up, `.` down, `,` left, `/`
   right, with or without Fn) move, `Enter` acts (opens a cell, follows it on Meter, changes a setting), `ESC` (the
   top-left `` ` `` key) goes back to Overview, `l` follows the strongest cell, `x` measures the clock, `d` opens Diag,
-  `r` restarts, `?` or `h` shows the keys. Typed commands (`scan 3`) go through the USB console, as on the other boards.
+  `r` restarts, `?` or `h` shows the keys, `c` takes a screenshot. Typed commands (`scan 3`) go through the USB console, as on the other boards.
+- **Screenshots:** `c` saves the screen on the SD card as `shot-261226-190310.png` (UTC), or `shot-0001.png` while the clock is
+  not set, in the folder `shots` beside the logs. Over USB, `python3 scripts/screenshot.py --port /dev/ttyACM0` saves it on the computer (no other
+  program may have the port open). Both work during a scan. A picture of the cells **tells where you were**.
 - **After a restart** a full scan that was not finished can go on (G0): its cells and place are kept in `scan.bin` on the
   SD card (in flash without one), for the same firmware build only. It does not start by itself. A finished scan, or a new one, removes them.
 - **Known cells** are kept in `known.csv` on the SD card, whatever *log on SD* says: frequency, PCI, date last heard (UTC),

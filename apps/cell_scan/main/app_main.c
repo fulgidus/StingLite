@@ -259,6 +259,7 @@ static void cmd_help(void)
 		"monitor [from to]       the same scan again and again; `monitor on|off` for every full scan",
 		"pause [<s>|off] [deep|light]  a monitor's pause after each scan, and its sleep (Cardputer); G0 wakes it, USB is off",
 		"screen dim|off <s>|never      when the Cardputer's screen dims and goes off without a key",
+		"screenshot              the Cardputer's screen as a PNG in base64, for scripts/screenshot.py",
 		"known [clear]           the cells a scan listens to first, and when they were last heard",
 		"known <MHz> <PCI>       what the SD card keeps of one of them",
 		"cells                   the table of the last scan again",
@@ -412,6 +413,7 @@ static bool run_command(char **w, int n)
 		if (n > 1 && (strchr(w[1], '/') || w[1][0] == '.' || strlen(w[1]) > 15)) P("logs: a file name from the list\n");
 		else board_logs(n > 1 ? w[1] : NULL, n > 2 ? atoi(w[2]) : 40);
 	}
+	else if (!strcmp(w[0], "screenshot") && n == 1) board_shot();
 	else if (!strcmp(w[0], "lock") && (n == 2 || n == 3)) {
 		board_lock_start();
 		scan_lock(mhz_to_khz(w[1]), n == 3 ? atoi(w[2]) : -1, g_stored ? 3 : CS_SHIFTS_WIDE);
@@ -468,7 +470,7 @@ static void busy_command(char *line)
 		const int found = scan_found(&permille);
 		if (found > 0) scan_print(g_cells, found);
 		else P("cells: none so far\n");
-	} else if (((n == 1 || n == 3) && !strcmp(c, "known")) || (n == 1 && (!strcmp(c, "xtal") || !strcmp(c, "heap"))) || !strcmp(c, "help") || !strcmp(c, "?") ||
+	} else if (((n == 1 || n == 3) && !strcmp(c, "known")) || (n == 1 && (!strcmp(c, "xtal") || !strcmp(c, "heap") || !strcmp(c, "screenshot"))) || !strcmp(c, "help") || !strcmp(c, "?") ||
 		   !strcmp(c, "logs") || !strcmp(c, "settime") || !strcmp(c, "screen") || !strcmp(c, "pause") ||
 		   (n == 2 && !strcmp(c, "monitor") && (!strcmp(w[1], "on") || !strcmp(w[1], "off")))) {
 		(void)run_command(w, n);
