@@ -70,14 +70,17 @@ IMEI fuori da una sequenza di attach valida (dopo auth, dopo una disconnessione,
 l'identità senza auth, o nessuna auth entro 50 messaggi) è ` | imsi request` / `"imsi_request":"high"`
 (o `"info"`).
 
-La scansione chiude con una riga di riepilogo, `verdict: N cells, clean C, hint H, legacy only L,
-downgrade D, redirect R, identity asked I, cipher stripped S (worst: <verdict>)`, guidata dal motore di
+La scansione chiude con una riga di riepilogo, `verdict: N cells, clean C, not read U, hint H,
+legacy only L, downgrade D, redirect R, identity asked I, cipher stripped S (worst: <verdict>)`, guidata dal motore di
 rilevamento (`scan_detect()` in `scan_verdict.c`): un verdetto per cella, il reperto peggiore per primo —
-`cipher stripped` > `identity asked` > `redirect` > `downgrade` > `legacy only` > `hint` > `clean` (il
-tag è anche nel JSON della cella come `"verdict"`). Il LED RGB WS2812 della SuperMini (GPIO48;
+`cipher stripped` > `identity asked` > `redirect` > `downgrade` > `legacy only` > `hint` > `not read` >
+`clean` (il tag è anche nel JSON della cella come `"verdict"`, tranne `clean`). `not read` è una cella di cui
+non si è decodificato il SIB1: non se ne sa nulla, quindi non conta mai come pulita. Una scansione che non sente
+nessuna cella chiude con `worst: none`. Il LED RGB WS2812 della SuperMini (GPIO48;
 `VERDICT_LED_GPIO`, `-1` lo spegne) mostra la stessa cosa a colpo d'occhio: un arcobaleno veloce
 all'avvio, poi rosso per cipher stripped / identity asked / redirect / downgrade (o per un handshake con
-cifratura tolta), ambra per hint o solo-legacy, verde per una scansione pulita, blu per cinque secondi
+cifratura tolta), ambra per hint o solo-legacy, bianco se non c'è nulla di strano ma qualche cella
+non è stata letta, verde se tutte le celle sentite sono state lette e sono pulite, blu per cinque secondi
 quando è stato catturato un handshake pulito, spento se non ha sentito nessuna cella. Su molte schede un
 LED rosso semplice sta sullo stesso GPIO e si accende con i dati del RGB.
 
@@ -92,7 +95,7 @@ Basta **ESP32-S3** e un cavo USB (nessuna SoftSIM). Lo scanner non trasmette: il
 (`no_tx.cmake`). Ricevere la parte broadcast di LTE, quello che ogni telefono legge prima di registrarsi, è
 permesso nella maggior parte dei paesi; verifica le regole locali.
 
-**1. Flash** dal browser (Chrome o Edge, [pagina flash](docs/flash/), un click), oppure compila (il primo build
+**1. Flash** dal browser (Chrome o Edge, [pagina flash](https://fulgidus.github.io/StingLite/it.html), un click), oppure compila (il primo build
 richiede un po' di tempo):
 
 ```sh

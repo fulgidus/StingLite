@@ -28,6 +28,7 @@ int main(void)
 	} cases[] = {
 		{ SCAN_CELL_CLEAN, false, VERDICT_HS_NONE, 0x000000, "no cells -> off" },
 		{ SCAN_CELL_CLEAN, true, VERDICT_HS_NONE, 0x00ff00, "clean scan -> green" },
+		{ SCAN_CELL_NOT_READ, true, VERDICT_HS_NONE, 0x404040, "a cell not read, nothing odd -> white" },
 		{ SCAN_CELL_HINT, true, VERDICT_HS_NONE, 0xffa000, "a soft hint -> amber" },
 		{ SCAN_CELL_LEGACY_ONLY, true, VERDICT_HS_NONE, 0xffa000, "legacy only -> amber" },
 		{ SCAN_CELL_DOWNGRADE, true, VERDICT_HS_NONE, 0xff0000, "downgrade -> red" },
@@ -73,6 +74,13 @@ int main(void)
 		printf("FAIL: an empty signal set is clean\n");
 		fail++;
 	}
+	/* a cell whose SIB1 was not read: nothing found says nothing about it, so not "clean"; a finding still wins */
+	if (scan_detect(&(struct scan_signals){ .unread = true }) != SCAN_CELL_NOT_READ ||
+	    scan_detect(&(struct scan_signals){ .unread = true, .hint = true }) != SCAN_CELL_HINT ||
+	    scan_detect(&(struct scan_signals){ .unread = true, .null_cipher = true }) != SCAN_CELL_CIPHER_STRIPPED) {
+		printf("FAIL: an unread cell is not clean\n");
+		fail++;
+	}
 	const struct scan_signals s_hint = { .hint = true };
 	const struct scan_signals s_legacy = { .legacy_only = true };
 	const struct scan_signals s_down = { .downgrade = true };
@@ -97,7 +105,19 @@ int main(void)
 		printf("FAIL: scan_detect_worst\n");
 		fail++;
 	}
-	const char *want_names[] = { "clean", "hint", "legacy only", "downgrade", "redirect",
+	/* one unread cell among clean ones: the scan is not clean; a finding outranks it */
+	const enum scan_cell_verdict vu[] = { SCAN_CELL_CLEAN, SCAN_CELL_NOT_READ, SCAN_CELL_HINT };
+	if (scan_detect_worst(vu, 2) != SCAN_CELL_NOT_READ || scan_detect_worst(vu, 3) != SCAN_CELL_HINT) {
+		printf("FAIL: scan_detect_worst with an unread cell\n");
+		fail++;
+	}
+	/* the summary's worst: a scan without cells has none, it is not "clean" */
+	if (strcmp(scan_worst_name(vu, 0), "none") || strcmp(scan_worst_name(vu, 1), "clean") ||
+	    strcmp(scan_worst_name(vu, 2), "not read")) {
+		printf("FAIL: scan_worst_name\n");
+		fail++;
+	}
+	const char *want_names[] = { "clean", "not read", "hint", "legacy only", "downgrade", "redirect",
 				     "identity asked", "cipher stripped" };
 	for (int i = 0; i < SCAN_CELL_VERDICTS; i++)
 		if (strcmp(scan_cell_verdict_name((enum scan_cell_verdict)i), want_names[i])) {

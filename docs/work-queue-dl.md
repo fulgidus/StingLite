@@ -77,9 +77,9 @@ need a board or a lab bench to be believed, leave it `[ ]` with a note and stop.
       `"imsi_request":"high"` / `"info"`. The capture side is the PHY's (own-UE only today).
 - [x] **Detection engine**: one verdict per cell, worst finding first — `scan_detect()` in
       `scan_verdict.c` (`enum scan_cell_verdict`: `cipher stripped` > `identity asked` > `redirect` >
-      `downgrade` > `legacy only` > `hint` > `clean`; `scan_cell_verdict_name()`, `scan_detect_worst()`,
+      `downgrade` > `legacy only` > `hint` > `not read` > `clean`; `scan_cell_verdict_name()`, `scan_detect_worst()`,
       `struct scan_signals`). The LED colours (`verdict_led_rgb` / `verdict_led_plan` /
-      `verdict_led_run` now take the verdict), the scan summary line (`verdict: N cells, clean C, hint H,
+      `verdict_led_run` now take the verdict), the scan summary line (`verdict: N cells, clean C, not read U, hint H,
       legacy only L, downgrade D, redirect R, identity asked I, cipher stripped S (worst: ...)`) and the
       per-cell JSON `"verdict"` are driven by it. Host-tested (`tests/verdict_led_test.c`).
 

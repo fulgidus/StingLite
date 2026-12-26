@@ -191,7 +191,8 @@ enum scan_imsi_event scan_imsi_event_for_nas(unsigned emm_type, unsigned identit
 
 /* The detection engine: one verdict per cell, worst finding first (a state machine over the signals
  * the scanner collected for the cell — the broadcast hints and the downlink of a UE):
- *   clean            nothing to say
+ *   clean            read (SIB1), nothing to say
+ *   not_read         its SIB1 was not read: nothing found says nothing about it
  *   hint             a soft hint only (incomplete SIB1, SIB1/SI/priority/identity anomalies), amber
  *   legacy_only      legacy neighbours advertised, no LTE priority (the weak downgrade hint), amber
  *   downgrade        legacy priority beats the LTE one (the 2G-downgrade indicator), red
@@ -199,9 +200,10 @@ enum scan_imsi_event scan_imsi_event_for_nas(unsigned emm_type, unsigned identit
  *   identity_asked   a NAS IMSI/IMEI request outside a valid attach sequence, red
  *   cipher_stripped  a SecurityModeCommand / securityConfigHO asking EEA0 (null cipher), red
  * Precedence (worst first): cipher_stripped > identity_asked > redirect > downgrade > legacy_only >
- * hint > clean. Host-buildable, pure. */
+ * hint > not_read > clean. Host-buildable, pure. */
 enum scan_cell_verdict {
 	SCAN_CELL_CLEAN = 0,
+	SCAN_CELL_NOT_READ,
 	SCAN_CELL_HINT,
 	SCAN_CELL_LEGACY_ONLY,
 	SCAN_CELL_DOWNGRADE,
@@ -211,6 +213,7 @@ enum scan_cell_verdict {
 };
 enum { SCAN_CELL_VERDICTS = SCAN_CELL_CIPHER_STRIPPED + 1 };
 struct scan_signals {
+	bool unread;		/* the SIB1 was not read */
 	bool hint;		/* a soft hint (scan_cell_flagged) */
 	bool legacy_only;	/* scan_downgrade_verdict == SCAN_DOWNGRADE_LEGACY_ONLY */
 	bool downgrade;		/* scan_downgrade_verdict == SCAN_DOWNGRADE_PREFERS_LEGACY */
@@ -220,11 +223,13 @@ struct scan_signals {
 };
 /* The verdict of one cell from its signals (severity order above). */
 enum scan_cell_verdict scan_detect(const struct scan_signals *s);
-/* Short tag of a cell verdict ("clean", "hint", "legacy only", "downgrade", "redirect",
+/* Short tag of a cell verdict ("clean", "not read", "hint", "legacy only", "downgrade", "redirect",
  * "identity asked", "cipher stripped"). */
 const char *scan_cell_verdict_name(enum scan_cell_verdict v);
 /* The worst verdict among n cells (any_cell false: no cell -> SCAN_CELL_CLEAN and *any_cell false). */
 enum scan_cell_verdict scan_detect_worst(const enum scan_cell_verdict *v, int n);
+/* The tag of the worst verdict for the scan summary: "none" when no cell was heard. */
+const char *scan_worst_name(const enum scan_cell_verdict *v, int n);
 
 /* Which MIB shapes the scanner can get details (SIB1, PLMN, priorities) for. One decision function so a
  * cell that is out of reach is *named* with its reason instead of looking like "no SIB1 (weak?)".

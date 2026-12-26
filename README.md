@@ -152,7 +152,7 @@ Just the **ESP32-S3** and a USB cable (no SoftSIM needed yet). The scanner has n
 at all (the build checks it). Receiving the broadcast part of LTE, what every phone reads before signing in, is
 allowed in most countries; check your local rules.
 
-**1. Flash** from your browser (Chrome or Edge, [flash page](https://jonathanmuller.github.io/NoModem/), one click), or build it (the first build takes a while):
+**1. Flash** from your browser (Chrome or Edge, [flash page](https://fulgidus.github.io/StingLite/), one click), or build it (the first build takes a while):
 
 ```sh
 cd apps/cell_scan
@@ -441,14 +441,16 @@ for the IMSI or IMEI outside a valid attach sequence (Rayhunter's chain: after a
 a disconnect after the identity without auth, or no auth within 50 messages) is ` | imsi request` /
 `"imsi_request":"high"` (or `"info"`).
 
-The scan ends with a summary line, `verdict: N cells, clean C, hint H, legacy only L, downgrade D,
-redirect R, identity asked I, cipher stripped S (worst: <verdict>)`, driven by the detection engine
+The scan ends with a summary line, `verdict: N cells, clean C, not read U, hint H, legacy only L,
+downgrade D, redirect R, identity asked I, cipher stripped S (worst: <verdict>)`, driven by the detection engine
 (`scan_detect()` in `scan_verdict.c`): one verdict per cell, worst finding first — `cipher stripped` >
-`identity asked` > `redirect` > `downgrade` > `legacy only` > `hint` > `clean` (its tag is also in the
-cell's JSON as `"verdict"`). The SuperMini's onboard WS2812 RGB LED (GPIO48; `VERDICT_LED_GPIO`,
+`identity asked` > `redirect` > `downgrade` > `legacy only` > `hint` > `not read` > `clean` (its tag is
+also in the cell's JSON as `"verdict"`, except `clean`). `not read` is a cell whose SIB1 was not decoded: nothing
+is known about it, so it never counts as clean. A scan that hears no cell ends with `worst: none`. The SuperMini's onboard WS2812 RGB LED (GPIO48; `VERDICT_LED_GPIO`,
 `-1` disables it) shows the same at a glance: a fast rainbow sweep at startup, then red for any of
 cipher stripped / identity asked / redirect / downgrade (or a handshake captured with a stripped
-cipher), amber for hint or legacy only, green for a clean scan, blue for five seconds when a clean
+cipher), amber for hint or legacy only, white when nothing is odd but some cell was not read,
+green when every cell heard was read and clean, blue for five seconds when a clean
 handshake was captured, off when no cell was heard. A plain red LED sits on the same GPIO on many
 boards and lights with the RGB data.
 

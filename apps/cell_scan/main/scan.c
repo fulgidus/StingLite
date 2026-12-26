@@ -688,6 +688,7 @@ static struct scan_signals cell_signals(const struct cell *c)
 							     c->legacy_prio);
 	const unsigned ida = scan_cell_identity_anomalies(c->khz, (unsigned)c->si.band, c->pci);
 	struct scan_signals sg = {
+		.unread = !c->sib1,
 		.hint = scan_cell_flagged(c->sib1 && scan_sib1_incomplete(c->n_sched),
 					  c->sib1 ? scan_sib1_anomalies(c->n_sched, c->si.nplmn, c->si.barred) : 0,
 					  c->sib1 ? (c->si_overflow ? SCAN_SI_ANOM_WINDOW_OVERFLOW : SCAN_SI_ANOM_NONE) : 0,
@@ -902,12 +903,12 @@ void scan_print(const struct cell *c, int n)
 		count[cvs[i]]++;
 		null_cipher = null_cipher || base[i].null_cipher;
 	}
-	const enum scan_cell_verdict worst = n > 0 ? scan_detect_worst(cvs, n < SCAN_CELLS_MAX ? n : SCAN_CELLS_MAX)
-						   : SCAN_CELL_CLEAN;
-	P("verdict: %d cells, clean %d, hint %d, legacy only %d, downgrade %d, redirect %d, "
-	  "identity asked %d, cipher stripped %d (worst: %s)\n", n, count[SCAN_CELL_CLEAN], count[SCAN_CELL_HINT],
-	  count[SCAN_CELL_LEGACY_ONLY], count[SCAN_CELL_DOWNGRADE], count[SCAN_CELL_REDIRECT],
-	  count[SCAN_CELL_IDENTITY_ASKED], count[SCAN_CELL_CIPHER_STRIPPED], scan_cell_verdict_name(worst));
+	const int nv = n < SCAN_CELLS_MAX ? n : SCAN_CELLS_MAX;
+	const enum scan_cell_verdict worst = nv > 0 ? scan_detect_worst(cvs, nv) : SCAN_CELL_CLEAN;
+	P("verdict: %d cells, clean %d, not read %d, hint %d, legacy only %d, downgrade %d, redirect %d, "
+	  "identity asked %d, cipher stripped %d (worst: %s)\n", n, count[SCAN_CELL_CLEAN],
+	  count[SCAN_CELL_NOT_READ], count[SCAN_CELL_HINT], count[SCAN_CELL_LEGACY_ONLY],
+	  count[SCAN_CELL_DOWNGRADE], count[SCAN_CELL_REDIRECT], count[SCAN_CELL_IDENTITY_ASKED], count[SCAN_CELL_CIPHER_STRIPPED], scan_worst_name(cvs, nv));
 	verdict_led_run(worst, n > 0, null_cipher ? VERDICT_HS_NULL_CIPHER : VERDICT_HS_NONE);
 }
 

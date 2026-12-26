@@ -261,6 +261,7 @@ enum scan_cell_verdict scan_detect(const struct scan_signals *s)
 	if (s->downgrade) return SCAN_CELL_DOWNGRADE;
 	if (s->legacy_only) return SCAN_CELL_LEGACY_ONLY;
 	if (s->hint) return SCAN_CELL_HINT;
+	if (s->unread) return SCAN_CELL_NOT_READ;
 	return SCAN_CELL_CLEAN;
 }
 
@@ -273,6 +274,7 @@ const char *scan_cell_verdict_name(enum scan_cell_verdict v)
 	case SCAN_CELL_DOWNGRADE: return "downgrade";
 	case SCAN_CELL_LEGACY_ONLY: return "legacy only";
 	case SCAN_CELL_HINT: return "hint";
+	case SCAN_CELL_NOT_READ: return "not read";
 	default: return "clean";
 	}
 }
@@ -283,6 +285,11 @@ enum scan_cell_verdict scan_detect_worst(const enum scan_cell_verdict *v, int n)
 	for (int i = 0; i < n; i++)
 		if (v[i] > worst) worst = v[i];
 	return worst;
+}
+
+const char *scan_worst_name(const enum scan_cell_verdict *v, int n)
+{
+	return n > 0 ? scan_cell_verdict_name(scan_detect_worst(v, n)) : "none";
 }
 
 enum scan_details_reason scan_mib_accept(int nprb, int ports, enum cs_layout layout)

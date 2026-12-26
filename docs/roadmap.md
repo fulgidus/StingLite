@@ -43,7 +43,7 @@ Marks: `[x]` done, `[ ]` to do, `[~]` needs a lab bench.
       range`, `"pci_out_of_range":true`) — `scan_cell_identity_anomalies()`, `scan_band_of_khz()`
       (the band table moved there) + `tests/identity_check_test.c`.
 - [x] **Verdict surface**: the `verdict:` summary line and the SuperMini's onboard WS2812 RGB LED
-      (GPIO48, Kconfig `VERDICT_LED_GPIO`) — red prefers legacy, amber a soft hint, green clean, off
+      (GPIO48, Kconfig `VERDICT_LED_GPIO`) — red prefers legacy, amber a soft hint, white a cell not read, green clean, off
       no cells — so a supermini in a pocket tells without a serial console.
 - [x] **Weak cells: MIB over several frames**: a strong cell (sure CRS sync) is taken on one frame;
       otherwise `scan_mib_combine()` accepts a MIB only when two frames agree on the cell identity
@@ -85,7 +85,7 @@ follow someone else's handshake.
       auth; INFO: no auth within 50 messages), `scan_imsi_event_for_nas()`, host-tested; scan line
       ` | imsi request`, JSON `imsi_request`. The capture side is the PHY's (own-UE only today).
 - [x] **Detection engine**: the small state machine that turns the above into one verdict per cell
-      ("clean", "hint", "legacy only", "downgrade", "redirect", "identity asked", "cipher stripped") —
+      ("clean", "not read", "hint", "legacy only", "downgrade", "redirect", "identity asked", "cipher stripped") —
       `scan_detect()` in `scan_verdict.c`, worst finding first; the LED colours, the scan summary line
       and the per-cell JSON `verdict` are driven by it (host-tested).
 
