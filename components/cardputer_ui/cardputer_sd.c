@@ -6,6 +6,7 @@
 
 #if defined(ESP_PLATFORM)
 
+#include <dirent.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -138,6 +139,22 @@ void cp_sd_remove(const char *name)
 	(void)unlink(path);
 	path_of(path, name, ".new");
 	(void)unlink(path);
+}
+
+void cp_sd_list(void (*each)(const char *name, long bytes))
+{
+	char path[8 + UI_FOLDER_MAX + 1 + 256];
+	const struct dirent *e;
+	struct stat st;
+
+	if (!s_card) return;
+	const int at = snprintf(path, sizeof(path), "/sd/%s", s_folder);
+	DIR *d = opendir(path);
+	while (d && (e = readdir(d)) != NULL) {
+		(void)snprintf(path + at, sizeof(path) - (size_t)at, "/%s", e->d_name);
+		if (e->d_type == DT_REG) each(e->d_name, stat(path, &st) == 0 ? (long)st.st_size : 0);
+	}
+	if (d) (void)closedir(d);
 }
 
 #endif

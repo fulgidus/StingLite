@@ -45,6 +45,8 @@ void board_started(void);
 void board_known_load(void);
 void board_known_save(void);
 void board_known_clear(void);
+/* The SD card's files, or the last lines of one (0: all). It only reads. */
+void board_logs(const char *name, int lines);
 /* The flash is full: removes what this program can do without there. Other programs' values stay. */
 void board_make_room(void);
 

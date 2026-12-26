@@ -1,4 +1,5 @@
 /* The log lines of a scan: the full one holds all, the anonymous one nothing that leads to a place or a person. */
+#include <stdarg.h>
 #include <errno.h>
 #include <stdio.h>
 #include <string.h>
@@ -14,6 +15,18 @@ static int fields(const char *s)
 	for (; *s; s++) n += *s == ',';
 	return n;
 }
+
+static char g_out[600];
+static int out(const char *fmt, ...)
+{
+	va_list ap;
+	const size_t at = strlen(g_out);
+	va_start(ap, fmt);
+	const int n = vsnprintf(g_out + at, sizeof(g_out) - at, fmt, ap);
+	va_end(ap);
+	return n;
+}
+static bool never(void) { return false; }
 
 int main(void)
 {
@@ -47,6 +60,20 @@ int main(void)
 	CHECK(scan_log_scan(line, sizeof(line), &st, 0, true, 0xabcd, 400) > 0 && fields(line) == fields(scan_log_scan_head) &&
 	      !strcmp(line, "0000abcd,400,finished,3005,217,4,9,2,0,380,3,5\n"), "an empty scan has its line");
 	CHECK(scan_log_scan(line, 20, &st, 0, true, 1, 1) == -1, "scan: a cut line is refused");
+
+	/* The last lines of a file, also ones longer than the buffer and a last one without its end. */
+	FILE *f = tmpfile();
+	char wide[301];
+	memset(wide, 'x', 300), wide[300] = '\0';
+	fprintf(f, "head,a\none\n%s\nthree\nfour", wide);
+	const struct { bool csv; int lines; const char *want; } tail[] = {{true, 2, "head,a\nthree\nfour\n"}, {false, 1, "four\n"}, {true, 99, NULL}, {false, 0, NULL}};
+	for (size_t i = 0; i < sizeof(tail) / sizeof(tail[0]); i++) {
+		rewind(f);
+		g_out[0] = '\0';
+		scan_log_tail(f, tail[i].csv, tail[i].lines, out, never);
+		CHECK(tail[i].want ? !strcmp(g_out, tail[i].want) : strlen(g_out) == 7 + 4 + 301 + 6 + 5, "tail");
+	}
+	fclose(f);
 
 	printf(fail ? "%d FAILED\n" : "scan log ok\n", fail);
 	return fail ? 1 : 0;

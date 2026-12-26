@@ -90,6 +90,8 @@ bool cardputer_ui_sd_add(const char *name, const char *head, const char *line);
 bool cardputer_ui_sd_save(const char *name, bool (*write)(FILE *f, void *arg), void *arg);
 FILE *cardputer_ui_sd_read(const char *name);
 void cardputer_ui_sd_remove(const char *name);
+/* The folder's files, one call each. */
+void cardputer_ui_sd_list(void (*each)(const char *name, long bytes));
 /* What the Serial page shows; it is read while the page is drawn. */
 void cardputer_ui_serial(const struct serial_tail *t);
 /* The help overlay (the `?` legend). */

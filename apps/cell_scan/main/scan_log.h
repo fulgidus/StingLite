@@ -3,6 +3,7 @@
 #ifndef SCAN_LOG_H_
 #define SCAN_LOG_H_
 
+#include <stdio.h>
 #include <stddef.h>
 
 #include "scan.h"
@@ -21,5 +22,8 @@ int scan_log_scan(char *out, size_t size, const struct scan_stats *s, int cells,
  * leads to a place or a person, not even two lines put together. */
 extern const char scan_log_anon_head[];
 int scan_log_anon(char *out, size_t size, const enum scan_cell_verdict *v, int n, bool finished);
+
+/* The last `lines` lines of a file (0: all), for .csv after its first line, the columns' names. stop: ends it early. */
+void scan_log_tail(FILE *f, bool csv, int lines, int (*out)(const char *fmt, ...), bool (*stop)(void));
 
 #endif

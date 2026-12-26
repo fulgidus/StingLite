@@ -61,7 +61,19 @@ bool (*scan_poll)(void);
 
 static bool g_key; /* a key came during a block; scan_stop() takes it */
 static bool stop_asked(void) { return g_key || (scan_poll && scan_poll()); }
-static bool key_hit(void) { return g_key || (g_key = sdr_console_input_getc() >= 0); }
+/* A key: up to 3 characters (an arrow). More at once is text, not a key: a computer that opens the port may send our own
+ * output back until its echo is off, and `echo "settime ..." > /dev/ttyACM0` must not stop a scan. */
+static bool key_came(void)
+{
+	int n = 0;
+	for (int idle = 0; idle < 3; idle++) {
+		while (sdr_console_input_getc() >= 0) n++, idle = 0;
+		if (!n) return false;
+		sdr_sleep_ms(10);
+	}
+	return n <= 3;
+}
+static bool key_hit(void) { return g_key || (g_key = key_came()); }
 
 int scan_tune(int32_t khz)
 {
@@ -1229,7 +1241,7 @@ void scan_lock(int32_t khz, int pci, int shifts)
 	while (sdr_console_getc() >= 0) {
 	}
 	maybe_reset();
-	for (int s = 0; s < 600 && sdr_console_input_getc() < 0; s++) {
+	for (int s = 0; s < 600 && !key_came(); s++) {
 		const int64_t t = esp_timer_get_time();
 		struct cell f[6];
 		const int n = pss_round(shifts, f, 6);

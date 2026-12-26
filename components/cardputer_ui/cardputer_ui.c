@@ -445,3 +445,4 @@ bool cardputer_ui_sd_add(const char *name, const char *head, const char *line) {
 bool cardputer_ui_sd_save(const char *name, bool (*write)(FILE *f, void *arg), void *arg) { return cp_sd_save(name, write, arg); }
 FILE *cardputer_ui_sd_read(const char *name) { return cp_sd_read(name); }
 void cardputer_ui_sd_remove(const char *name) { cp_sd_remove(name); }
+void cardputer_ui_sd_list(void (*each)(const char *name, long bytes)) { cp_sd_list(each); }

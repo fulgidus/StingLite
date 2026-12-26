@@ -37,6 +37,8 @@ gives you.
 | `monitor <from> <to>` / `monitor` | The same scan again and again until a key: the table stays, each pass reads its cells again. `monitor on` / `monitor off` makes every full `scan` do this (kept in flash) |
 | `known` / `known clear` | The cells and frequencies a scan listens to first: where a cell was read, and those its SIB5 names as neighbours, with the date each was last heard and how many scans in a row missed it. Kept in flash (Cardputer: on the SD card), so they show where the board was; `clear` forgets them. A cell goes 7 days after it was last heard, or, where no date can tell, after 10 scans that listened there and did not hear it |
 | `settime <time>` / `settime` | Sets the clock (UTC, or with the hours ahead of it): `settime 2026-12-25 11:22 +1`; from a computer `echo "settime $(date +%s)" > /dev/ttyACM0` in a second terminal. Without a time: what it is and how to set it. A cell that broadcasts SIB16 sets it too. Lost when the power goes |
+| `cells` | The table of the last scan again |
+| `logs` / `logs <file> [lines]` | Cardputer: the files on the SD card / the last 40 lines of one, or that many (0: all). A key stops it |
 | `help` | The commands, a line each |
 | `nr` / `nr <band>` / `nr <MHz>` | 5G NR cells (n1, n3 above 1840 MHz, n7, n25, n30, n34, n38-n41, n66, n70): SSB frequency, PCI, signal and the MIB. Faster after an LTE `scan` has stored the crystal. No SIB1, so no operator name |
 | `lock <MHz> [PCI]` | Signal meter for the strongest cell there (or that PCI), a line about every second; any key stops |

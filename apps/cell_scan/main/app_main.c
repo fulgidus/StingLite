@@ -193,6 +193,8 @@ static void cmd_help(void)
 		"scan                    every band; `scan 7` one band, `scan 2620 2690` from-to in MHz; any key stops",
 		"monitor [from to]       the same scan again and again; `monitor on|off` for every full scan",
 		"known [clear]           the cells a scan listens to first, and when they were last heard",
+		"cells                   the table of the last scan again",
+		"logs [file [lines]]     the SD card's files; the last 40 lines of one, or that many (0: all); any key stops",
 		"lock <MHz> [PCI]        signal meter on one cell",
 		"diag <MHz>              one frequency, every step printed",
 		"nr [band | MHz]         5G cells",
@@ -317,6 +319,14 @@ static bool run_command(char **w, int n)
 	if (!strcmp(w[0], "scan") && n <= 3) cmd_scan(w, n);
 	else if (!strcmp(w[0], "monitor") && n <= 3) cmd_monitor(w, n);
 	else if (!strcmp(w[0], "known") && n <= 2) cmd_known(w, n);
+	else if (!strcmp(w[0], "cells") && n == 1) {
+		if (g_n > 0) scan_print(g_cells, g_n);
+		else P("cells: %s\n", g_n == 0 ? "the last scan found none" : "no scan since the start; `logs full.csv` may have the earlier ones");
+	}
+	else if (!strcmp(w[0], "logs") && n <= 3) {
+		if (n > 1 && (strchr(w[1], '/') || w[1][0] == '.' || strlen(w[1]) > 15)) P("logs: a file name from the list\n");
+		else board_logs(n > 1 ? w[1] : NULL, n > 2 ? atoi(w[2]) : 40);
+	}
 	else if (!strcmp(w[0], "lock") && (n == 2 || n == 3)) {
 		board_lock_start();
 		scan_lock(mhz_to_khz(w[1]), n == 3 ? atoi(w[2]) : -1, g_stored ? 3 : CS_SHIFTS_WIDE);

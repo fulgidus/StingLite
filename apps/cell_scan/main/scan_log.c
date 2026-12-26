@@ -3,6 +3,7 @@
 
 #include <errno.h>
 #include <stdio.h>
+#include <string.h>
 
 const char scan_log_full_head[] =
 	"boot,uptime_s,mhz,band,pci,signal_db,snr_db,offset_hz,clock_ppb,width_prb,ports,sfn,sib1,sib1_tries,sib1_rc,plmn,tac,"
@@ -75,4 +76,23 @@ int scan_log_anon(char *out, size_t size, const enum scan_cell_verdict *v, int n
 	}
 	return whole(snprintf(out, size, "%s,%d,%d,%d,%d,%d,%d,%d,%d,%d\n", finished ? "finished" : "stopped", n, unread, count[0],
 			      count[1], count[2], count[3], count[4], count[5], count[6]), size);
+}
+
+void scan_log_tail(FILE *f, bool csv, int lines, int (*out)(const char *fmt, ...), bool (*stop)(void))
+{
+	char part[128];
+	long skip = 0, at = 0;
+	bool start = true;
+
+	if (lines > 0) {
+		while (fgets(part, sizeof(part), f)) skip += strchr(part, '\n') != NULL || feof(f);
+		skip -= lines;
+		rewind(f);
+	}
+	while (fgets(part, sizeof(part), f) && !(start && stop())) {
+		if (at >= skip || (csv && at == 0)) (void)out("%s", part);
+		start = strchr(part, '\n') != NULL;
+		at += start;
+	}
+	if (!start) (void)out("\n");
 }

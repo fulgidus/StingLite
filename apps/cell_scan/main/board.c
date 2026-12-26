@@ -331,6 +331,33 @@ void board_known_clear(void)
 	card_end();
 }
 
+static void list_file(const char *name, long bytes) { sdr_console_printf("  %-16s %ld bytes\n", name, bytes); }
+static bool key_stops(void) { return sdr_console_getc() >= 0; }
+
+void board_logs(const char *name, int lines)
+{
+	if (g_model.serial) serial_flush(); /* what waits goes in first */
+	log_card();
+	if (!card_begin()) {
+		sdr_console_printf("logs: no SD card that can be read (%d)\n", (int)g_model.sd);
+		return;
+	}
+	sdr_console_set_tap(NULL); /* a log printed is not logged again, and the card opens one file at a time */
+	if (!name) {
+		sdr_console_printf("logs: in the folder %s\n", g_model.folder);
+		cardputer_ui_sd_list(list_file);
+	} else {
+		FILE *f = cardputer_ui_sd_read(name);
+		const size_t len = strlen(name);
+		if (f) scan_log_tail(f, len > 4 && !strcmp(name + len - 4, ".csv"), lines, sdr_console_printf, key_stops);
+		else sdr_console_printf("logs: no file %s\n", name);
+		if (f) (void)fclose(f);
+	}
+	sdr_console_printf("logs: end\n");
+	sdr_console_set_tap(serial_tap);
+	card_end();
+}
+
 void board_make_room(void)
 {
 	scan_saved_clear();
@@ -739,6 +766,7 @@ void board_known_save(void)
 	if (board_text_store(known_key, text) == 0) scan_known.changed = false;
 }
 void board_known_clear(void) { (void)board_value_clear(known_key); }
+void board_logs(const char *name, int lines) { (void)name; (void)lines; sdr_console_printf("logs: this board has no SD card\n"); }
 void board_make_room(void) {}
 void board_message(const char *line) { (void)line; }
 void board_scan_start(const struct cell *cells, bool keep, bool resume) { (void)cells; (void)keep; (void)resume; }

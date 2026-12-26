@@ -57,6 +57,7 @@ bool cp_sd_add(const char *name, const char *head, const char *line);
 bool cp_sd_save(const char *name, bool (*write)(FILE *f, void *arg), void *arg);
 FILE *cp_sd_read(const char *name);
 void cp_sd_remove(const char *name);
+void cp_sd_list(void (*each)(const char *name, long bytes));
 
 /* cardputer_batt.c: 0 on success. cp_batt_tick() samples when 2 s have passed: true with a new value. */
 int cp_batt_init(void);
