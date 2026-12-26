@@ -189,8 +189,11 @@ void cardputer_ui_render(const struct ui_state *s, const struct ui_model *m)
 			else if (c->channel < 0) (void)snprintf(where, sizeof(where), "ch   ?");
 			else (void)snprintf(where, sizeof(where), "%6ld", (long)c->channel);
 			(void)age(ago, c->age_s);
+			char day[sizeof(c->when)] = "no date";
+
+			if (c->when[0]) (void)snprintf(day, sizeof(day), "%.5s%.11s", c->when, c->when + 10); /* without the year */
 			if (c->old) /* all in grey, with the day and time in place of what it was like */
-				fmt_line(lines[n], UI_C_LABEL "%s b%-2d pci%3d %s", where, c->band, c->pci, c->when[0] ? c->when + 5 : "no date");
+				fmt_line(lines[n], UI_C_LABEL "%s b%-2d pci%3d %s", where, c->band, c->pci, day);
 			else fmt_line(lines[n], "%s " UI_C_LABEL "b%-2d pci" UI_C_TEXT "%3d %s%s" UI_C_TEXT " %s%s",
 				 where, c->band, c->pci, ago[0] ? UI_C_LABEL : snr_colour(c->snr_db),
 				 ago[0] ? ago : bar(b, snr_percent(c->snr_db), 4), level_colour(c->level), c->verdict); /* an old level says little */
@@ -383,7 +386,7 @@ void cardputer_ui_render(const struct ui_state *s, const struct ui_model *m)
 			char when[20];
 
 			(void)gmtime_r(&t, &d);
-			(void)strftime(when, sizeof(when), "%Y-%m-%d %H:%M", &d);
+			(void)strftime(when, sizeof(when), "%d/%m/%Y %H:%M", &d);
 			fmt_line(lines[n++], UI_C_LABEL "time     %s%s UTC" UI_C_LABEL " %s", m->clock == UI_CLOCK_USB ? UI_C_LIVE : UI_C_GOOD, when,
 				 m->clock == UI_CLOCK_USB ? "usb" : "cell");
 		} else {

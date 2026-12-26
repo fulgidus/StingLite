@@ -43,7 +43,7 @@ struct ui_cell {
 	int ports;
 	int32_t channel;             /* EARFCN, -1: unknown */
 	bool old, bare;              /* not heard in this run; nothing kept but where and when */
-	char when[22];               /* old: "2026-12-25 18:05 UTC", or empty */
+	char when[22];               /* old: "25/12/2026 18:05 UTC", or empty */
 	int age_s;                   /* since it was last heard, for the others */
 	bool sib1;
 	unsigned tac, cell_id;

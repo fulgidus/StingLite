@@ -134,7 +134,7 @@ static void ui_cell_at(int i, struct ui_cell *u)
 	if (!k || !k->seen) return;
 	char at[WALL_CLOCK_TEXT];
 	wall_clock_text(k->seen, at);
-	(void)snprintf(u->when, sizeof(u->when), "%.16s%s", at, /* no seconds */
+	(void)snprintf(u->when, sizeof(u->when), "%.2s/%.2s/%.4s %.5s%s", at + 8, at + 5, at, at + 11, /* day first, no seconds */
 		       k->flags & KNOWN_DOUBT ? " UTC?" : " UTC");
 }
 
