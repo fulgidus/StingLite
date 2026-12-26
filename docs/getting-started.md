@@ -125,6 +125,8 @@ surface and the keys drive it; the USB console stays as it is.
   scans that missed it. **It tells where you were.** `known clear` deletes it. Without a card they go to flash, without dates, and when that
   is full they last until the power goes. The flash store is 20 KB shared with M5Launcher and its programs; this one never
   erases what is not its own.
+- **Version:** the splash screen and the Diag page show the UTC date and time of the code, year first (`26.12.26.18.56.19`);
+  `version` on the USB port adds the git commit.
 - **Date and time:** the board forgets them when the power goes. `settime` on the USB port sets them (a blue clock in the title
   bar), or a cell that broadcasts the time (SIB16, not all do; green clock). Any transmitter can send a wrong date, so
   one cell alone never makes the board forget others by date: that takes the USB port, or two frequencies that

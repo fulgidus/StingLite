@@ -425,9 +425,10 @@ void cardputer_ui_splash(void)
 	char row[LINE];
 
 	if (!s_ready) return;
+	cp_logo(1);
 	for (int i = 0; i < UI_ROWS; i++) {
+		if (i >= 1 && i <= 3) continue; /* the logo */
 		row[0] = '\0';
-		if (i == 3) fmt_line(row, "%15s" UI_C_LIVE "StingLite", "");
 		if (i == 5) fmt_line(row, "%7spassive LTE cell scanner", "");
 		if (i == 6) fmt_line(row, UI_C_LABEL "%6sreceives only, never sends", "");
 		if (i == 9) fmt_line(row, UI_C_LABEL "%*s%s", (UI_COLS - (int)strlen(s_stamp)) / 2, "", s_stamp);

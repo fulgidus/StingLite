@@ -25,7 +25,7 @@ else
 fi
 D=$ROOT/.build/runs/fly_$(date +%Y%m%d-%H%M%S); mkdir -p "$D"
 PY=".venv/bin/python -I"
-stamp() { $PY $LAB/board.py cmd version | grep -o '^[0-9a-f]\{12\}\S*'; }
+stamp() { $PY $LAB/board.py cmd version | grep -oE '[0-9a-f]{12}(-dirty-[0-9a-f]+)?'; }
 want() { grep -o 'LTE_BUILD_STAMP "[^"]*"' "$1/build_stamp/build_stamp.h" | cut -d'"' -f2; }
 exec 9> /tmp/lte_board.lock; echo "waiting for the board lock $(date +%T)"; flock 9
 T0=$(date +%s); FLASHED=

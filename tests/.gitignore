@@ -18,6 +18,7 @@ sib1_tdd_test
 mib_accept_test
 si_reader_test
 ui_layout_test
+ui_logo_test
 ui_state_test
 kbd_decode_test
 scan_log_test

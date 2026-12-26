@@ -27,7 +27,8 @@
 #define SCAN_CORE 1
 #define P sdr_console_printf
 
-static const char build_stamp[] = LTE_BUILD_STAMP;
+static const char build_version[] = LTE_BUILD_VERSION;			/* what people see: UTC date and time */
+static const char build_stamp[] = LTE_BUILD_VERSION " " LTE_BUILD_STAMP;	/* `version` and the start line: also the commit */
 /* In RTC RAM, which nothing else uses here: the radio and the scan buffers need the internal RAM in large blocks. */
 static RTC_DATA_ATTR struct cell g_cells[SCAN_CELLS_MAX];
 static int g_n = -1;		/* cells of the last scan, -1: none yet */
@@ -366,7 +367,7 @@ static void ui_diag(void)
 	/* The block that sound and the SD card can use: the largest internal one is often the 8 KB of RTC RAM, out of DMA's reach. */
 	(void)snprintf(heap, sizeof(heap), "%u free, dma %u/%u", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
 		       (unsigned)heap_caps_get_free_size(MALLOC_CAP_DMA), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA));
-	board_diag_info(build_stamp, heap, gain);
+	board_diag_info(build_version, heap, gain);
 	board_state()->page = UI_PAGE_DIAG;
 }
 
@@ -523,7 +524,7 @@ static void scan_task(void *arg)
 		board_message(why);
 	}
 	board_crystal(ppb, g_stored);
-	board_diag_info(build_stamp, "press d", "40");
+	board_diag_info(build_version, "press d", "40");
 	board_known_load();
 	struct scan_place nap = {0};
 	const bool again = rc == 0 && board_nap_over(g_cells, SCAN_CELLS_MAX, &nap);

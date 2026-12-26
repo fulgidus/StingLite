@@ -10,6 +10,7 @@
 #include "cardputer_internal.h"
 #include "cardputer_pins.h"
 #include "ui_layout.h"
+#include "ui_logo.h"
 
 #if defined(ESP_PLATFORM)
 
@@ -35,6 +36,8 @@
 #define COL_BG 0
 #define COL_TITLE COL(0, 48, 96)
 #define COL_SEL COL(48, 48, 72)
+#define COL_LOGO COL(57, 255, 106)
+#define COL_LOGO_LINE COL(24, 112, 48)
 
 static const uint16_t colours[] = { /* by UI_C_*, 0 unused */
 	0, COL(255, 255, 255), COL(150, 160, 176), COL(64, 224, 96), COL(255, 176, 0), COL(255, 72, 64), COL(64, 200, 255),
@@ -246,6 +249,29 @@ void cp_row_text(int row, const char *text, bool sel)
 		if (sel) strip_fill(1, 0, CP_LCD_W - 2, CP_ROW_PITCH, COL_SEL);
 		strip_text(text, row == UI_ROWS - 1 ? C_LABEL : C_TEXT);
 		strip_send(CP_ROW_TOP + row * CP_ROW_PITCH + s_y0, CP_STRIP_ROWS);
+	}
+}
+
+/* The logo over three rows from this one: one of its lines is as high as a strip. In the web page's green. */
+void cp_logo(int row)
+{
+	const int x0 = (CP_LCD_W - UI_LOGO_W) / 2;
+
+	_Static_assert(UI_LOGO_CH == CP_STRIP_ROWS && UI_LOGO_H == 3 * CP_ROW_PITCH, "the logo's lines are the strips");
+	for (int l = 0; l < UI_LOGO_ROWS; l++) {
+		const int r = row + l / 2;
+
+		if (l % 2 == 0 && !row_changed(r, hash(2166136261U + (uint32_t)l, ui_logo, sizeof(ui_logo)))) {
+			l++;
+			continue;
+		}
+		strip_clear();
+		for (int y = 0; y < CP_STRIP_ROWS; y++)
+			for (int x = 0; x < UI_LOGO_W; x++) {
+				const enum ui_logo_px px = ui_logo_at(x, l * UI_LOGO_CH + y);
+				if (px != UI_LOGO_NONE) s_strip[y * CP_LCD_W + x0 + x] = px == UI_LOGO_FACE ? COL_LOGO : COL_LOGO_LINE;
+			}
+		strip_send(CP_ROW_TOP + r * CP_ROW_PITCH + l % 2 * CP_STRIP_ROWS, CP_STRIP_ROWS);
 	}
 }
 

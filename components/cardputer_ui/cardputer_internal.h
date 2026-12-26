@@ -25,6 +25,9 @@ void cp_row_top(int row, const char *text, struct ui_batt batt, enum ui_run run,
 void cp_display_light(int percent);
 void cp_display_sleep(bool on);
 
+/* The splash logo, on the rows row to row + 2. */
+void cp_logo(int row);
+
 #define UI_C_TEXT  "\x01"
 #define UI_C_LABEL "\x02"	/* what a value is; also what is not known */
 #define UI_C_GOOD  "\x03"

@@ -47,7 +47,7 @@ jobs:
           collect apps/cell_scan/build cell_scan-merged.bin out
           collect apps/cell_scan/build-uart cell_scan-uart-merged.bin out/uart
           cp docs/flash/*.html docs/flash/*.css docs/flash/*.json out/
-          version="${GITHUB_REF_NAME} $(date -u +%F) ${GITHUB_SHA::7}"
+          version=$(sed -n 's/^#define LTE_BUILD_VERSION "\(.*\)"$/\1/p' apps/cell_scan/build/build_stamp/build_stamp.h) # as the board shows it
           sed -i "s|\"version\": \"dev\"|\"version\": \"$version\"|" out/manifest*.json
           (cd out && sha256sum *.bin uart/*.bin > SHA256SUMS)
       - uses: actions/upload-artifact@v4
