@@ -46,11 +46,12 @@ gives you.
 | `heap` | Free internal RAM, its low point, and the unused stack of the scan task |
 
 **How it listens:** each capture holds 16 MHz, so one is searched for 91 raster points at once, and each point is heard
-twice in each of the 6 slots that cover the PSS. Two weak traces at the same place are followed up: the board tunes there
-and adds up to 20 synchronization signals until they give a cell number or nothing. The first cell with a MIB is also
-measured 3 MHz off the tuning; a board that hears badly there goes back to one point per capture. A signal that is dropped
-is printed with its reason. Compared with the earlier scan on made-up cells that fade (36 for each level, SNR in the 1 MHz
-of the search): 35 found instead of 28 at 0 dB, 33 instead of 18 at -3 dB, 18 instead of 8 at -5 dB.
+twice in each of the 6 slots that cover the PSS. Two weak traces at the same place are followed up at once: the board tunes there and
+adds up to 20 synchronization signals until they give a cell number or nothing. A signal that gives no cell is tried up to
+four more times, and so is the place an image points to (16, 32 or 48 MHz away). The first cell with a MIB is also measured
+3 MHz off the tuning; a board that hears badly there goes back to one point per capture. A signal that is dropped is
+printed with its reason. On made-up cells that fade, with the chip's computing times (36 for each level, SNR in the 1 MHz
+of the search), a scan finds 36 at 0 dB, 32 at -3 dB and 26 at -5 dB.
 
 **The table:** frequency, band, cell number (PCI), FDD or TDD, width and antenna ports (from the cell's MIB),
 signal (dB, relative to this board's input) and SNR. For 10, 15 and 20 MHz FDD cells with 2 or 4 ports, `details`
