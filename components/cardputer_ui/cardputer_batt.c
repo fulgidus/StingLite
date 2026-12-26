@@ -1,13 +1,13 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* The Cardputer ADV battery: the battery voltage divider on ADC1 channel 10 (CP_BATT_ADC), sampled every
- * 2 s (average of 8 oneshot reads), mapped linearly 3.3 V -> 0 %, 4.2 V -> 100 %. There is no documented
- * charger-status pin on the ADV board: charging is a heuristic (the voltage rose by at least 30 mV over
- * the last ~30 s). The caller samples between captures, so the ADC never runs while the radio records. */
+ * 2 s (average of 8 oneshot reads), mapped linearly 3.3 V -> 0 %, 4.2 V -> 100 %. The board cannot
+ * read the charger's status (docs.m5stack.com), so charging is a guess from the voltage: batt_trend_add(). The caller samples between captures, so the ADC never runs while the radio records. */
 #include <stdbool.h>
 #include <stdint.h>
 
 #include "cardputer_internal.h"
 #include "cardputer_pins.h"
+#include "ui_layout.h"
 
 #if defined(ESP_PLATFORM)
 
@@ -23,15 +23,13 @@ enum {
 	BATT_MV_MAX = 4200,         /* 100 % */
 	BATT_SAMPLES = 8,
 	BATT_PERIOD_MS = 2000,
-	BATT_RISE_MV = 30,          /* a rise this large over the window means charging */
-	BATT_WINDOW_SAMPLES = 15,   /* 15 * 2 s = 30 s */
 };
 
 static adc_oneshot_unit_handle_t s_unit;
 static adc_channel_t s_ch;
 static adc_cali_handle_t s_cali;
 static int s_mv = -1;
-static bool s_charging;
+static struct batt_trend s_trend;
 
 static int batt_mv_read(void)
 {
@@ -61,8 +59,6 @@ static int pct_of_mv(int mv)
 
 bool cp_batt_tick(void)
 {
-	static int hist[BATT_WINDOW_SAMPLES];
-	static int idx, filled;
 	static int64_t next_us;
 	const int64_t now = esp_timer_get_time();
 
@@ -71,10 +67,7 @@ bool cp_batt_tick(void)
 	const int mv = batt_mv_read();
 	if (mv <= 0) return false;
 	s_mv = mv;
-	hist[idx] = mv;            /* the next slot then holds the oldest sample */
-	idx = (idx + 1) % BATT_WINDOW_SAMPLES;
-	if (filled < BATT_WINDOW_SAMPLES) filled++;
-	if (filled >= BATT_WINDOW_SAMPLES) s_charging = (mv - hist[idx]) >= BATT_RISE_MV;
+	batt_trend_add(&s_trend, mv, now / 1000000);
 	return true;
 }
 
@@ -101,7 +94,7 @@ int cp_batt_mv(void) { return s_mv; }
 
 bool cp_batt_charging(void)
 {
-	return s_charging;
+	return s_trend.rising;
 }
 
 #else /* !ESP_PLATFORM */

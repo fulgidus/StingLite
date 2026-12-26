@@ -104,3 +104,31 @@ void ui_hint_row(const char *hint, char out[UI_COLS + 1])
 		memcpy(out, hint, len);
 	out[UI_COLS] = '\0';
 }
+
+void batt_trend_add(struct batt_trend *t, int mv, int64_t now_s)
+{
+	enum { MEAN_S = 30, GAP_S = 10, STEP_MV = 12 };
+
+	if (!t->last_s || now_s - t->last_s > GAP_S) {
+		t->from_s = now_s + MEAN_S; /* the voltage settles after a load */
+		t->sum = t->n = t->low = 0;
+	}
+	t->last_s = now_s;
+	if (now_s < t->from_s) return;
+	t->sum += mv;
+	t->n++;
+	if (now_s - t->from_s < MEAN_S) return;
+	const int16_t mean = (int16_t)(t->sum / t->n);
+	t->from_s = now_s;
+	t->sum = t->n = 0;
+	if (!t->low) t->low = t->high = mean;
+	if (mean < t->low) t->low = mean;
+	if (mean > t->high) t->high = mean;
+	if (!t->rising && mean - t->low >= STEP_MV) {
+		t->rising = true;
+		t->high = mean;
+	} else if (t->rising && t->high - mean >= STEP_MV) {
+		t->rising = false;
+		t->low = mean;
+	}
+}

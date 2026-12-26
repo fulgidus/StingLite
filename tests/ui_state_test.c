@@ -35,6 +35,7 @@ int main(void)
 	int fail = 0;
 
 	memset(&m, 0, sizeof(m));
+	memset(&s, 0, sizeof(s));
 	m.ncells = 2;
 	m.sel = 0;
 	m.batt_pct = 72;

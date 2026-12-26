@@ -27,6 +27,11 @@ int ui_top_row(const char *title, int batt_pct, bool charging, char out[UI_COLS 
 struct ui_batt { uint8_t cells; bool bolt; };
 struct ui_batt ui_batt_icon(int batt_pct, bool charging);
 
+/* The board has no pin that says "charging": the battery voltage, averaged over 30 s, tells it by rising 12 mV above its
+ * lowest, until it falls 12 mV below its highest. A gap in the readings (a scan) starts the comparison again. */
+struct batt_trend { int64_t from_s, last_s; int32_t sum; int16_t n, low, high; bool rising; };
+void batt_trend_add(struct batt_trend *t, int mv, int64_t now_s);
+
 /* Hint bar: the key legend for the current page; truncated/padded to UI_COLS, NUL terminated. */
 void ui_hint_row(const char *hint, char out[UI_COLS + 1]);
 

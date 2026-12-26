@@ -58,9 +58,9 @@ static void draw_screen(const struct ui_state *s, const struct ui_model *m, cons
 			int sel)
 {
 	char row[UI_COLS + 1];
-	const struct ui_batt batt = ui_batt_icon(m->batt_pct, m->charging);
+	const struct ui_batt batt = ui_batt_icon(m->batt_pct, m->host || m->charging);
 
-	ui_top_row(s->help ? "Keys" : ui_state_title(s), m->batt_pct, m->charging, row);
+	ui_top_row(s->help ? "Keys" : ui_state_title(s), m->batt_pct, m->host || m->charging, row);
 	cp_row_top(0, row, batt, m->run, m->paused, m->usb, m->clock, m->tick);
 	for (int i = 0; i < UI_CONTENT_ROWS; i++) cp_row_text(1 + i, i < n ? lines[i] : "", i == sel);
 	ui_hint_row(ui_state_hint(s, m), row);
@@ -314,7 +314,8 @@ void cardputer_ui_render(const struct ui_state *s, const struct ui_model *m)
 		fmt_line(lines[n++], UI_C_LABEL "gain     " UI_C_TEXT "%s", s_gain[0] ? s_gain : "40");
 		fmt_line(lines[n++], UI_C_LABEL "memory   " UI_C_TEXT "%s", s_heap[0] ? s_heap : "-");
 		fmt_line(lines[n++], UI_C_LABEL "build    " UI_C_TEXT "%s", s_stamp[0] ? s_stamp : "cell_scan");
-		fmt_line(lines[n++], UI_C_LABEL "battery  " UI_C_TEXT "%d mV", cp_batt_mv());
+		fmt_line(lines[n++], UI_C_LABEL "battery  " UI_C_TEXT "%d mV" UI_C_LABEL "%s", cp_batt_mv(),
+			 m->host ? ", power from USB" : m->charging ? ", rising: charging?" : "");
 		if (m->clock != UI_CLOCK_NONE) {
 			const time_t t = (time_t)m->utc;
 			struct tm d;

@@ -295,9 +295,8 @@ void cp_row_top(int row, const char *text, struct ui_batt batt, enum ui_run run,
 		strip_fill(bx + 16, by + 2, 1, 3, bc);
 		for (int c = 0; c < batt.cells; c++) strip_fill(bx + 2 + c * 4, by + 2, 3, 3, bc);
 		if (batt.bolt) { /* left of the cells */
-			strip_fill(bx - 5, by, 1, 3, colours[C_WARN]);
-			strip_fill(bx - 6, by + 3, 3, 1, colours[C_WARN]);
-			strip_fill(bx - 4, by + 4, 1, 3, colours[C_WARN]);
+			static const uint8_t from[9] = {3, 2, 2, 1, 0, 2, 2, 1, 1}, wide[9] = {2, 2, 2, 2, 6, 2, 2, 2, 1};
+			for (int i = 0; i < 9; i++) strip_fill(bx - 9 + from[i], CP_TEXT_Y + i, wide[i], 1, colours[C_WARN]);
 		}
 		strip_send(CP_ROW_TOP + row * CP_ROW_PITCH + s_y0, CP_STRIP_ROWS);
 	}

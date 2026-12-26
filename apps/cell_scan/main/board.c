@@ -18,6 +18,7 @@
 #if CONFIG_CELL_SCAN_BOARD_CARDPUTER
 
 #include "cardputer_ui.h"
+#include "driver/usb_serial_jtag.h"
 #include "esp_random.h"
 #include "esp_timer.h"
 #include "scan_log.h"
@@ -199,9 +200,13 @@ static bool serial_tick(void)
 	static uint32_t drawn;
 	const int64_t now = esp_timer_get_time();
 	const bool usb = g_usb_cmd || now - g_usb_us < 3000000;
-	bool draw = usb != g_model.usb;
+	static int64_t host_us = -3000000;
+	if (usb_serial_jtag_is_connected()) host_us = now; /* a capture can hide the host's frames for a moment */
+	const bool host = now - host_us < 3000000;
+	bool draw = usb != g_model.usb || host != g_model.host;
 
 	g_model.usb = usb;
+	g_model.host = host;
 	if (now - flushed > 5000000) {
 		flushed = now;
 		serial_flush();

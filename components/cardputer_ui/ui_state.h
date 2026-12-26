@@ -51,7 +51,8 @@ struct ui_model {                                          /* the data the scree
 	bool paused;                                             /* a stopped scan can go on */
 	bool stopping;                                           /* asked, not stopped yet */
 	unsigned tick;                                           /* moves the icon while the radio works */
-	int batt_pct; bool charging;
+	int batt_pct; bool charging;                             /* charging: the voltage rises (a guess) */
+	bool host;                                               /* a computer on the USB port: there is power for sure */
 	bool sound, wide, sound_tested; enum ui_sound sound_state; enum ui_log log; enum ui_sd sd;
 	bool serial, usb;                                        /* serial log on the card; the USB port is in use */
 	char folder[UI_FOLDER_MAX + 1];                          /* the logs' folder on the card */

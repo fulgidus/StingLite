@@ -141,12 +141,13 @@ surface and the keys drive it; the USB console stays as it is.
   columns `sib1`, `sib1_tries` and `sib1_rc` say if SIB1 was read, in how many captures, and why not.
 - **15 and 20 MHz cells without PSRAM:** the decoder works in memory the scan and the capture already own, so it needs
   no free heap. Tried on this board with a 20 MHz cell of 4 ports (SIB1, SIB3, SIB5-7). A cell that is not read shows "not read", never "clean".
-- **Battery icon:** three cells at the top right plus a bolt while charging. There is no charger-status pin on
-  the ADV: the bolt is a heuristic (the voltage rose by ≥30 mV over the last ~30 s), so it can be wrong near a
-  full or flat battery. The Diag page shows the voltage. The percentage is a linear 3.3–4.2 V map of the divider voltage; the divider ratio
+- **Battery icon:** three cells at the top right, and a bolt when the board has power from outside. The board
+  [cannot read its charger](https://docs.m5stack.com/en/arduino/m5cardputer/battery), so the bolt means one of two things, and Diag says which: a computer
+  is on the USB port (certain; the battery charges only with the side switch on), or the battery voltage rises (a guess, for a plain charger: it
+  takes a few minutes, and a full battery does not rise). The voltage is not read during a scan. The percentage is a linear 3.3–4.2 V map of the divider voltage; the divider ratio
   (`BATT_RATIO_X2`) is a board constant to measure.
 - **Untested on hardware:** the orientation (mirror_x + swap_xy, gap 40/53), the keymap, the divider ratio, the
-  speaker, the SD card and the charging heuristic come from M5Stack's docs and the xiaozhi-esp32 board file; not all were tried
+  speaker, the SD card and the charging guess come from M5Stack's docs and the xiaozhi-esp32 board file; not all were tried
   on a board. If the picture is rotated, flip the two calls in `cardputer_display.c`; if a key is wrong,
   the map is `keys` in `kbd_decode.c`.
 
