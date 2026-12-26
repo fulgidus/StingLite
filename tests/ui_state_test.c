@@ -267,6 +267,30 @@ int main(void)
 		fail = chk(ui_state_key(&h, ch('c'), &busy) == UI_ACT_NONE && !strcmp(h.text, "c"), "c is a letter in a name", fail);
 	}
 
+	{
+		struct ui_state t = {.page = UI_PAGE_SERIAL};
+		struct ui_model busy = {.run = UI_RUN_SCAN};
+		static const struct ui_event dot = {UI_KEY_DOWN, '.'}, fn_down = {UI_KEY_DOWN, 0};
+
+		fail = chk(ui_state_key(&t, key(UI_KEY_ENTER), &busy) == UI_ACT_NONE && t.edit && !t.text[0], "enter starts a command, also during a scan", fail);
+		fail = chk(ui_state_key(&t, key(UI_KEY_ENTER), &busy) == UI_ACT_NONE && t.edit, "an empty command is not sent", fail);
+		for (const char *p = "lock 2152"; *p; p++) fail = chk(ui_state_key(&t, ch(*p), &busy) == UI_ACT_NONE, "typing a command fires nothing", fail);
+		(void)ui_state_key(&t, dot, &busy);
+		(void)ui_state_key(&t, fn_down, &busy);
+		(void)ui_state_key(&t, ch('7'), &busy);
+		(void)ui_state_key(&t, ch('\b'), &busy);
+		(void)ui_state_key(&t, ch('5'), &busy);
+		fail = chk(!strcmp(t.text, "lock 2152.5") && t.page == UI_PAGE_SERIAL, "the dot is typed, fn + arrow is not", fail);
+		fail = chk(ui_state_key(&t, key(UI_KEY_ENTER), &busy) == UI_ACT_LINE && t.edit, "enter sends it and typing goes on", fail);
+		for (int i = 0; i < UI_LINE_MAX + 9; i++) (void)ui_state_key(&t, ch('a'), &busy);
+		fail = chk(strlen(t.text) == UI_LINE_MAX, "a long command is cut", fail);
+		(void)ui_state_key(&t, key(UI_KEY_ESC), &busy);
+		fail = chk(!t.edit && t.page == UI_PAGE_SERIAL, "esc stops typing", fail);
+		(void)ui_state_key(&t, dot, &busy);
+		(void)ui_state_key(&t, (struct ui_event){UI_KEY_RIGHT, '/'}, &busy);
+		fail = chk(!t.edit && t.page != UI_PAGE_SERIAL, "then the arrows page again", fail);
+	}
+
 	/* the letter map */
 	fail = chk(ui_action_of('s') == UI_ACT_SCAN && ui_action_of('l') == UI_ACT_LOCK
 		   && ui_action_of('x') == UI_ACT_XTAL && ui_action_of('d') == UI_ACT_DIAG

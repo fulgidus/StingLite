@@ -379,8 +379,15 @@ void cardputer_ui_render(const struct ui_state *s, const struct ui_model *m)
 	case UI_PAGE_SERIAL: {
 		char rows[UI_CONTENT_ROWS][UI_COLS + 1];
 
-		if (s_serial) n = serial_rows(s_serial, rows[0], UI_CONTENT_ROWS, UI_COLS);
+		if (s_serial) n = serial_rows(s_serial, rows[0], UI_CONTENT_ROWS - s->edit, UI_COLS);
 		for (int i = 0; i < n; i++) fmt_line(lines[i], "%s", rows[i]);
+		if (s->edit) { /* the end of a long command */
+			const int len = (int)strlen(s->text), cut = len > UI_COLS - 3 ? len - (UI_COLS - 3) : 0;
+
+			n = UI_CONTENT_ROWS;
+			fmt_line(lines[n - 1], UI_C_LIVE "> " UI_C_TEXT "%s" UI_C_LIVE "_", s->text + cut);
+			sel = n - 1;
+		}
 		break;
 	}
 	default: break;
@@ -417,6 +424,10 @@ void cardputer_ui_key(struct ui_state *s, struct ui_event e, const struct ui_mod
 	case UI_ACT_DIAG: if (s_actions.diag) s_actions.diag(); break;
 	case UI_ACT_RESET: if (s_actions.reset) s_actions.reset(); break;
 	case UI_ACT_SHOT: if (s_actions.shot) s_actions.shot(); break;
+	case UI_ACT_LINE:
+		if (s_actions.line) s_actions.line(s->text);
+		s->text[0] = '\0';
+		break;
 	case UI_ACT_SETTING: if (s_actions.setting) s_actions.setting((enum ui_setting)s->set); break;
 	default: break;
 	}

@@ -16,8 +16,8 @@ int main(void)
 		{1, 4, UI_KEY_ASCII, 'r', "r"},		{2, 3, UI_KEY_ASCII, 's', "s"},
 		{2, 4, UI_KEY_ASCII, 'd', "d"},		{2, 7, UI_KEY_ASCII, 'h', "h"},
 		{2, 10, UI_KEY_ASCII, 'l', "l"},	{3, 4, UI_KEY_ASCII, 'x', "x"},
-		{2, 11, UI_KEY_UP, 0, "up"},		{3, 10, UI_KEY_LEFT, 0, "left"},
-		{3, 11, UI_KEY_DOWN, 0, "down"},	{3, 12, UI_KEY_RIGHT, 0, "right"},
+		{2, 11, UI_KEY_UP, ';', "up"},		{3, 10, UI_KEY_LEFT, ',', "left"},
+		{3, 11, UI_KEY_DOWN, '.', "down"},	{3, 12, UI_KEY_RIGHT, '/', "right"},
 		{2, 13, UI_KEY_ENTER, 0, "enter"},	{1, 0, UI_KEY_NONE, 0, "tab"},
 	};
 #define CHECK(c, what) do { if (!(c)) { printf("FAIL: %s\n", what); fail++; } } while (0)
@@ -31,10 +31,15 @@ int main(void)
 	/* Shift + / is ?, Fn + / the right arrow */
 	CHECK(kbd_decode(&m, ev(2, 1, true)).key == UI_KEY_NONE && m.shift, "shift held");
 	CHECK(kbd_decode(&m, ev(3, 12, true)).ch == '?', "shift + / is ?");
+	CHECK(kbd_decode(&m, ev(2, 11, true)).ch == ':', "shift + ; is :");
+	CHECK(kbd_decode(&m, ev(0, 12, true)).ch == '+', "shift + = is +");
+	CHECK(kbd_decode(&m, ev(2, 3, true)).ch == 'S', "shift + s is S");
+	CHECK(kbd_decode(&m, ev(0, 13, true)).ch == '\b', "shift + delete still deletes");
 	(void)kbd_decode(&m, ev(2, 1, false));
 	CHECK(!m.shift, "shift released");
 	(void)kbd_decode(&m, ev(2, 0, true));
 	CHECK(m.fn && kbd_decode(&m, ev(3, 12, true)).key == UI_KEY_RIGHT, "fn + / is right");
+	CHECK(kbd_decode(&m, ev(3, 11, true)).ch == 0, "fn + . is no character");
 	/* an empty queue, and codes outside the matrix (GPI events are 97 and up) */
 	CHECK(kbd_decode(&m, 0).key == UI_KEY_NONE && kbd_decode(&m, 0x80).key == UI_KEY_NONE, "no event");
 	CHECK(kbd_decode(&m, 0x80 | 71).key == UI_KEY_NONE && kbd_decode(&m, 0xFF).key == UI_KEY_NONE, "out of range");
