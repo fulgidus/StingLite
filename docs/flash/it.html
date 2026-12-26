@@ -8,16 +8,23 @@
 <meta name="description" content="Uno scanner di celle LTE che riceve soltanto, per schede ESP32-S3: segnala le celle che spingono i telefoni verso 2G o 3G. Si installa dal browser.">
 <link rel="alternate" hreflang="en" href="./">
 <link rel="alternate" hreflang="it" href="it.html">
+<meta name="theme-color" content="#050805">
 <link rel="stylesheet" href="style.css">
 <script type="module" src="https://unpkg.com/esp-web-tools@10.5.2/dist/web/install-button.js?module"></script>
 </head>
 <body>
 <header>
-<nav><b>StingLite</b><a href="#flash">Installa</a><a href="#limits">Limiti</a><a href="https://github.com/fulgidus/StingLite">GitHub</a><a href="./" lang="en" hreflang="en">English</a></nav>
+<nav><b>root@stinglite:~#</b><a href="#flash">Installa</a><a href="#limits">Limiti</a><a href="https://github.com/fulgidus/StingLite">GitHub</a><a href="./" lang="en" hreflang="en">English</a></nav>
+<pre class="logo" aria-hidden="true">███████╗████████╗██╗███╗   ██╗ ██████╗ ██╗     ██╗████████╗███████╗
+██╔════╝╚══██╔══╝██║████╗  ██║██╔════╝ ██║     ██║╚══██╔══╝██╔════╝
+███████╗   ██║   ██║██╔██╗ ██║██║  ███╗██║     ██║   ██║   █████╗
+╚════██║   ██║   ██║██║╚██╗██║██║   ██║██║     ██║   ██║   ██╔══╝
+███████║   ██║   ██║██║ ╚████║╚██████╔╝███████╗██║   ██║   ███████╗
+╚══════╝   ╚═╝   ╚═╝╚═╝  ╚═══╝ ╚═════╝ ╚══════╝╚═╝   ╚═╝   ╚══════╝</pre>
 <h1>Scopri quali celle LTE hai intorno, con una scheda da pochi euro</h1>
 <p>StingLite trasforma un ESP32-S3 in un ricevitore che elenca le celle LTE vicine e segnala quelle che dicono ai telefoni di preferire il 2G o il 3G, uno dei trucchi delle celle finte (IMSI catcher). Niente SIM, e nessun codice per trasmettere nel firmware.</p>
 <figure class="reach">
-<figcaption>Cosa sente la scheda: la colonna chiara, da 1840 a 2780 MHz. Le bande col solo contorno sono fuori portata.</figcaption>
+<figcaption>Cosa sente la scheda: la colonna verde, da 1840 a 2780 MHz. Le bande col solo contorno sono fuori portata.</figcaption>
   <div class="row"><span>Banda 28</span><div class="track"><i class="no" style="left:4.9%;width:1.4%"></i></div></div>
   <div class="row"><span>Banda 20</span><div class="track"><i class="no" style="left:6.0%;width:0.9%"></i></div></div>
   <div class="row"><span>Banda 8</span><div class="track"><i class="no" style="left:10.2%;width:1.1%"></i></div></div>
@@ -57,9 +64,9 @@
 <p>Premi "Logs &amp; console", oppure apri un terminale seriale a 115200 baud. Al prompt <code>lte&gt;</code> scrivi <code>selftest</code> per controllare la scheda, <code>scan 1</code> o <code>scan 7</code> per una banda, <code>scan</code> per tutte. La prima scansione è più lenta, perché misura anche il quarzo della scheda.</p>
 <pre><code>lte&gt; scan 1
    MHz   band  PCI  type  width   ports  signal (dB, relative)  SNR (dB)  details
-  2140.0    1   37  FDD   10 MHz      2                  -47.8       9.6  PLMN 001/01 TAC 4321 cell 26113 | prio lte 5 legacy 7 (prefers legacy)
+  2140.0    1   37  FDD   10 MHz      2                  -47.8       9.6  PLMN 001/01 TAC 4321 cell 26113 | prio lte 5 legacy 7 <s>(prefers legacy)</s>
   2145.0    1  211  FDD   10 MHz      2                  -55.2       4.1  no SIB1 (weak?)
-verdict: 2 cells, clean 0, not read 1, hint 0, legacy only 0, downgrade 1, redirect 0, identity asked 0, cipher stripped 0 (worst: downgrade)</code></pre>
+verdict: 2 cells, clean 0, not read 1, hint 0, legacy only 0, downgrade 1, redirect 0, identity asked 0, cipher stripped 0 <s>(worst: downgrade)</s></code></pre>
 <p>Valori di esempio.</p>
 <h3>Oppure scaricalo</h3>
 <p><a href="cell_scan-merged.bin" download>Immagine per USB nativa</a>, <a href="cell_scan-uart-merged.bin" download>immagine per USB-UART</a>, <a href="SHA256SUMS">checksum</a>. Ognuna è un solo file da scrivere all'indirizzo 0x0; così si cancella anche il valore del quarzo, che la scansione successiva misura di nuovo.</p>
