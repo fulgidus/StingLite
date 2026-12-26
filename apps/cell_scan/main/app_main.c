@@ -239,11 +239,6 @@ static void cmd_screen(char **w, int n)
 /* pause: the monitor's; pause <seconds | off> [deep | light], pause deep | light */
 static void cmd_pause(char **w, int n)
 {
-	if (board_has_screen() && n == 3 && !strcmp(w[1], "quiet") && w[2][0] >= '0' && w[2][0] <= '3' && !w[2][1]) {
-		board_quiet_set(w[2][0] - '0');
-		P("pause: over the sleep: pins %s, sound chip %s, until the next start\n", w[2][0] & 1 ? "steady" : "let go", w[2][0] & 2 ? "off" : "on");
-		return;
-	}
 	const char *const how = n > 1 ? w[n - 1] : "";
 	const int deep = !strcmp(how, "deep") ? 1 : !strcmp(how, "light") ? 0 : -1;
 	const bool timed = n == 3 || (n == 2 && deep < 0);

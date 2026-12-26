@@ -149,10 +149,11 @@ surface and the keys drive it; the USB console stays as it is.
   start by itself after a restart, and uses more battery.
 - **Pause** (Settings, or `pause` on the console): the monitor waits after each scan with the chip asleep, on its own timer.
   It says so for 3 seconds first, in which `stop` still works; then the screen is off, the USB port is gone and only G0
-  wakes it, which ends the monitor. *light* sleep goes on where it was. *deep* sleep uses less, and starts the
+  wakes it, which ends the monitor. *light* sleep (the default) goes on where it was. *deep* sleep uses less, and starts the
   program again: the cells wait in `scan.bin` on the SD card (in flash without one; with no room there it sleeps lightly),
   and the date goes on, a little less exact. `serial.txt` and `status` say which sleep it was, how long, and what ended it.
-  M5Launcher starts first after a deep sleep, waits a few seconds and then starts the scanner; its newer versions have
+  M5Launcher starts first after a deep sleep, waits a few seconds and then starts the scanner, which looks like a restart
+  at every pause and hides that G0 woke it: press G0 again once the scan runs. Its newer versions have
   *DeepSleep starts Launcher* in the settings to switch that off.
 - **Log on the SD card** (FAT, folder `stinglite` unless you type another name in *log folder*; the card is never formatted).
   *serial on SD* writes all the console's text to `serial.txt`; it holds cell ids, so it shows where you were even when

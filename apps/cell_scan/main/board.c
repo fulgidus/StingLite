@@ -719,8 +719,6 @@ void board_pause_set(int seconds, int deep)
 	if (deep >= 0) (void)board_value_store("ui_deep", g_model.deep = deep != 0);
 }
 
-void board_quiet_set(int how) { cp_sleep_quiet = how; }
-
 static char g_nap[80] = "none since the start"; /* the last pause */
 
 void board_rest_print(void)
@@ -891,7 +889,7 @@ static void load_settings(void)
 	g_model.dim_s = board_value_load("ui_dim", &v) == 0 && v >= 0 && v <= 300 ? (int)v : 0;
 	g_model.dark_s = board_value_load("ui_dark", &v) == 0 && v >= 0 && v <= 300 ? (int)v : 0;
 	g_model.pause_s = board_value_load("ui_pause", &v) == 0 && v >= 0 && v <= BOARD_NAP_MAX ? (int)v : 0;
-	g_model.deep = board_value_load("ui_deep", &v) != 0 || v != 0;
+	g_model.deep = board_value_load("ui_deep", &v) == 0 && v != 0;
 	g_boot = (unsigned)esp_random();
 	g_state.sort = board_value_load("ui_sort", &v) == 0 && v >= 0 && v < UI_SORT_COUNT ? (enum ui_sort)v : UI_SORT_MHZ_UP;
 	g_model.sound = board_value_load("ui_sound", &v) != 0 || v != 0; /* on until switched off */
@@ -1300,7 +1298,6 @@ bool board_nap_over(struct cell *cells, int max, struct scan_place *p) { (void)c
 void board_screen_set(int dim_s, int dark_s) { (void)dim_s; (void)dark_s; }
 void board_pause_set(int seconds, int deep) { (void)seconds; (void)deep; }
 void board_rest_print(void) {}
-void board_quiet_set(int how) { (void)how; }
 void board_crystal(int32_t ppb, bool stored) { (void)ppb; (void)stored; }
 void board_diag_info(const char *stamp, const char *heap, const char *gain)
 {

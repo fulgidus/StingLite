@@ -82,8 +82,6 @@ void cardputer_ui_note(const char *text);
 void cardputer_ui_light(enum ui_light light);
 int cardputer_ui_light_seen(void); /* percent, measured on the pin (16 ms) */
 /* The chip sleeps, until the time is over or G0. Back only from light sleep. */
-/* What keeps the speaker quiet over a sleep: 1 the pins keep their state (light sleep), 2 the codec is off, 3 both. */
-extern int cp_sleep_quiet;
 enum cp_woke { CP_WOKE_UNKNOWN, CP_WOKE_TIMER, CP_WOKE_BUTTON };
 enum cp_woke cardputer_ui_sleep(uint32_t seconds, bool deep);
 enum cp_woke cardputer_ui_woke(void);

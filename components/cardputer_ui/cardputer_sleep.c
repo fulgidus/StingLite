@@ -12,8 +12,6 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
-int cp_sleep_quiet = 3;
-
 enum cp_woke cp_woke(void)
 {
 	const uint32_t by = esp_sleep_get_wakeup_causes();
@@ -26,7 +24,7 @@ enum cp_woke cp_sleep(uint32_t seconds, bool deep)
 	enum cp_woke by = CP_WOKE_UNKNOWN;
 
 	cp_display_sleep(true);
-	if (cp_sleep_quiet & 2) cp_sound_off();
+	if (deep) cp_sound_off(); /* the pins let go then; turning it off can click once itself, so not for light sleep */
 	for (int i = 0; i < 100 && gpio_get_level(CP_BTN_G0) == 0; i++) vTaskDelay(pdMS_TO_TICKS(20)); /* still held: it would wake at once */
 	(void)rtc_gpio_pullup_en(CP_BTN_G0);
 	(void)rtc_gpio_pulldown_dis(CP_BTN_G0);
@@ -35,9 +33,9 @@ enum cp_woke cp_sleep(uint32_t seconds, bool deep)
 		(void)esp_sleep_enable_ext1_wakeup_io(1ULL << CP_BTN_G0, ESP_EXT1_WAKEUP_ANY_LOW);
 		if (deep) esp_deep_sleep_start();
 		(void)esp_sleep_pd_config(ESP_PD_DOMAIN_MODEM, ESP_PD_OPTION_ON); /* the radio's registers stay */
-		if (cp_sleep_quiet & 1) esp_sleep_enable_gpio_switch(false);
+		esp_sleep_enable_gpio_switch(false); /* the pins stay as they are: a floating I2S pin clicks in the speaker */
 		if (esp_light_sleep_start() == ESP_OK) by = cp_woke();
-		if (cp_sleep_quiet & 1) esp_sleep_enable_gpio_switch(true);
+		esp_sleep_enable_gpio_switch(true);
 		(void)esp_sleep_pd_config(ESP_PD_DOMAIN_MODEM, ESP_PD_OPTION_AUTO);
 		(void)esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
 	}
