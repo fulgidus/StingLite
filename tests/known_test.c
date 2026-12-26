@@ -123,6 +123,13 @@ int main(void)
 	known_heard(&k, 2680000, 60, t0, true);
 	CHECK(!(k.e[0].flags & KNOWN_DOUBT) && known_prune(&k, t0 + 8 * 86400, 7, 10) == 1);
 
+	/* new or not, for the coin: by PCI, near its frequency; a neighbour's frequency is no cell yet */
+	memset(&k, 0, sizeof(k));
+	known_add(&k, 2650000, -1);
+	known_heard(&k, 2680000, 60, 0, false);
+	known_heard(&k, 2680000, 164, 0, false);
+	CHECK(known_cell(&k, 2680000, 60) && known_cell(&k, 2680100, 164) && !known_cell(&k, 2635000, 60) && !known_cell(&k, 2650000, 7));
+
 	/* full: the one missed most makes room */
 	for (int i = 0; i < KNOWN_MAX; i++) known_heard(&k, 2620000 + i * 1000, i, t0 + i, true);
 	k.e[5].missed = 1;

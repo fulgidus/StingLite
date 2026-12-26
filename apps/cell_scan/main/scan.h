@@ -79,6 +79,7 @@ struct cell {
 	uint32_t heard_s;	/* last heard: seconds since the start, 0: before it */
 	uint8_t pass;		/* the scan (its low byte) that heard it last */
 	uint8_t told;		/* the board's: 1 + the level its sound was for, 0: none yet */
+	bool known;		/* it was in the known list when this scan found it */
 };
 
 #define SCAN_CELLS_MAX 32
@@ -120,8 +121,12 @@ const char *scan_sib1_why(const struct cell *c);
  * (seen NULL, or the cell in the scan's table that was just added or read better), during a lock what is heard (n -1; seen->pci -1: nothing). Between captures, on the caller's task. */
 extern void (*scan_progress)(int32_t khz, int n, int permille, struct cell *seen);
 /* A board's keys, or NULL: called often between captures, also while a cell is being read. True: stop now; the reading
- * is dropped and sdr_console_input_getc() gives the stop to the scan or the lock. */
+ * is dropped and sdr_console_input_getc() gives the stop (BUSY_STOP) to the scan or the lock. */
 extern bool (*scan_poll)(void);
+/* A line typed during a scan or a lock, other than `stop`: run between two blocks of points, never while a cell is read. */
+extern void (*scan_command)(char *line);
+/* The running scan: its cells so far, how much is done (0..1000). */
+int scan_found(int *permille);
 /* Memory and the PHY worker. mem: SCAN_FLOATS of the caller's, aligned to 8 bytes, or NULL (the heap). 0 or -errno. */
 #define SCAN_FLOATS (2 * CS_PSS_FLOATS + 4 * 1024)
 int scan_init(float *mem);

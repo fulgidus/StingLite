@@ -22,6 +22,7 @@
 #include "lte20.h"
 #include "sdr_os.h"
 #include "wall_clock.h"
+#include "busy_line.h"
 
 #define P sdr_console_printf
 
@@ -59,21 +60,35 @@ bool scan_wide = true;
 void (*scan_progress)(int32_t khz, int n, int permille, struct cell *seen);
 bool (*scan_poll)(void);
 
-static bool g_key; /* a key came during a block; scan_stop() takes it */
-static bool stop_asked(void) { return g_key || (scan_poll && scan_poll()); }
-/* A key: up to 3 characters (an arrow). More at once is text, not a key: a computer that opens the port may send our own
- * output back until its echo is off, and `echo "settime ..." > /dev/ttyACM0` must not stop a scan. */
-static bool key_came(void)
+void (*scan_command)(char *line);
+
+static struct busy_line g_typed;
+static bool g_key; /* `stop`, or the board's stop key, came during a block; scan_stop() takes it */
+
+/* Takes what was typed; true: stop. Often called, also while a cell is read. */
+static bool stop_asked(void)
 {
-	int n = 0;
-	for (int idle = 0; idle < 3; idle++) {
-		while (sdr_console_input_getc() >= 0) n++, idle = 0;
-		if (!n) return false;
-		sdr_sleep_ms(10);
+	for (int ch; !g_key && (ch = sdr_console_input_getc()) >= 0;) {
+		const char c = (char)ch;
+		if (ch >= 0x20 || ch == '\b') (void)sdr_console_write(ch == '\b' || ch == 0x7f ? "\b \b" : &c, ch == '\b' || ch == 0x7f ? 3 : 1);
+		else if (ch == '\r') (void)sdr_console_write("\n", 1);
+		g_key = busy_line_add(&g_typed, ch, (uint32_t)(esp_timer_get_time() / 1000));
 	}
-	return n <= 3;
+	return g_key;
 }
-static bool key_hit(void) { return g_key || (g_key = key_came()); }
+
+/* Between captures, with nothing half read: a waiting command, then as stop_asked(). */
+static bool stop_or_command(void)
+{
+	if (!stop_asked() && g_typed.wait[0]) {
+		char line[BUSY_LINE];
+		memcpy(line, g_typed.wait, sizeof(line));
+		g_typed.wait[0] = '\0';
+		if (scan_command) scan_command(line);
+	}
+	return g_key;
+}
+
 
 int scan_tune(int32_t khz)
 {
@@ -730,7 +745,13 @@ static bool image_near(int32_t khz, int pci) /* pci -1: any */
 	return false;
 }
 
-/* On a full table or on any key: stop, and say so. */
+int scan_found(int *permille)
+{
+	*permille = g_run.permille;
+	return g_run.n;
+}
+
+/* On a full table, on `stop` or on the stop key: stop, and say so. */
 static bool scan_stop(int32_t khz)
 {
 	if (g_run.n >= g_run.max) {
@@ -738,9 +759,9 @@ static bool scan_stop(int32_t khz)
 		  (long)(khz % 1000 / 100));
 		return true;
 	}
-	if (!key_hit()) return false;
+	if (!stop_or_command()) return false;
 	g_key = false;
-	P("scan: stopped at %ld.%ld MHz (key pressed)\n", (long)(khz / 1000), (long)(khz % 1000 / 100));
+	P("scan: stopped at %ld.%ld MHz\n", (long)(khz / 1000), (long)(khz % 1000 / 100));
 	return true;
 }
 
@@ -828,6 +849,7 @@ static void take(struct cell *f, int32_t khz)
 		if (g_run.n >= g_run.max) return;
 		j = g_run.n++;
 		out[j] = *f;
+		out[j].known = known_cell(&scan_known, khz, f->pci);
 	}
 	if (f->nprb) known_heard(&scan_known, khz, f->pci, wall_clock(), wall_clock_sure() != 0);
 	known_visited(&scan_known, khz, true);
@@ -950,7 +972,7 @@ static uint32_t g_round_done[(2 * block_half + 32) / 32];
 /* The glimpses of one slot: tuned to and listened to. False: a key. */
 static bool follow(const struct glimpse *g, int n, int32_t first, int step)
 {
-	for (int i = 0; i < n && !key_hit(); i++) {
+	for (int i = 0; i < n && !stop_asked(); i++) {
 		const int32_t khz = g[i].khz;
 		const int p = (int)(khz - first) / step;
 		const bool strong = g[i].peak >= CS_PSS_MIN;
@@ -984,7 +1006,7 @@ static bool follow(const struct glimpse *g, int n, int32_t first, int step)
 			for (int f = 0; f < k && !stop_asked(); f++) take(&found[f], khz);
 		}
 	}
-	return !key_hit();
+	return !stop_asked();
 }
 
 /* count points from first on, all in captures at lo: 6 slots that cover the PSS's 5 ms, each heard twice (once with an
@@ -1015,7 +1037,7 @@ static int block_search(int32_t lo, int32_t first, int count, int step)
 			for (int p = 0; p < count; p++) {
 				const int32_t khz = first + p * step;
 				struct pss_hit h;
-				if (p % 4 == 3 && key_hit()) return -2;
+				if (p % 4 == 3 && stop_asked()) return -2;
 				pss_search(g_x0, cs_decimate_at(b.words, (int)b.count, (int)(khz - lo) / 100, 0, g_x0), narrow ? 1 : g_run.shifts, &h);
 				for (int q = 0; q < 3; q++) {
 					const struct pss_cand *c = &h.cand[q][0];
@@ -1058,7 +1080,7 @@ static bool block(int32_t first, int count, int step)
 	memset(g_round_done, 0, sizeof(g_round_done));
 	const int rc = block_search(lo, first, count, step);
 	if (rc == -1) scan_stats.not_heard += count;
-	return rc != -2 && !key_hit();
+	return rc != -2 && !stop_asked();
 }
 
 /* The known frequencies in the ranges not listened to in this scan, and its hints, each up to 4 times; a known one that
@@ -1132,11 +1154,7 @@ int scan_run_from(const int32_t (*ranges)[2], int nranges, int step, int shifts,
 	memset(&scan_stats, 0, sizeof(scan_stats));
 	*next = 0;
 	for (int r = 0; r < nranges; r++) total += (int)((ranges[r][1] - ranges[r][0]) / step) + 1;
-	if (scan_pass <= 1) { /* what is left of the command line; between passes a key is a stop */
-		g_key = false;
-		while (sdr_console_getc() >= 0) {
-		}
-	}
+	if (scan_pass <= 1) g_key = false; /* between passes it counts */
 	/* One point: the caller wants that one. A stopped scan had its known ones. */
 	known_begin(&scan_known, total > 1 && !from && scan_pass <= 1);
 	g_hints = 0;
@@ -1237,11 +1255,11 @@ void scan_lock(int32_t khz, int pci, int shifts)
 		P("lock: %ld kHz is out of the radio's range\n", (long)khz);
 		return;
 	}
-	P("lock: %ld.%ld MHz, a line about every second; any key stops\n", (long)(khz / 1000), (long)(khz % 1000 / 100));
-	while (sdr_console_getc() >= 0) {
-	}
+	P("lock: %ld.%ld MHz, a line about every second until `stop`\n", (long)(khz / 1000), (long)(khz % 1000 / 100));
+	g_key = false;
+	g_run.n = 0; /* no scan: `cells` has nothing new */
 	maybe_reset();
-	for (int s = 0; s < 600 && !key_came(); s++) {
+	for (int s = 0; s < 600 && !stop_or_command(); s++) {
 		const int64_t t = esp_timer_get_time();
 		struct cell f[6];
 		const int n = pss_round(shifts, f, 6);
@@ -1265,6 +1283,7 @@ void scan_lock(int32_t khz, int pci, int shifts)
 		for (int64_t left; (left = 1000000 - (esp_timer_get_time() - t)) > 0 && !stop_asked();)
 			sdr_sleep_us(scan_poll && left > 50000 ? 50000U : (uint32_t)left);
 	}
+	g_key = false;
 	P("lock: stopped\n");
 }
 

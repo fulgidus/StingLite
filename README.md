@@ -218,7 +218,7 @@ JSON {"mhz":2140.0,"band":1,"pci":37,"duplex":"FDD","cp":"normal","signal_db":-4
 crystal: 9617 ppb (cell at 1862.5 MHz, PCI 214), stored
 
 lte> lock 2140.0
-lock: 2140.0 MHz, a line about every second; any key stops
+lock: 2140.0 MHz, a line about every second until `stop`
 lock: PCI  37 signal  -47.9 dB (relative) SNR   9.4 dB [#########...........] offset    +12 Hz
 lock: PCI  37 signal  -46.2 dB (relative) SNR  11.0 dB [###########.........] offset    -35 Hz
 ```

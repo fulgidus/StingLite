@@ -2,7 +2,7 @@ set(repo ${CMAKE_CURRENT_LIST_DIR}/../../..)
 
 # The console (app_main.c, on apps/lab_shell.c), the scan (scan.c) and the cell search (pss.c, sss.c, synth.c,
 # sib1.c and, for 5G, nr.c: plain C, also built on the PC); nr_scan.c: the 5G scan.
-idf_component_register(SRCS "app_main.c" "board.c" "scan_log.c" "scan_saved.c" "known.c" "wall_clock.c" "scan.c" "scan_verdict.c" "verdict_led.c" "pss.c" "sss.c" "synth.c" "sib1.c" "nr.c" "nr_scan.c" "../../lab_shell.c"
+idf_component_register(SRCS "app_main.c" "board.c" "scan_log.c" "scan_saved.c" "known.c" "wall_clock.c" "busy_line.c" "scan.c" "scan_verdict.c" "verdict_led.c" "pss.c" "sss.c" "synth.c" "sib1.c" "nr.c" "nr_scan.c" "../../lab_shell.c"
                        INCLUDE_DIRS "." "../.."
                        REQUIRES esp_sdr sdr_os lte_phy lte20 board_xtal esp_timer esp_driver_rmt esp_driver_usb_serial_jtag cardputer_ui nvs_flash esp_app_format)
 # lte_phy_internal.h (the PHY worker's start) and srsRAN's headers (nr.c) are not in lte_phy's public include folder.

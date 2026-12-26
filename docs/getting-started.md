@@ -31,17 +31,19 @@ gives you.
 
 | Command | What |
 |---|---|
-| `scan` | Every 100 kHz of the FDD downlink bands the radio reaches (1840-1880, 1930-2020, 2110-2200, 2350-2360, 2620-2690 MHz); any key stops it (every `scan` form), the table then shows what it found so far |
+| `scan` | Every 100 kHz of the FDD downlink bands the radio reaches (1840-1880, 1930-2020, 2110-2200, 2350-2360, 2620-2690 MHz); `stop` (or Ctrl-C) ends it (every `scan` form), the table then shows what it found so far |
 | `scan <band>` | One band, e.g. `scan 1` |
 | `scan <from> <to>` | A range in MHz, e.g. `scan 2110 2170` |
-| `monitor <from> <to>` / `monitor` | The same scan again and again until a key: the table stays, each pass reads its cells again. `monitor on` / `monitor off` makes every full `scan` do this (kept in flash) |
+| `monitor <from> <to>` / `monitor` | The same scan again and again until `stop`: the table stays, each pass reads its cells again. `monitor on` / `monitor off` makes every full `scan` do this (kept in flash) |
 | `known` / `known clear` | The cells and frequencies a scan listens to first: where a cell was read, and those its SIB5 names as neighbours, with the date each was last heard and how many scans in a row missed it. Kept in flash (Cardputer: on the SD card), so they show where the board was; `clear` forgets them. A cell goes 7 days after it was last heard, or, where no date can tell, after 10 scans that listened there and did not hear it |
 | `settime <time>` / `settime` | Sets the clock (UTC, or with the hours ahead of it): `settime 2026-12-25 11:22 +1`; from a computer `echo "settime $(date +%s)" > /dev/ttyACM0` in a second terminal. Without a time: what it is and how to set it. A cell that broadcasts SIB16 sets it too. Lost when the power goes |
-| `cells` | The table of the last scan again |
+| `stop` | Ends a scan, a monitor or a lock; so do Ctrl-C and the Cardputer's G0. Other keys do nothing. While it runs, `status`, `cells`, `known`, `logs`, `settime`, `xtal`, `heap`, `version`, `help` and `monitor on`/`off` answer between two groups of points (a cell being read is finished first); the rest asks for `stop` |
+| `status` | What runs and how far it is, the cells so far, the clock |
+| `cells` | The table of the last scan, or of the running one so far |
 | `logs` / `logs <file> [lines]` | Cardputer: the files on the SD card / the last 40 lines of one, or that many (0: all). A key stops it |
 | `help` | The commands, a line each |
 | `nr` / `nr <band>` / `nr <MHz>` | 5G NR cells (n1, n3 above 1840 MHz, n7, n25, n30, n34, n38-n41, n66, n70): SSB frequency, PCI, signal and the MIB. Faster after an LTE `scan` has stored the crystal. No SIB1, so no operator name |
-| `lock <MHz> [PCI]` | Signal meter for the strongest cell there (or that PCI), a line about every second; any key stops |
+| `lock <MHz> [PCI]` | Signal meter for the strongest cell there (or that PCI), a line about every second until `stop` |
 | `xtal` / `xtal set <ppb>` / `xtal clear` | Show / store by hand (a value you measured, e.g. with `ppb` below and `lock`) / forget the crystal correction |
 | `selftest` | Made-up cells through the detector: should end with `0 wrong` and `0 phantoms` |
 | `diag <MHz>` | One raster point with every step of the search printed (the crystal value is not stored) |
@@ -125,8 +127,8 @@ surface and the keys drive it; the USB console stays as it is.
   bar), or a cell that broadcasts the time (SIB16, not all do; green clock). Any transmitter can send a wrong date, so
   one cell alone never makes the board forget others by date: that takes the USB port, or two frequencies that
   agree. A date with a `?` in the list came from one cell.
-- **Settings** (kept in flash): *sound* (default on: a tune with the splash screen, a coin for a new
-  cell, two groups of three beeps for a hint, a rising "whoop whoop" for a serious verdict); *log on SD* (default off); *serial on SD* (default off); *log folder*; *15/20 MHz* (default read; "skip" leaves these cells at their MIB); *monitor* (default off); *forget after* (7 days) *or after* (10 scans without it): when a known cell goes.
+- **Settings** (kept in flash): *sound* (default on: a tune with the splash screen, a coin for a cell that is not in the known list
+  yet, two groups of three beeps for a hint, a rising "whoop whoop" for a serious verdict); *log on SD* (default off); *serial on SD* (default off); *log folder*; *15/20 MHz* (default read; "skip" leaves these cells at their MIB); *monitor* (default off); *forget after* (7 days) *or after* (10 scans without it): when a known cell goes.
   *audio test* plays all four, also with the sounds off or during a scan. The page says when a sound could not
   play, and why.
 - **Monitor** (Settings, off until switched on): G0 or `n` starts a full scan that begins again when it ends, until G0. The

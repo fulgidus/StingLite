@@ -155,3 +155,10 @@ void known_read_text(struct known *k, const char *text)
 		text = next + 1;
 	}
 }
+
+bool known_cell(const struct known *k, int32_t khz, int pci)
+{
+	for (int i = 0; i < k->n; i++)
+		if (k->e[i].pci == pci && labs((long)(k->e[i].khz - khz)) <= 300) return true; /* a weak one may show a point or two beside */
+	return false;
+}

@@ -13,7 +13,9 @@
 #include "scan.h"
 #include "scan_verdict.h"
 #include "board_xtal.h"
+#include "busy_line.h"
 #include "wall_clock.h"
+#include "sdr_os.h"
 
 #if CONFIG_CELL_SCAN_BOARD_CARDPUTER
 
@@ -383,8 +385,9 @@ static void new_cell(struct cell *c, int32_t khz, int n, int permille)
 		if (scan_log_full(line, sizeof(line), c, v, g_boot, (unsigned)(esp_timer_get_time() / 1000000)) > 0)
 			log_line("full.csv", scan_log_full_head, line);
 	}
-	/* Once for a cell, also over a monitor's passes; again only when a reading makes it worse. */
-	if (tell && g_model.sound) g_model.sound_state = cardputer_ui_sound_cell(level);
+	/* Once for a cell, also over a monitor's passes; again only when a reading makes it worse. The coin is for cells never
+	 * read before; a warning sounds for a known one too. */
+	if (tell && (level != UI_LVL_GOOD || !c->known) && g_model.sound) g_model.sound_state = cardputer_ui_sound_cell(level);
 }
 
 /* scan_progress (scan.h): the screen while a scan or a lock runs. */
@@ -701,7 +704,7 @@ static int board_getc(void)
 	if (g_busy) {
 		if (board_poll()) {
 			g_stop = false;
-			return 0x1B; /* taken as the key that stops a scan or a lock */
+			return BUSY_STOP;
 		}
 	} else {
 		board_keys();

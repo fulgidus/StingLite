@@ -30,6 +30,8 @@ struct known { /* the latest first */
 struct known_cell *known_add(struct known *k, int32_t khz, int pci);
 /* This cell was read; now: UTC, 0 without a clock; sure: a clock to forget by (wall_clock_sure). */
 void known_heard(struct known *k, int32_t khz, int pci, int64_t now, bool sure);
+/* This cell is in the list: read before, not only named as a neighbour's frequency. */
+bool known_cell(const struct known *k, int32_t khz, int pci);
 /* A pass starts; scan: a new scan, not a monitor's next pass or a stopped scan that goes on. */
 void known_begin(struct known *k, bool scan);
 /* khz was listened to; captured: the radio did hear something there. */

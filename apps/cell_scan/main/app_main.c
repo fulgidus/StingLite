@@ -74,7 +74,7 @@ static void calibrate(void)
 	(void)esp_sdr_set_freq_corr_ppb(ppb);
 }
 
-static bool once_more; /* `monitor`: again until a key, whatever the setting */
+static bool once_more; /* `monitor`: again until `stop`, whatever the setting */
 
 /* scan | scan <band> | scan <from MHz> <to MHz> */
 static void cmd_scan(char **w, int n)
@@ -116,19 +116,19 @@ static void cmd_scan(char **w, int n)
 		board_paused(g_next_khz);
 		board_scan_done(g_cells, g_n);
 		if (next || !(once_more || (n == 1 && board_monitor(g_monitor)))) break;
-		P("monitor: pass %d done, again; any key stops\n", scan_pass);
+		P("monitor: pass %d done, again, until `stop`\n", scan_pass);
 	}
 	scan_pass = 1;
 }
 
-/* monitor on | off: the setting; monitor [from to]: scans again and again until a key, the setting stays as it is. */
+/* monitor on | off: the setting; monitor [from to]: scans again and again until `stop`, the setting stays as it is. */
 static void cmd_monitor(char **w, int n)
 {
 	if (n == 2 && (!strcmp(w[1], "on") || !strcmp(w[1], "off"))) {
 		g_monitor = !strcmp(w[1], "on");
 		(void)board_value_store("ui_monitor", g_monitor);
 		board_monitor_set(g_monitor);
-		P("monitor: %s\n", g_monitor ? "on: a full scan starts again when it ends, until a key" : "off");
+		P("monitor: %s\n", g_monitor ? "on: a full scan starts again when it ends, until `stop`" : "off");
 		return;
 	}
 	if (n == 2) {
@@ -190,7 +190,8 @@ static void cmd_settime(char **w, int n)
 static void cmd_help(void)
 {
 	static const char *const lines[] = {
-		"scan                    every band; `scan 7` one band, `scan 2620 2690` from-to in MHz; any key stops",
+		"scan                    every band; `scan 7` one band, `scan 2620 2690` from-to in MHz; `stop` ends it",
+		"stop                    ends a scan, a monitor or a lock; so do Ctrl-C and the Cardputer's G0",
 		"monitor [from to]       the same scan again and again; `monitor on|off` for every full scan",
 		"known [clear]           the cells a scan listens to first, and when they were last heard",
 		"cells                   the table of the last scan again",
@@ -202,8 +203,10 @@ static void cmd_help(void)
 		"settime [time]          sets the clock, or says how",
 		"selftest                the search on made-up cells",
 		"gain <dB>, ppb <n>      receiver gain, crystal correction until the restart",
+		"status                  what runs, the cells so far, the clock",
 		"heap                    free memory and flash",
 		"version, reset, help",
+		"While a scan runs, those that only show something, settime and monitor on|off work too.",
 	};
 	for (size_t i = 0; i < sizeof(lines) / sizeof(lines[0]); i++) P("  %s\n", lines[i]);
 }
@@ -310,6 +313,18 @@ static void ui_reset(void)
 	esp_restart();
 }
 
+static void cmd_status(bool busy)
+{
+	int permille;
+	const int found = scan_found(&permille);
+	char now[WALL_CLOCK_TEXT] = "not set";
+	if (wall_clock()) wall_clock_text(wall_clock(), now);
+	if (busy) P("status: the radio works; pass %d, %d.%d %% done, %d cells so far\n", scan_pass, permille / 10, permille % 10, found);
+	else if (g_next_khz) P("status: a scan stopped at %ld.%ld MHz can go on; %d cells\n", (long)(g_next_khz / 1000), (long)(g_next_khz % 1000 / 100), g_n);
+	else P("status: nothing runs; %d cells in the last scan\n", g_n < 0 ? 0 : g_n);
+	P("status: monitor %s, clock %s%s, %d known cells\n", board_monitor(g_monitor) ? "on" : "off", now, wall_clock() ? " UTC" : "", scan_known.n);
+}
+
 static bool run_command(char **w, int n)
 {
 	if (g_start_rc != 0 && needs_radio(w[0])) { /* a failed start leaves the buffers NULL: say so, don't crash */
@@ -319,6 +334,8 @@ static bool run_command(char **w, int n)
 	if (!strcmp(w[0], "scan") && n <= 3) cmd_scan(w, n);
 	else if (!strcmp(w[0], "monitor") && n <= 3) cmd_monitor(w, n);
 	else if (!strcmp(w[0], "known") && n <= 2) cmd_known(w, n);
+	else if (!strcmp(w[0], "stop") && n == 1) P("stop: nothing runs\n");
+	else if (!strcmp(w[0], "status") && n == 1) cmd_status(false);
 	else if (!strcmp(w[0], "cells") && n == 1) {
 		if (g_n > 0) scan_print(g_cells, g_n);
 		else P("cells: %s\n", g_n == 0 ? "the last scan found none" : "no scan since the start; `logs full.csv` may have the earlier ones");
@@ -346,6 +363,7 @@ static bool run_command(char **w, int n)
 		g_n = scan_run(r, 1, 100, g_stored ? 3 : CS_SHIFTS_WIDE, g_cells, SCAN_CELLS_MAX);
 		scan_diag = 0;
 		scan_print(g_cells, g_n);
+		if (scan_known.changed) board_known_save();
 	}
 	else if (!strcmp(w[0], "gain") && n == 2) P("gain %s: %d\n", w[1], esp_sdr_rx_set_gain(atoi(w[1])));
 	else if (!strcmp(w[0], "ppb") && n == 2) P("ppb %s: %d\n", w[1], esp_sdr_set_freq_corr_ppb(atoi(w[1])));
@@ -361,6 +379,34 @@ static bool run_command(char **w, int n)
 	}
 	else return false;
 	return true;
+}
+
+/* A line typed while the radio works, between two blocks of points: what only shows something, and settings. */
+static void busy_command(char *line)
+{
+	static const char *const others[] = {"scan", "lock", "diag", "nr", "selftest", "gain", "ppb", "xtal", "known"};
+	char *w[4], *save = NULL;
+	int n = 0, permille;
+
+	for (char *t = strtok_r(line, " \t", &save); t && n < 4; t = strtok_r(NULL, " \t", &save)) w[n++] = t;
+	if (n == 0) return;
+	const char *const c = w[0];
+	if (n == 1 && !strcmp(c, "version")) P("%s\n", build_stamp);
+	else if (n == 1 && !strcmp(c, "reset")) esp_restart();
+	else if (n == 1 && !strcmp(c, "status")) cmd_status(true);
+	else if (n == 1 && !strcmp(c, "cells")) {
+		const int found = scan_found(&permille);
+		if (found > 0) scan_print(g_cells, found);
+		else P("cells: none so far\n");
+	} else if ((n == 1 && (!strcmp(c, "known") || !strcmp(c, "xtal") || !strcmp(c, "heap"))) || !strcmp(c, "help") || !strcmp(c, "?") ||
+		   !strcmp(c, "logs") || !strcmp(c, "settime") ||
+		   (n == 2 && !strcmp(c, "monitor") && (!strcmp(w[1], "on") || !strcmp(w[1], "off")))) {
+		(void)run_command(w, n);
+	} else {
+		bool radio = !strcmp(c, "monitor");
+		for (size_t i = 0; i < sizeof(others) / sizeof(others[0]); i++) radio |= !strcmp(c, others[i]);
+		P(radio ? "%s: not while the radio works; `stop` first\n" : "%s: command not found\n", c);
+	}
 }
 
 static bool run(char **w, int n)
@@ -397,6 +443,7 @@ static void scan_task(void *arg)
 	int32_t on;
 	g_monitor = board_value_load("ui_monitor", &on) == 0 && on != 0;
 	g_start_rc = rc;
+	scan_command = busy_command;
 	/* After the scan's buffers, which need the heap in one piece; also after a failed start, to show it. */
 	static const struct board_actions actions = {.scan = ui_scan, .scan_new = ui_scan_new, .lock = ui_lock,
 						     .xtal = ui_xtal, .diag = ui_diag, .reset = ui_reset};
