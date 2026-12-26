@@ -66,6 +66,16 @@ static void draw_screen(const struct ui_state *s, const struct ui_model *m, cons
 	cp_row_text(UI_ROWS - 1, row, false);
 }
 
+/* " 12m", 4 columns: how long ago a cell was heard; empty below two minutes. */
+static const char *age(char out[8], int s)
+{
+	out[0] = '\0';
+	if (s < 0) (void)snprintf(out, 8, " old");
+	else if (s >= 5940) (void)snprintf(out, 8, "%3dh", s / 3600 > 99 ? 99 : s / 3600);
+	else if (s >= 120) (void)snprintf(out, 8, "%3dm", s / 60);
+	return out;
+}
+
 /* The selected cell into *c; false when there is none. */
 static bool sel_cell(const struct ui_model *m, const struct ui_state *s, struct ui_cell *c)
 {
@@ -97,7 +107,7 @@ void cardputer_ui_show_help(const struct ui_model *m)
 
 void cardputer_ui_render(const struct ui_state *s, const struct ui_model *m)
 {
-	char lines[UI_CONTENT_ROWS][LINE], b[4];
+	char lines[UI_CONTENT_ROWS][LINE], b[4], ago[8];
 	const char *lp[UI_CONTENT_ROWS];
 	struct ui_cell cell;
 	int n = 0, sel = -1;
@@ -113,8 +123,10 @@ void cardputer_ui_render(const struct ui_state *s, const struct ui_model *m)
 		if (m->run == UI_RUN_LOCK) {
 			fmt_line(lines[n++], UI_C_LIVE "following a cell: see Meter");
 		} else if (m->run == UI_RUN_SCAN) {
-			fmt_line(lines[n++], UI_C_LIVE "%s" UI_C_TEXT "  %d.%d MHz", m->stopping ? "stopping" : "scanning",
-				 m->scan_khz / 1000, m->scan_khz % 1000 / 100);
+			char pass[20] = "";
+			if (m->pass) (void)snprintf(pass, sizeof(pass), "  pass %d", m->pass);
+			fmt_line(lines[n++], UI_C_LIVE "%s" UI_C_TEXT "  %d.%d MHz" UI_C_LABEL "%s", m->stopping ? "stopping" : m->pass ? "monitor" : "scanning",
+				 m->scan_khz / 1000, m->scan_khz % 1000 / 100, pass);
 		} else if (m->paused) {
 			fmt_line(lines[n++], UI_C_WARN "stopped" UI_C_TEXT " at %d.%d MHz", m->scan_khz / 1000,
 				 m->scan_khz % 1000 / 100);
@@ -145,9 +157,10 @@ void cardputer_ui_render(const struct ui_state *s, const struct ui_model *m)
 			const struct ui_cell *c = &cell;
 
 			s_cell_at(first + i, &cell);
+			(void)age(ago, c->age_s);
 			fmt_line(lines[n], "%4ld.%ld " UI_C_LABEL "b%-2d pci" UI_C_TEXT "%3d %s%s" UI_C_TEXT " %s%s",
-				 (long)(c->khz / 1000), (long)(c->khz % 1000 / 100), c->band, c->pci, snr_colour(c->snr_db),
-				 bar(b, snr_percent(c->snr_db), 4), level_colour(c->level), c->verdict);
+				 (long)(c->khz / 1000), (long)(c->khz % 1000 / 100), c->band, c->pci, ago[0] ? UI_C_LABEL : snr_colour(c->snr_db),
+				 ago[0] ? ago : bar(b, snr_percent(c->snr_db), 4), level_colour(c->level), c->verdict); /* an old level says little */
 			if (first + i == s->sel) sel = n;
 			n++;
 		}
@@ -178,6 +191,9 @@ void cardputer_ui_render(const struct ui_state *s, const struct ui_model *m)
 			fmt_line(lines[n++], UI_C_LABEL "%s", c->reason[0] ? c->reason : "SIB1 not read");
 		}
 		fmt_line(lines[n++], UI_C_LABEL "verdict %s%s", level_colour(c->level), c->verdict);
+		if (c->age_s < 0) fmt_line(lines[n++], UI_C_LABEL "heard   before the restart");
+		else if (c->age_s < 120) fmt_line(lines[n++], UI_C_LABEL "heard   " UI_C_TEXT "%d s ago", c->age_s);
+		else fmt_line(lines[n++], UI_C_LABEL "heard   " UI_C_TEXT "%d min ago", c->age_s / 60);
 		break;
 	}
 	case UI_PAGE_CAPTURE: {
@@ -260,9 +276,10 @@ void cardputer_ui_render(const struct ui_state *s, const struct ui_model *m)
 		if (s->edit) fmt_line(lines[n++], "log folder   " UI_C_LIVE "%s_", s->text);
 		else fmt_line(lines[n++], "log folder   " UI_C_LABEL "%s", m->folder);
 		fmt_line(lines[n++], "15/20 MHz    %s", m->wide ? UI_C_GOOD "read" : UI_C_LABEL "skip");
-		lines[n++][0] = '\0';
+		fmt_line(lines[n++], "monitor      %s", m->monitor ? UI_C_GOOD "on, scans until G0" : UI_C_LABEL "off");
 		if (s->edit) fmt_line(lines[n++], UI_C_LABEL "letters, digits and -");
 		else if (s->set == UI_SET_SERIAL) fmt_line(lines[n++], UI_C_WARN "shows where you are, even with anon");
+		else if (s->set == UI_SET_MONITOR) fmt_line(lines[n++], UI_C_LABEL "G0 starts it; sounds only for news");
 		else fmt_line(lines[n++], UI_C_LABEL "log: %s", log_what[m->log]);
 		fmt_line(lines[n++], UI_C_LABEL "SD card      %s", card[m->sd]);
 		break;

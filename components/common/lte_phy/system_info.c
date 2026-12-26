@@ -276,7 +276,8 @@ int esp_sdr_sib3_parse(const uint8_t *si, size_t size, struct esp_sdr_sib_priori
 	return sib3_body(&in, out);
 }
 
-static int sib5_body(struct rrc_bits *in, struct esp_sdr_sib_priority *out)
+/* carrier (8 EARFCNs, or NULL): the list's frequencies, *n of them. */
+static int sib5_body(struct rrc_bits *in, struct esp_sdr_sib_priority *out, uint16_t *carrier, unsigned *n_carriers)
 {
 	*out = (struct esp_sdr_sib_priority){0};
 	const bool ext = rrc_read(in, 1); /* SIB5's own ext marker */
@@ -288,7 +289,7 @@ static int sib5_body(struct rrc_bits *in, struct esp_sdr_sib_priority *out)
 		unsigned opt = rrc_read(in, 6); /* optional bitmap: p-Max, t-ReselectionEUTRA-SF,
 						    cellReselectionPriority, q-OffsetFreq,
 						    interFreqNeighCellList, interFreqBlackCellList */
-		(void)rrc_read(in, 16); /* dl-CarrierFreq ARFCN(0..65535) */
+		const unsigned freq = rrc_read(in, 16); /* dl-CarrierFreq ARFCN(0..65535) */
 		(void)rrc_read(in, 6); /* q-RxLevMin INTEGER(-70..-22) */
 		if (opt & 0x20) (void)rrc_read(in, 6); /* p-Max(-30..33) */
 		(void)rrc_read(in, 3); /* t-ReselectionEUTRA(0..7) */
@@ -322,6 +323,7 @@ static int sib5_body(struct rrc_bits *in, struct esp_sdr_sib_priority *out)
 		const int rc = carrier_ext ? skip_additions(in) : 0;
 		if (rc != 0) return rc;
 		if (in->truncated) return -EBADMSG;
+		if (carrier) carrier[(*n_carriers)++] = (uint16_t)freq;
 	}
 	out->priority = best;
 	out->present = any;
@@ -334,7 +336,7 @@ int esp_sdr_sib5_parse(const uint8_t *si, size_t size, struct esp_sdr_sib_priori
 	struct rrc_bits in = {.bytes = si, .bits = size * 8};
 	int rc = si_entry_first(&in, 3);
 	if (rc != 0) return rc;
-	return sib5_body(&in, out);
+	return sib5_body(&in, out, NULL, NULL);
 }
 
 /* SIB body, *in positioned after its entry key: reads the SIB and leaves *in past it. */
@@ -499,7 +501,8 @@ int esp_sdr_si_scan(const uint8_t *si, size_t size, struct esp_sdr_si_priority *
 			}
 			break;
 		case 3: /* sib5: inter-frequency LTE priority (max over carriers) */
-			if (sib5_body(&in, &p) != 0) return -ENOTSUP;
+			out->n_carriers = 0; /* a second SIB5 in one message replaces the first */
+			if (sib5_body(&in, &p, out->carrier, &out->n_carriers) != 0) return -ENOTSUP;
 			out->seen_mask |= 1ULL << 5;
 			if (p.present) {
 				if (!out->lte_set || p.priority > out->lte) out->lte = p.priority;

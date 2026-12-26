@@ -32,6 +32,7 @@ static int g_n = -1;		/* cells of the last scan, -1: none yet */
 static int32_t g_next_khz;	/* where a stopped scan of every band goes on, 0: nothing to go on with */
 static bool g_resume;		/* the screen's scan key: go on from there */
 static bool g_stored;		/* the crystal value came from NVS */
+static bool g_monitor;		/* the setting: a full scan starts again when it ends */
 static int g_start_rc = -1;	/* scan_task's start: 0 once the radio and the scan buffers are up */
 
 /* Every FDD band the radio reaches (1840-2780 MHz), as kHz ranges. */
@@ -68,6 +69,8 @@ static void calibrate(void)
 	(void)esp_sdr_set_freq_corr_ppb(ppb);
 }
 
+static bool once_more; /* `monitor`: again until a key, whatever the setting */
+
 /* scan | scan <band> | scan <from MHz> <to MHz> */
 static void cmd_scan(char **w, int n)
 {
@@ -94,13 +97,58 @@ static void cmd_scan(char **w, int n)
 	}
 	int32_t next = n == 1 && g_resume ? g_next_khz : 0;
 	g_next_khz = 0;
-	board_scan_start(g_cells, n == 1, next != 0);
-	g_n = scan_run_from(ranges, count, 100, g_stored ? 3 : CS_SHIFTS_WIDE, g_cells, next ? g_n : 0, SCAN_CELLS_MAX, &next);
-	if (n == 1) g_next_khz = next;
-	scan_print(g_cells, g_n);
-	calibrate();
-	board_paused(g_next_khz);
-	board_scan_done(g_cells, g_n);
+	for (scan_pass = 1;; scan_pass++) {
+		/* Only the first pass is kept over a restart: a monitor would wear the flash. */
+		board_scan_start(g_cells, n == 1 && scan_pass == 1, next != 0 || scan_pass > 1);
+		g_n = scan_run_from(ranges, count, 100, g_stored ? 3 : CS_SHIFTS_WIDE, g_cells, next || scan_pass > 1 ? g_n : 0,
+				    SCAN_CELLS_MAX, &next);
+		if (n == 1) g_next_khz = next;
+		scan_print(g_cells, g_n);
+		if (scan_pass == 1 || !g_stored) calibrate();
+		board_crystal(esp_sdr_get_freq_corr_ppb(), g_stored);
+		if (scan_known_changed()) {
+			char known[SCAN_KNOWN_TEXT];
+			scan_known_text(known);
+			(void)board_text_store("scan_known", known);
+		}
+		board_paused(g_next_khz);
+		board_scan_done(g_cells, g_n);
+		if (next || !(once_more || (n == 1 && board_monitor(g_monitor)))) break;
+		P("monitor: pass %d done, again; any key stops\n", scan_pass);
+	}
+	scan_pass = 1;
+}
+
+/* monitor on | off: the setting; monitor [from to]: scans again and again until a key, the setting stays as it is. */
+static void cmd_monitor(char **w, int n)
+{
+	if (n == 2 && (!strcmp(w[1], "on") || !strcmp(w[1], "off"))) {
+		g_monitor = !strcmp(w[1], "on");
+		(void)board_value_store("ui_monitor", g_monitor);
+		board_monitor_set(g_monitor);
+		P("monitor: %s\n", g_monitor ? "on: a full scan starts again when it ends, until a key" : "off");
+		return;
+	}
+	if (n == 2) {
+		P("usage: monitor [on | off | <from MHz> <to MHz>]\n");
+		return;
+	}
+	w[0] = "scan";
+	once_more = true;
+	cmd_scan(w, n);
+	once_more = false;
+}
+
+/* known: the frequencies a scan listens to first; known clear: forget them. */
+static void cmd_known(char **w, int n)
+{
+	char known[SCAN_KNOWN_TEXT];
+	if (n == 2 && !strcmp(w[1], "clear")) {
+		scan_known_load("");
+		(void)board_text_store("scan_known", "");
+	}
+	scan_known_text(known);
+	P("known (x 100 kHz): %s\n", known[0] ? known : "none yet");
 }
 
 /* xtal: show stored crystal; xtal set <ppb>: store and apply; xtal clear: forget it. */
@@ -155,7 +203,7 @@ static void cmd_nr(char **w, int n)
 /* The commands that need the radio or the scan buffers (scan_init). */
 static bool needs_radio(const char *c)
 {
-	return !strcmp(c, "scan") || !strcmp(c, "nr") || !strcmp(c, "lock") || !strcmp(c, "selftest") ||
+	return !strcmp(c, "scan") || !strcmp(c, "monitor") || !strcmp(c, "nr") || !strcmp(c, "lock") || !strcmp(c, "selftest") ||
 	       !strcmp(c, "diag") || !strcmp(c, "gain");
 }
 
@@ -220,6 +268,8 @@ static bool run_command(char **w, int n)
 		return true;
 	}
 	if (!strcmp(w[0], "scan") && n <= 3) cmd_scan(w, n);
+	else if (!strcmp(w[0], "monitor") && n <= 3) cmd_monitor(w, n);
+	else if (!strcmp(w[0], "known") && n <= 2) cmd_known(w, n);
 	else if (!strcmp(w[0], "lock") && (n == 2 || n == 3)) {
 		board_lock_start();
 		scan_lock(mhz_to_khz(w[1]), n == 3 ? atoi(w[2]) : -1, g_stored ? 3 : CS_SHIFTS_WIDE);
@@ -234,7 +284,7 @@ static bool run_command(char **w, int n)
 		board_paused(0);
 		board_scan_start(g_cells, false, false);
 		P("diag: ppb %ld\n", (long)esp_sdr_get_freq_corr_ppb());
-		g_n = scan_run(r, 1, 100, CS_SHIFTS_WIDE, g_cells, SCAN_CELLS_MAX);
+		g_n = scan_run(r, 1, 100, g_stored ? 3 : CS_SHIFTS_WIDE, g_cells, SCAN_CELLS_MAX);
 		scan_diag = 0;
 		scan_print(g_cells, g_n);
 	}
@@ -281,6 +331,10 @@ static void scan_task(void *arg)
 	if (rc == 0) rc = esp_sdr_rx_set_gain(40);
 	if (rc == 0) rc = scan_init(NULL);
 	if (rc == 0) verdict_led_init();
+	int32_t on;
+	g_monitor = board_value_load("ui_monitor", &on) == 0 && on != 0;
+	char known[SCAN_KNOWN_TEXT];
+	scan_known_load(board_text_load("scan_known", known, sizeof(known)) == 0 ? known : "");
 	g_start_rc = rc;
 	/* After the scan's buffers, which need the heap in one piece; also after a failed start, to show it. */
 	static const struct board_actions actions = {.scan = ui_scan, .scan_new = ui_scan_new, .lock = ui_lock,
@@ -288,7 +342,7 @@ static void scan_task(void *arg)
 	board_display_init(&actions);
 	if (board_getc_hook()) sdr_console_set_getc(board_getc_hook());
 	if (rc != 0) P("cell_scan: start failed (%d)\n", rc);
-	else P("cell_scan: ready; crystal %ld ppb (%s). Commands: scan [band | from to], nr [band | MHz], lock <MHz> [PCI], "
+	else P("cell_scan: ready; crystal %ld ppb (%s). Commands: scan [band | from to], monitor [on | off | from to], known [clear], nr [band | MHz], lock <MHz> [PCI], "
 	       "xtal [set <ppb> | clear], selftest, diag <MHz>\n", (long)ppb, g_stored ? "stored" : "not measured yet");
 	if (rc == 0) verdict_led_startup(); /* the fast rainbow once the console is up */
 	if (rc != 0) {

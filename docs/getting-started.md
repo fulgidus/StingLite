@@ -34,6 +34,8 @@ gives you.
 | `scan` | Every 100 kHz of the FDD downlink bands the radio reaches (1840-1880, 1930-2020, 2110-2200, 2350-2360, 2620-2690 MHz); any key stops it (every `scan` form), the table then shows what it found so far |
 | `scan <band>` | One band, e.g. `scan 1` |
 | `scan <from> <to>` | A range in MHz, e.g. `scan 2110 2170` |
+| `monitor <from> <to>` / `monitor` | The same scan again and again until a key: the table stays, each pass reads its cells again. `monitor on` / `monitor off` makes every full `scan` do this (kept in flash) |
+| `known` / `known clear` | The frequencies a scan listens to first: where a cell was read, and those its SIB5 names as neighbours. Kept in flash, so they show where the board was; `clear` forgets them |
 | `nr` / `nr <band>` / `nr <MHz>` | 5G NR cells (n1, n3 above 1840 MHz, n7, n25, n30, n34, n38-n41, n66, n70): SSB frequency, PCI, signal and the MIB. Faster after an LTE `scan` has stored the crystal. No SIB1, so no operator name |
 | `lock <MHz> [PCI]` | Signal meter for the strongest cell there (or that PCI), a line about every second; any key stops |
 | `xtal` / `xtal set <ppb>` / `xtal clear` | Show / store by hand (a value you measured, e.g. with `ppb` below and `lock`) / forget the crystal correction |
@@ -42,6 +44,13 @@ gives you.
 | `ppb <value>` | Sets the crystal correction (ppb, positive when the board's clock runs high) until the next reset, without storing it: for a board whose cells never give a MIB. A steady `lock` offset of +46.9 kHz at 2137.5 MHz is `ppb -21941` |
 | `gain <index>` | Fixed receive gain, an index into the radio's gain table, not dB (the start sets 40; `-1` hands it to the radio's AGC) |
 | `heap` | Free internal RAM, its low point, and the unused stack of the scan task |
+
+**How it listens:** each capture holds 16 MHz, so one is searched for 91 raster points at once, and each point is heard
+twice in each of the 6 slots that cover the PSS. Two weak traces at the same place are followed up: the board tunes there
+and adds up to 20 synchronization signals until they give a cell number or nothing. The first cell with a MIB is also
+measured 3 MHz off the tuning; a board that hears badly there goes back to one point per capture. A signal that is dropped
+is printed with its reason. Compared with the earlier scan on made-up cells that fade (36 for each level, SNR in the 1 MHz
+of the search): 35 found instead of 28 at 0 dB, 33 instead of 18 at -3 dB, 18 instead of 8 at -5 dB.
 
 **The table:** frequency, band, cell number (PCI), FDD or TDD, width and antenna ports (from the cell's MIB),
 signal (dB, relative to this board's input) and SNR. For 10, 15 and 20 MHz FDD cells with 2 or 4 ports, `details`
@@ -104,16 +113,20 @@ surface and the keys drive it; the USB console stays as it is.
 - **After a restart** a full scan that was not finished can go on (G0): its cells and place are kept in flash, for the
   same firmware build only. It does not start by itself. A finished scan, or a new one, removes them.
 - **Settings** (kept in flash): *sound* (default on: a tune with the splash screen, a coin for a new
-  cell, two groups of three beeps for a hint, a rising "whoop whoop" for a serious verdict); *log on SD* (default off); *serial on SD* (default off); *log folder*; *15/20 MHz* (default read; "skip" leaves these cells at their MIB).
+  cell, two groups of three beeps for a hint, a rising "whoop whoop" for a serious verdict); *log on SD* (default off); *serial on SD* (default off); *log folder*; *15/20 MHz* (default read; "skip" leaves these cells at their MIB); *monitor* (default off).
   *audio test* plays all four, also with the sounds off or during a scan. The page says when a sound could not
   play, and why.
+- **Monitor** (Settings, off until switched on): G0 or `n` starts a full scan that begins again when it ends, until G0. The
+  cells stay in the list, with the time since they were last heard in place of the signal bar once that is two minutes, and each pass reads them again. A sound comes only for
+  a new cell, one whose verdict gets worse, or one that shows another identity on the same frequency and PCI. It does not
+  start by itself after a restart, and uses more battery.
 - **Log on the SD card** (FAT, folder `stinglite` unless you type another name in *log folder*; the card is never formatted).
   *serial on SD* writes all the console's text to `serial.txt`; it holds cell ids, so it shows where you were even when
   the scan log is on *anon*. *anon* adds one line per scan to
   `anon.csv` with counts of verdicts only: no cell, network, frequency, time or signal. *full* adds a line per cell to
   `full.csv` the followed cell's levels to `follow.csv`, and a line per scan to `scans.csv` (points
-  searched, not tunable, not heard, listened to again, weak signals not confirmed, points left at the
-  limit of 20 more rounds per channel): **it tells where you were**, so do not share it. The
+  searched, not tunable, not heard, listened to again, weak signals not confirmed, signals
+  without a cell number, images of strong cells): **it tells where you were**, so do not share it. The
   columns `sib1`, `sib1_tries` and `sib1_rc` say if SIB1 was read, in how many captures, and why not.
 - **15 and 20 MHz cells without PSRAM:** the decoder works in memory the scan and the capture already own, so it needs
   no free heap. Tried on this board with a 20 MHz cell of 4 ports (SIB1, SIB3, SIB5-7). A cell that is not read shows "not read", never "clean".

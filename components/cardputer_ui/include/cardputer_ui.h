@@ -37,6 +37,7 @@ struct ui_cell {
 	int signal_db, snr_db;        /* in dB x 10 (so 0.1 dB resolution) for the meter */
 	int width_mhz;               /* 0: no MIB */
 	int ports;
+	int age_s;                   /* since it was last heard, -1: before the start */
 	bool sib1;
 	unsigned tac, cell_id;
 	bool barred;

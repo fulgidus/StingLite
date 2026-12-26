@@ -40,11 +40,12 @@ enum ui_log { UI_LOG_OFF, UI_LOG_ANON, UI_LOG_FULL, UI_LOG_COUNT };
 enum ui_sd { UI_SD_UNUSED, UI_SD_OK, UI_SD_NONE, UI_SD_ERROR, UI_SD_MEMORY, UI_SD_FOLDER };
 enum ui_sound { UI_SOUND_OK, UI_SOUND_CHIP, UI_SOUND_MEMORY, UI_SOUND_ERROR };
 enum { UI_FOLDER_MAX = 20 };                               /* characters of the log folder's name */
-enum ui_setting { UI_SET_SOUND, UI_SET_TEST, UI_SET_LOG, UI_SET_SERIAL, UI_SET_FOLDER, UI_SET_WIDE, UI_SET_COUNT };
+enum ui_setting { UI_SET_SOUND, UI_SET_TEST, UI_SET_LOG, UI_SET_SERIAL, UI_SET_FOLDER, UI_SET_WIDE, UI_SET_MONITOR, UI_SET_COUNT };
 
 struct ui_model {                                          /* the data the screens show */
 	int ncells, sel;                                         /* list selection (0..ncells-1) */
 	enum ui_run run; int scan_khz, permille;                 /* permille: how much of the scan is done */
+	bool monitor; int pass;                                  /* the setting; the pass that runs, 0: a single scan */
 	bool paused;                                             /* a stopped scan can go on */
 	bool stopping;                                           /* asked, not stopped yet */
 	unsigned tick;                                           /* moves the icon while the radio works */

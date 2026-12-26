@@ -82,6 +82,8 @@ static void ui_cell_at(int i, struct ui_cell *u)
 	u->width_mhz = c->nprb ? (c->nprb == 6 ? 1 : c->nprb / 5) : 0;
 	u->ports = c->ports;
 	u->sib1 = c->sib1;
+	const unsigned now = (unsigned)(esp_timer_get_time() / 1000000) + 1;
+	u->age_s = !c->heard_s ? -1 : now > c->heard_s ? (int)(now - c->heard_s) : 0;
 	if (c->sib1) {
 		u->tac = c->si.tac;
 		u->cell_id = c->si.cell_id;
@@ -217,18 +219,18 @@ static void log_card(void)
 	g_model.sd = g_model.log == UI_LOG_OFF && !g_model.serial ? UI_SD_UNUSED : cardputer_ui_sd_open();
 }
 
-/* Per cell of the running scan: 1 + the level (enum ui_level) its sound was for, 0: none yet. */
-static uint8_t g_heard[SCAN_CELLS_MAX];
-
 static enum ui_level heard_level(enum scan_cell_verdict v) { return v == SCAN_CELL_CLEAN ? UI_LVL_GOOD : verdict_level(v); }
 
 /* A cell just found or read better: kept, logged, heard. */
-static void new_cell(const struct cell *c, int32_t khz, int n, int permille)
+static void new_cell(struct cell *c, int32_t khz, int n, int permille)
 {
 	const int i = g_scan_cells ? (int)(c - g_scan_cells) : -1;
 	const enum scan_cell_verdict v = cell_verdict(c);
 	const enum ui_level level = heard_level(v);
 
+	const bool tell = c->told <= (uint8_t)level;
+
+	if (tell) c->told = (uint8_t)(level + 1);
 	if (g_keep && g_scan_cells) {
 		(void)scan_saved_cell(i, c);
 		(void)scan_saved_place(&(struct scan_place){.next_khz = khz, .n = (int16_t)n, .permille = (int16_t)permille});
@@ -238,14 +240,12 @@ static void new_cell(const struct cell *c, int32_t khz, int n, int permille)
 		if (scan_log_full(line, sizeof(line), c, v, g_boot, (unsigned)(esp_timer_get_time() / 1000000)) > 0)
 			log_line("full.csv", scan_log_full_head, line);
 	}
-	/* Once for a cell; again only when a better reading makes it worse. */
-	if (i < 0 || i >= SCAN_CELLS_MAX || g_heard[i] > (uint8_t)level) return;
-	g_heard[i] = (uint8_t)(level + 1);
-	if (g_model.sound) g_model.sound_state = cardputer_ui_sound_cell(level);
+	/* Once for a cell, also over a monitor's passes; again only when a reading makes it worse. */
+	if (tell && g_model.sound) g_model.sound_state = cardputer_ui_sound_cell(level);
 }
 
 /* scan_progress (scan.h): the screen while a scan or a lock runs. */
-static void board_progress(int32_t khz, int n, int permille, const struct cell *seen)
+static void board_progress(int32_t khz, int n, int permille, struct cell *seen)
 {
 	g_model.scan_khz = (int)khz;
 	if (n >= 0) {
@@ -287,9 +287,6 @@ void board_busy(bool busy)
 void board_scan_start(const struct cell *cells, bool keep, bool resume)
 {
 	if (!resume) scan_saved_clear();
-	memset(g_heard, 0, sizeof(g_heard));
-	for (int i = 0; resume && i < g_model.ncells && i < SCAN_CELLS_MAX; i++)
-		g_heard[i] = (uint8_t)(heard_level(cell_verdict(&cells[i])) + 1);
 	g_keep = keep;
 	g_anon_due = true;
 	g_kept_permille = resume ? g_model.permille : 0;
@@ -297,7 +294,8 @@ void board_scan_start(const struct cell *cells, bool keep, bool resume)
 	g_scan_cells = cells;
 	g_model.run = UI_RUN_SCAN;
 	g_model.paused = false;
-	cardputer_ui_summary("", UI_LVL_UNKNOWN);
+	g_model.pass = scan_pass > 1 || (keep && g_model.monitor) ? scan_pass : 0;
+	if (!resume) cardputer_ui_summary("", UI_LVL_UNKNOWN); /* a monitor's next pass keeps the last verdict on show */
 }
 
 void board_lock_start(void)
@@ -306,6 +304,14 @@ void board_lock_start(void)
 	g_model.run = UI_RUN_LOCK;
 	g_model.heard = false;
 }
+
+bool board_monitor(bool on)
+{
+	(void)on;
+	return g_model.monitor;
+}
+
+void board_monitor_set(bool on) { g_model.monitor = on; }
 
 void board_paused(int32_t khz)
 {
@@ -327,6 +333,7 @@ int32_t board_scan_restore(struct cell *cells, int max, int *n)
 
 	if (!scan_saved_load(cells, max, &p)) return 0;
 	*n = p.n;
+	for (int i = 0; i < p.n; i++) cells[i].heard_s = 0; /* before this start */
 	g_model.permille = p.permille;
 	board_paused(p.next_khz);
 	board_scan_done(cells, p.n);
@@ -345,6 +352,9 @@ static void setting(enum ui_setting which)
 	} else if (which == UI_SET_WIDE) {
 		g_model.wide = scan_wide = !scan_wide;
 		(void)board_value_store("ui_wide", scan_wide);
+	} else if (which == UI_SET_MONITOR) {
+		g_model.monitor = !g_model.monitor;
+		(void)board_value_store("ui_monitor", g_model.monitor);
 	} else if (which == UI_SET_LOG) {
 		g_model.log = (enum ui_log)((g_model.log + 1) % UI_LOG_COUNT);
 		(void)board_value_store("ui_log", g_model.log);
@@ -377,6 +387,7 @@ void board_started(void)
 	g_model.sound = board_value_load("ui_sound", &v) != 0 || v != 0; /* on until switched off */
 	g_model.log = board_value_load("ui_log", &v) == 0 && v > UI_LOG_OFF && v < UI_LOG_COUNT ? (enum ui_log)v : UI_LOG_OFF;
 	g_model.wide = scan_wide = board_value_load("ui_wide", &v) != 0 || v != 0;
+	g_model.monitor = board_value_load("ui_monitor", &v) == 0 && v != 0;
 	g_model.serial = board_value_load("ui_serial", &v) == 0 && v != 0;
 	if (board_text_load("ui_folder", g_model.folder, sizeof(g_model.folder)) != 0 || !g_model.folder[0])
 		(void)snprintf(g_model.folder, sizeof(g_model.folder), "stinglite");
@@ -559,6 +570,8 @@ void board_busy(bool busy) { (void)busy; }
 void board_message(const char *line) { (void)line; }
 void board_scan_start(const struct cell *cells, bool keep, bool resume) { (void)cells; (void)keep; (void)resume; }
 void board_lock_start(void) {}
+bool board_monitor(bool on) { return on; }
+void board_monitor_set(bool on) { (void)on; }
 void board_paused(int32_t khz) { (void)khz; }
 int32_t board_scan_restore(struct cell *cells, int max, int *n) { (void)cells; (void)max; (void)n; return 0; }
 void board_started(void) {}

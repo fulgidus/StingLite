@@ -18,6 +18,18 @@ int scan_band_of_khz(int32_t khz)
 	return 0;
 }
 
+int32_t scan_khz_of_earfcn(unsigned earfcn)
+{
+	static const struct { uint16_t first, last; int32_t khz; } bands[] = { /* 1, 2, 3, 4, 7, 23, 25, 30 */
+		{0, 599, 2110000}, {600, 1199, 1930000}, {1200, 1949, 1805000}, {1950, 2399, 2110000},
+		{2750, 3449, 2620000}, {7500, 7699, 2180000}, {8040, 8689, 1930000}, {9770, 9869, 2350000},
+	};
+	for (size_t i = 0; i < sizeof(bands) / sizeof(bands[0]); i++)
+		if (earfcn >= bands[i].first && earfcn <= bands[i].last)
+			return bands[i].khz + 100 * (int32_t)(earfcn - bands[i].first);
+	return 0;
+}
+
 enum scan_downgrade scan_downgrade_verdict(bool lte_prio_set, unsigned lte_prio,
 					   bool legacy_prio_set, unsigned legacy_prio)
 {

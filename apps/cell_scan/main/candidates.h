@@ -30,4 +30,49 @@ static inline int scan_keep(struct cell *found, int n, int max, const struct cel
 	found[i] = *c;
 	return i == n ? n + 1 : n;
 }
+
+/* The same frequency and PCI read again: true when it says it is another cell than before (a new identity). */
+static inline bool scan_other_cell(const struct cell *was, const struct cell *now)
+{
+	return was->sib1 && now->sib1 &&
+	       (was->si.cell_id != now->si.cell_id || was->si.tac != now->si.tac || was->si.nplmn != now->si.nplmn ||
+		(was->si.nplmn > 0 && (was->si.plmn[0].mcc != now->si.plmn[0].mcc || was->si.plmn[0].mnc != now->si.plmn[0].mnc)));
+}
+
+/* A cell read again into its entry. A weak cell gives a part of its messages each time: what this reading lacks stays
+ * from the earlier ones. Another cell in its place starts from nothing, and is new again for the sounds. */
+static inline void scan_merge(struct cell *was, const struct cell *now)
+{
+	const struct cell old = *was;
+
+	*was = *now;
+	if (scan_other_cell(&old, now)) {
+		was->told = 0;
+		return;
+	}
+	was->told = old.told;
+	if (old.sib1 && !now->sib1) {
+		was->sib1 = true;
+		was->si = old.si;
+		was->sib_schedule_mask = old.sib_schedule_mask;
+		was->n_sched = old.n_sched;
+		was->si_overflow = old.si_overflow;
+		was->sib1_no_mem = old.sib1_no_mem;
+		was->sib1_tries = old.sib1_tries;
+		was->sib1_rc = old.sib1_rc;
+	}
+	if (old.nprb && !now->nprb) {
+		was->nprb = old.nprb;
+		was->ports = old.ports;
+		was->ppb = old.ppb;
+		was->xtal_ok = old.xtal_ok;
+	}
+	was->sib_seen_mask |= old.sib_seen_mask;
+	if (!now->lte_prio_set) was->lte_prio = old.lte_prio, was->lte_prio_set = old.lte_prio_set;
+	if (!now->legacy_prio_set) was->legacy_prio = old.legacy_prio, was->legacy_prio_set = old.legacy_prio_set;
+	if (now->prach_index < 0) was->prach_index = old.prach_index;
+	was->null_cipher |= old.null_cipher;
+	if (!now->redirect_rat) was->redirect_rat = old.redirect_rat;
+	if (old.imsi_verdict > now->imsi_verdict) was->imsi_verdict = old.imsi_verdict;
+}
 #endif

@@ -64,17 +64,20 @@ struct cell {
 	bool si_overflow;
 	/* SIB2's prach-ConfigIndex (0..15, -1 not decoded): the PRACH subframes of the cell, from which the
 	 * RA-RNTIs it will answer follow (scan_rnti_ra_list). */
-	int prach_index;
+	int8_t prach_index;
 	/* A foreign UE's SecurityModeCommand / RRCConnectionReconfiguration asked for EEA0 (scan_null_cipher):
 	 * the cipher was stripped. Set by the DL chain when it runs (not yet wired to a capture). */
 	bool null_cipher;
 	/* A foreign UE's RRCConnectionRelease redirectedCarrierInfo RAT (scan_redirect_downgrade): 0 none,
 	 * 2 geran, 3 utra-fdd, 4 utra-tdd (values of s3_lte_redirect_rat). Set by the DL chain when it runs. */
-	unsigned redirect_rat;
+	uint8_t redirect_rat;
 	/* IMSI request tracker verdict on a foreign UE's NAS (scan_imsi_verdict): 0 none, 1 info (identity
 	 * requested without auth follow-up), 2 high (identity after auth, after disconnect, or disconnect
 	 * after identity without auth). Set by the DL chain when it runs. */
-	unsigned imsi_verdict;
+	uint8_t imsi_verdict;
+	uint32_t heard_s;	/* last heard: seconds since the start, 0: before it */
+	uint8_t pass;		/* the scan (its low byte) that heard it last */
+	uint8_t told;		/* the board's: 1 + the level its sound was for, 0: none yet */
 };
 
 #define SCAN_CELLS_MAX 32
@@ -92,11 +95,21 @@ int scan_run(const int32_t (*ranges)[2], int nranges, int step, int shifts, stru
 int scan_run_from(const int32_t (*ranges)[2], int nranges, int step, int shifts, struct cell *out, int n, int max,
 		  int32_t *next);
 /* The last scan_run_from() in numbers. again: points listened to longer for a signal near the noise; weak: those that
- * looked like a cell and gave no MIB; at_limit: those left with a signal still there when the channel's time was up; not_heard: the radio returned no capture. */
+ * looked like a cell and gave no MIB; at_limit: those left with a signal still there and no cell number; images: dropped as
+ * the image of a strong cell elsewhere; not_heard: the radio returned no capture. */
 struct scan_stats {
-	int points, not_tunable, not_heard, again, at_limit, weak, seconds;
+	int points, not_tunable, not_heard, again, at_limit, weak, seconds, images;
 };
 extern struct scan_stats scan_stats;
+/* The pass of a monitor, 1 for a single scan: later ones keep the table (n cells in out) and read its cells again. */
+extern int scan_pass;
+/* Frequencies worth listening to first: where a cell was read, or that a cell announced as a neighbour's (SIB5). As text
+ * for the board's flash, "26800,26350" (100 kHz units). *_changed: since the last scan_known_text(). */
+#define SCAN_KNOWN_MAX 16
+#define SCAN_KNOWN_TEXT (SCAN_KNOWN_MAX * 6 + 1)
+void scan_known_load(const char *text);
+void scan_known_text(char out[SCAN_KNOWN_TEXT]);
+bool scan_known_changed(void);
 /* Signal meter: a line per PSS round (about a second) for cell pci (-1: the strongest) at khz until a key comes. */
 void scan_lock(int32_t khz, int pci, int shifts);
 /* Synthetic cells through the search on the chip: wrong ones, time per burst. */
@@ -109,7 +122,7 @@ extern bool scan_wide;
 const char *scan_sib1_why(const struct cell *c);
 /* A board's screen, or NULL: during a scan the point, how much of the ranges is done (0..1000) and the cells so far
  * (seen NULL, or the cell in the scan's table that was just added or read better), during a lock what is heard (n -1; seen->pci -1: nothing). Between captures, on the caller's task. */
-extern void (*scan_progress)(int32_t khz, int n, int permille, const struct cell *seen);
+extern void (*scan_progress)(int32_t khz, int n, int permille, struct cell *seen);
 /* A board's keys, or NULL: called often between captures, also while a cell is being read. True: stop now; the reading
  * is dropped and sdr_console_input_getc() gives the stop to the scan or the lock. */
 extern bool (*scan_poll)(void);

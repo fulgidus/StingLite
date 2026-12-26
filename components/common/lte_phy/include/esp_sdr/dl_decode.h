@@ -172,6 +172,8 @@ struct esp_sdr_si_priority {
 	bool lte_set, legacy_set;
 	unsigned lte, legacy;
 	uint64_t seen_mask;
+	unsigned n_carriers;		/* SIB5's neighbour frequencies (dl-CarrierFreq, EARFCN) */
+	uint16_t carrier[8];
 };
 int esp_sdr_si_scan(const uint8_t *si, size_t size, struct esp_sdr_si_priority *out);
 struct esp_sdr_sib2_rach {

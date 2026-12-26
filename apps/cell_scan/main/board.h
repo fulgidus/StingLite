@@ -31,6 +31,9 @@ void board_busy(bool busy);
  * resume: the kept one goes on. */
 void board_scan_start(const struct cell *cells, bool keep, bool resume);
 void board_lock_start(void);
+/* The monitor setting: the board's own where it has a Settings page, else `on`. _set: the console changed it. */
+bool board_monitor(bool on);
+void board_monitor_set(bool on);
 /* A stopped scan can go on from khz; 0: there is nothing to go on with. */
 void board_paused(int32_t khz);
 /* At the start: the scan that a restart cut, into cells; its next point and *n, or 0. */

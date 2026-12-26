@@ -182,6 +182,8 @@ int main(void)
 	fail = chk(ui_state_key(&s, key(UI_KEY_ENTER), &m) == UI_ACT_SETTING, "enter changes a setting, also in a scan", fail);
 	m.run = UI_RUN_IDLE;
 	/* the log folder's name */
+	s.set = UI_SET_MONITOR;
+	fail = chk(ui_state_key(&s, key(UI_KEY_ENTER), &m) == UI_ACT_SETTING && s.set == UI_SET_MONITOR, "enter switches the monitor", fail);
 	s.set = UI_SET_FOLDER;
 	act = ui_state_key(&s, key(UI_KEY_ENTER), &m);
 	fail = chk(act == UI_ACT_NONE && s.edit && !s.text[0], "enter on the folder starts typing", fail);

@@ -92,9 +92,19 @@ int main(void)
 		int n = hex_to_bytes(hex, buf, sizeof(buf));
 		struct esp_sdr_si_priority si = {0};
 		int rc = esp_sdr_si_scan(buf, (size_t)n, &si);
-		bool ok = rc == 0 && si.lte_set && si.lte == 6 && (si.seen_mask & (1ULL << 5));
-		printf("si_scan sib5   %s rc=%d lte=%d(%d) mask=%llx\n", ok ? "ok  " : "FAIL", rc,
+		bool ok = rc == 0 && si.lte_set && si.lte == 6 && (si.seen_mask & (1ULL << 5)) && si.n_carriers == 1;
+		printf("si_scan sib5 (carrier %u)   %s rc=%d lte=%d(%d) mask=%llx\n", si.carrier[0], ok ? "ok  " : "FAIL", rc,
 		       (int)si.lte_set, si.lte, (unsigned long long)si.seen_mask);
+		if (!ok) fail++;
+	}
+	/* Its two carriers' frequencies, one with neighbour cells before the other. */
+	{
+		uint8_t buf[256];
+		int n = hex_to_bytes("000c4503e814482138007c202ee0a2410ec0", buf, sizeof(buf));
+		struct esp_sdr_si_priority si = {0};
+		int rc = esp_sdr_si_scan(buf, (size_t)n, &si);
+		bool ok = rc == 0 && si.n_carriers == 2;
+		printf("si_scan sib5 2 carriers %s rc=%d n=%u: %u %u\n", ok ? "ok  " : "FAIL", rc, si.n_carriers, si.carrier[0], si.carrier[1]);
 		if (!ok) fail++;
 	}
 
