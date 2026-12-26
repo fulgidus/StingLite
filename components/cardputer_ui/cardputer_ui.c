@@ -521,7 +521,8 @@ enum ui_sound cardputer_ui_sound_cell(enum ui_level level)
 	return s_ready ? cp_sound(level == UI_LVL_BAD ? CP_SOUND_ALARM : level == UI_LVL_WARN ? CP_SOUND_HINT : CP_SOUND_NEW) : UI_SOUND_ERROR;
 }
 
-void cardputer_ui_light(enum ui_light light) { cp_display_light(light == UI_LIGHT_OFF ? 0 : light == UI_LIGHT_DIM ? 12 : 100); }
+void cardputer_ui_light(enum ui_light light) { cp_display_light(light == UI_LIGHT_OFF ? 0 : light == UI_LIGHT_DIM ? 20 : 100); }
+int cardputer_ui_light_seen(void) { return s_ready ? cp_display_light_seen() : 0; }
 enum cp_woke cardputer_ui_sleep(uint32_t seconds, bool deep) { return s_ready ? cp_sleep(seconds, deep) : CP_WOKE_UNKNOWN; }
 enum cp_woke cardputer_ui_woke(void) { return cp_woke(); }
 enum ui_sd cardputer_ui_sd_open(void) { return cp_sd_open(); }

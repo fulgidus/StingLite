@@ -80,6 +80,7 @@ bool cardputer_ui_shot(const struct ui_state *s, const struct ui_model *m, ui_pn
 void cardputer_ui_note(const char *text);
 /* The screen's brightness; off: nothing needs to be drawn. */
 void cardputer_ui_light(enum ui_light light);
+int cardputer_ui_light_seen(void); /* percent, measured on the pin (16 ms) */
 /* The chip sleeps, until the time is over or G0. Back only from light sleep. */
 enum cp_woke { CP_WOKE_UNKNOWN, CP_WOKE_TIMER, CP_WOKE_BUTTON };
 enum cp_woke cardputer_ui_sleep(uint32_t seconds, bool deep);

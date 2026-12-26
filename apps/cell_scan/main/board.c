@@ -728,8 +728,8 @@ void board_rest_print(void)
 	ui_time_text(dim, g_model.dim_s);
 	ui_time_text(dark, g_model.dark_s);
 	ui_time_text(nap, g_model.pause_s);
-	sdr_console_printf("screen: dim %s, off %s; now %s\n", g_model.dim_s ? dim : "never", g_model.dark_s ? dark : "never",
-			   g_light == UI_LIGHT_OFF ? "off" : g_light == UI_LIGHT_DIM ? "dim" : "on");
+	sdr_console_printf("screen: dim %s, off %s; now %s (light %d %%)\n", g_model.dim_s ? dim : "never", g_model.dark_s ? dark : "never",
+			   g_light == UI_LIGHT_OFF ? "off" : g_light == UI_LIGHT_DIM ? "dim" : "on", cardputer_ui_light_seen());
 	sdr_console_printf("pause: %s, %s sleep; the last one: %s\n", g_model.pause_s ? nap : "none", g_model.deep ? "deep" : "light", g_nap);
 }
 

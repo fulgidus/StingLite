@@ -16,6 +16,7 @@
 
 #include "driver/gpio.h"
 #include "driver/ledc.h"
+#include "esp_rom_sys.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "driver/spi_master.h"
@@ -273,29 +274,42 @@ int cp_display_init(void)
 	return 0;
 }
 
-/* The backlight (also the RGB LED's power enable): a plain level when it is on or off, pulses only in between. */
+/* The backlight (also the RGB LED's power enable), as M5GFX drives it on this board: always by pulses, 256 Hz, 9 bits,
+ * channel 7, and an offset of 16 of 255, since the lowest duties give no light. 0 is off, 100 a constant level. */
 void cp_display_light(int percent)
 {
-	static bool pulsed;
+	enum { bits = 9, offset = 16 };
+	static bool started;
+	const uint32_t of_255 = (uint32_t)percent * 255 / 100;
+	const uint32_t duty = percent <= 0 ? 0 : (of_255 * (257 - offset) + offset * 255 + (1U << (15 - bits))) >> (16 - bits);
 
 	if (!s_ready) return;
-	if (percent > 0 && percent < 100) {
-		const ledc_timer_config_t t = {.speed_mode = LEDC_LOW_SPEED_MODE, .duty_resolution = LEDC_TIMER_10_BIT, .timer_num = LEDC_TIMER_0,
-					       .freq_hz = 1000, .clk_cfg = LEDC_USE_XTAL_CLK};
-		const ledc_channel_config_t c = {.gpio_num = CP_LCD_BL, .speed_mode = LEDC_LOW_SPEED_MODE, .channel = LEDC_CHANNEL_0,
-						 .timer_sel = LEDC_TIMER_0, .duty = (uint32_t)(percent * 1023 / 100)};
+	if (!started) {
+		const gpio_config_t bl = {.pin_bit_mask = 1ULL << CP_LCD_BL, .mode = GPIO_MODE_INPUT_OUTPUT}; /* input: cp_display_light_seen() */
+		const ledc_channel_config_t c = {.gpio_num = CP_LCD_BL, .speed_mode = LEDC_LOW_SPEED_MODE, .channel = LEDC_CHANNEL_7,
+						 .timer_sel = LEDC_TIMER_3, .duty = 0};
+		const ledc_timer_config_t t = {.speed_mode = LEDC_LOW_SPEED_MODE, .duty_resolution = (ledc_timer_bit_t)bits,
+					       .timer_num = LEDC_TIMER_3, .freq_hz = 256, .clk_cfg = LEDC_USE_XTAL_CLK};
 
-		if (ledc_timer_config(&t) == ESP_OK && ledc_channel_config(&c) == ESP_OK) {
-			pulsed = true;
-			return;
-		}
-		percent = 100;
+		gpio_set_level(CP_LCD_BL, percent > 0); /* stays so if the pulses cannot be had */
+		if (gpio_config(&bl) != ESP_OK || ledc_timer_config(&t) != ESP_OK || ledc_channel_config(&c) != ESP_OK) return;
+		started = true;
 	}
-	if (pulsed) (void)ledc_stop(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, percent > 0);
-	pulsed = false;
-	const gpio_config_t bl = {.pin_bit_mask = 1ULL << CP_LCD_BL, .mode = GPIO_MODE_OUTPUT};
-	gpio_set_level(CP_LCD_BL, percent > 0);
-	(void)gpio_config(&bl); /* takes the pin back from the pulses */
+	(void)ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_7, duty);
+	(void)ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_7);
+}
+
+/* How much of the time the backlight's pin is high, in percent: measured on the pin over four pulses. */
+int cp_display_light_seen(void)
+{
+	enum { reads = 800 };
+	int high = 0;
+
+	for (int i = 0; i < reads; i++) {
+		high += gpio_get_level(CP_LCD_BL);
+		esp_rom_delay_us(20);
+	}
+	return (high * 100 + reads / 2) / reads;
 }
 
 void cp_display_sleep(bool on)
