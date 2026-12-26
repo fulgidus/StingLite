@@ -291,6 +291,7 @@ struct dl_control_crs {
 #if CONFIG_LTE_PHY_ANY_CELL
 	float gain;	/* si_channel() made the channel, over the whole subframe: soft bits times this, not normalized */
 	bool combine;	/* SIB1: add the copies before this one */
+	uint64_t prbs[2];	/* distributed blocks: the PRBs of each slot; 0: rb_start and nprb say it */
 #endif
 };
 #if CONFIG_LTE_PHY_ANY_CELL
@@ -460,6 +461,9 @@ static int pdsch_decode(const uint32_t* words, int n, int start, int subframe, i
 		int first = -1;
 		for (int sc=0; sc<nsc; sc++){
 			int kabs = sc0 + sc;
+#if CONFIG_LTE_PHY_ANY_CELL
+			if (control && control->prbs[0] && !(control->prbs[l / 7] >> (kabs / 12) & 1)) continue;
+#endif
 			if (central && kabs >= 22 * 12 && kabs < 28 * 12) continue;
 			if (is_crs && (kabs % 3) == (PCI % 3)) continue;
 			float bits[4];
@@ -1724,7 +1728,67 @@ static float pdcch_repetition_score(const float *soft, unsigned aggregation)
 }
 
 #if CONFIG_LTE_PHY_ANY_CELL
-static bool si_distributed; /* a grant for system information on distributed blocks, which are not read here */
+/* System information's grants beyond localized 1A: 1A on distributed blocks, and 1C, which is always distributed. */
+enum { bits_1c = 13, len_1c = bits_1c + 16 }; /* 50 PRB: the gap, 7 bits of blocks, 5 of size */
+static uint64_t si_prbs[2]; /* the last grant's PRBs in each slot, 0: localized */
+static int si_rv; /* 1C does not carry it */
+
+/* TS 36.211 6.2.3.2 for 50 PRB: VRBs first..first + count - 1, gap 2 or 1. False: they do not fit. */
+static DL_COLD bool si_spread(int first, int count, bool gap2)
+{
+	const int gap = gap2 ? 9 : 27, unit = gap2 ? 18 : 46, rows = gap2 ? 6 : 12, nulls = 4 * rows - unit;
+	si_prbs[0] = si_prbs[1] = 0;
+	if (count < 1 || first < 0 || first + count > (gap2 ? 36 : 46)) return false;
+	for (int v = first; v < first + count; v++) {
+		const int u = v % unit, base = unit * (v / unit);
+		int p;
+		if (u >= unit - nulls) p = 2 * rows * (u % 2) + u / 2 - rows + (u % 2 ? 0 : nulls / 2);
+		else p = rows * (u % 4) + u / 4 - (u % 4 >= 2 ? nulls / 2 : 0);
+		for (int slot = 0; slot < 2; slot++) {
+			const int q = slot ? (p + unit / 2) % unit : p;
+			si_prbs[slot] |= 1ULL << (base + q + (q < unit / 2 ? 0 : gap - unit / 2));
+		}
+	}
+	return true;
+}
+
+static DL_COLD bool si_distributed_1a(const uint8_t bits[dci_bits], int cce, struct esp_sdr_rar_dl_grant *grant)
+{
+	uint32_t rb, length;
+	if (bits[0] != 1 || bits[1] != 1 || riv_to_rb(dci_field(bits + 2, 11), 50, &rb, &length) != 0 ||
+	    !si_spread((int)rb, (int)length, bits[21])) return false;
+	const int tbs = srsran_ra_tbs_from_idx(dci_field(bits + 13, 5), 2 + bits[25]);
+	if (tbs <= 0) {
+		si_prbs[0] = si_prbs[1] = 0;
+		return false;
+	}
+	*grant = (struct esp_sdr_rar_dl_grant){.nprb = 50, .K = tbs + 24, .rv = dci_field(bits + 22, 2), .cce = cce};
+	return true;
+}
+
+static DL_COLD bool si_try_1c(const float *soft, const struct pdcch_location *at, struct esp_sdr_rar_dl_grant *grant)
+{
+	static const uint16_t size[32] = {40, 56, 72, 120, 136, 144, 176, 208, 224, 256, 280, 296, 328, 336, 392, 488,
+					  552, 600, 632, 696, 776, 840, 904, 1000, 1064, 1128, 1224, 1288, 1384, 1480, 1608, 1736};
+	float llr[3 * len_1c] = {0};
+	uint8_t map[3 * len_1c], bits[len_1c];
+	uint64_t trace[3 * len_1c];
+	int used = 0;
+	for (int stream = 0; stream < 3; stream++) /* one row of 32, its first 3 empty */
+		for (int col = 0; col < 32; col++)
+			if (CONV_PERM[col] >= 32 - len_1c) map[used++] = (uint8_t)(3 * (CONV_PERM[col] - (32 - len_1c)) + stream);
+	for (int i = 0; i < at->aggregation * 72; i++) llr[map[i % (3 * len_1c)]] += soft[at->cce * 72 + i];
+	if (!tb_viterbi(llr, len_1c, bits, trace, true, NULL)) return false;
+	if ((dl_crc16(bits, bits_1c) ^ dci_field(bits + bits_1c, 16)) != 0xffff) return false;
+	const bool gap2 = bits[0];
+	uint32_t first, count; /* in steps of 4 VRBs */
+	if (riv_to_rb(dci_field(bits + 1, 7), gap2 ? 9 : 11, &first, &count) != 0 || !si_spread(4 * (int)first, 4 * (int)count, gap2))
+		return false;
+	*grant = (struct esp_sdr_rar_dl_grant){.nprb = 50, .K = size[dci_field(bits + 8, 5)] + 24, .rv = si_rv, .cce = at->cce};
+	return true;
+}
+
+void esp_sdr_si_rv(int rv) { si_rv = rv & 3; }
 #endif
 
 static bool pdcch_try_dl(const float *soft, const uint8_t *map, uint16_t rnti,
@@ -1733,7 +1797,7 @@ static bool pdcch_try_dl(const float *soft, const uint8_t *map, uint16_t rnti,
 	uint8_t bits[dci_bits];
 	if (!pdcch_candidate(soft + location->cce * 72, location->aggregation, map, rnti, bits, false, NULL)) return false;
 #if CONFIG_LTE_PHY_ANY_CELL
-	if (rnti == 0xffff && bits[0] == 1 && bits[1] == 1) si_distributed = true;
+	if (rnti == 0xffff && si_distributed_1a(bits, location->cce, grant)) return true;
 #endif
 	return decode_localized_1a(bits, common_dl_rnti(rnti), location->cce, grant);
 }
@@ -1778,6 +1842,14 @@ static int pdcch_decode_common(const float *soft, int nof_regs, uint16_t rnti,
 			locations[count++] = (struct pdcch_location){cce, aggregation};
 		}
 	}
+#if CONFIG_LTE_PHY_ANY_CELL
+	if (rnti == 0xffff) {
+		si_prbs[0] = si_prbs[1] = 0;
+		const int found = pdcch_find_dl(soft, locations, count, rnti, grant);
+		for (unsigned i = 0; found == 0 && i < count; i++) if (si_try_1c(soft, &locations[i], grant)) return 1;
+		return found;
+	}
+#endif
 	return pdcch_find_dl(soft, locations, count, rnti, grant);
 }
 
@@ -2374,7 +2446,6 @@ DL_COLD int esp_sdr_si_from_capture(const uint32_t *words, int n, int start, int
 	int cfi = 0;
 #if CONFIG_LTE_PHY_ANY_CELL
 	const float cfo_was = g_cfo_hz;
-	si_distributed = false;
 	int ret = si_channel(words, n, &start, sf, &control);
 	if (ret) return ret;
 	control.combine = si_held.on;
@@ -2383,7 +2454,6 @@ DL_COLD int esp_sdr_si_from_capture(const uint32_t *words, int n, int start, int
 		if (other != seen) cfi = other, ret = pdcch_dl_grant(words, n, start, sf, &cfi, rnti, &grant, &control);
 	}
 	if (ret != 1) g_cfo_hz = cfo_was;
-	if (ret == 0 && si_distributed) return -ENOTSUP;
 #else
 	int ret = pdcch_dl_grant(words, n, start, sf, &cfi, rnti, &grant, &control);
 #endif
@@ -2391,6 +2461,16 @@ DL_COLD int esp_sdr_si_from_capture(const uint32_t *words, int n, int start, int
 	if ((size_t)(grant.K / 8) > capacity) return -ENOSPC;
 	uint32_t cinit = (uint32_t)rnti * 16384U + (uint32_t)sf * 512U + (uint32_t)PCI;
 	int bits = pdsch_qpsk_bits(sf, cfi, grant.rb_start, grant.nprb);
+#if CONFIG_LTE_PHY_ANY_CELL
+	control.prbs[0] = si_prbs[0], control.prbs[1] = si_prbs[1];
+	if (si_prbs[0]) {
+		bits = 0;
+		for (int l = cfi; l < NSYM; l++) {
+			const uint64_t mine = si_prbs[l / 7] & ~(pdsch_has_central_signals(sf, l) ? 0x3fULL << 22 : 0);
+			bits += 2 * __builtin_popcountll(mine) * (pdsch_has_crs(l) ? 8 : 12);
+		}
+	}
+#endif
 	int crc = 0;
 	ret = pdsch_decode(words, n, start, sf, grant.rb_start, grant.nprb, grant.rv,
 			   cfi, cinit, grant.K, bits, out, &crc, &control);

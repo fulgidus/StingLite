@@ -41,7 +41,6 @@ const char *scan_sib1_why(const struct cell *c)
 	case -EIO: return "SIB1: control not readable";
 	case -ENOMSG: return "SIB1: no grant found";
 	case -EBADMSG: return "SIB1: checksum wrong";
-	case -ENOTSUP: return "SIB1: on distributed blocks, not supported";
 	case -ETIME:
 	case -ETIMEDOUT: return "SIB1: capture late";
 	default: return c->sib1_rc > 0 ? "SIB1: fields not understood" : "SIB1 not decoded";

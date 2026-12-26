@@ -408,13 +408,18 @@ static void keep_sched(struct cell *c, const struct sib1_sched *s)
 			  SCAN_SI_ANOM_WINDOW_OVERFLOW) != 0;
 }
 
+static const uint8_t si_rv_of[4] = {0, 2, 3, 1}; /* TS 36.321 5.3.1 */
+
 static void read_sib1(struct cell *c, uint64_t frame_start, struct esp_sdr_rx_burst *b, struct sib1_sched *sched)
 {
 	const unsigned phase = (unsigned)(c->sfn % 2) * 10U + 5U;
+	float best_coh = 0;
 	esp_sdr_si_combine(true); /* SIB1 only: the other messages have the same RNTI */
 	for (int attempt = 0; attempt < 16 && !c->sib1 && !stop_asked(); attempt++) {
 		int start;
-		if (capture_sf(next_sf(frame_start, 20, phase), b, &start, NULL) != 0) continue;
+		const uint64_t at = next_sf(frame_start, 20, phase);
+		if (capture_sf(at, b, &start, NULL) != 0) continue;
+		esp_sdr_si_rv(si_rv_of[((unsigned)c->sfn + (unsigned)((at - frame_start) / (10U * cyc_ms))) / 2U % 4U]);
 		const int start_cp = start;
 		int fst = -1, sf = -1;
 		float coh = 0;
@@ -424,6 +429,7 @@ static void read_sib1(struct cell *c, uint64_t frame_start, struct esp_sdr_rx_bu
 				     sf == 5 && coh >= 0.4f && fst >= 0 && fst + 160 < (int)b->count;
 		if (crs_sf5) start = esp_sdr_dl_refine_cp_status(b->words, (int)b->count, fst, 400, false, NULL);
 		else esp_sdr_dl_set_cfo(cfo_was);
+		if (sf == 5 && coh > best_coh) best_coh = coh;
 		uint8_t payload[128];
 		int len = esp_sdr_si_from_capture(b->words, (int)b->count, start, 5, payload, sizeof(payload));
 		if (len == 0 && crs_sf5 && start != start_cp) {
@@ -439,6 +445,8 @@ static void read_sib1(struct cell *c, uint64_t frame_start, struct esp_sdr_rx_bu
 		c->sib1 = parsed == 0;
 	}
 	esp_sdr_si_combine(false);
+	if (!c->sib1 && c->sib1_tries) /* a high coherence: the whole band is heard well, so the signal is not the reason */
+		P("scan: PCI %d %s after %u tries (coherence over the band %.2f)\n", c->pci, scan_sib1_why(c), c->sib1_tries, best_coh);
 }
 
 static void read_other_sibs(struct cell *c, const struct sib1_sched *sched, uint64_t frame_start,
@@ -536,6 +544,7 @@ static void read_other_sibs(struct cell *c, const struct sib1_sched *sched, uint
 			} else {
 				int start;
 				if (capture_sf(next_sf(frame_start, period, sf), b, &start, NULL) != 0) continue;
+				esp_sdr_si_rv(si_rv_of[i % 4U]);
 				len = esp_sdr_si_from_capture(b->words, (int)b->count, start, (int)(sf % 10), payload,
 							      sizeof(payload));
 			}
