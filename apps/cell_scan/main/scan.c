@@ -870,7 +870,8 @@ static void take(struct cell *f, int32_t khz)
 		out[j] = *f;
 		out[j].known = known_cell(&scan_known, khz, f->pci);
 	}
-	if (f->nprb) known_heard(&scan_known, khz, f->pci, wall_clock(), wall_clock_sure() != 0);
+	/* A known cell heard again counts also when its MIB was not read this time. */
+	if (f->nprb || known_cell(&scan_known, khz, f->pci)) known_heard(&scan_known, khz, f->pci, wall_clock(), wall_clock_sure() != 0);
 	known_visited(&scan_known, khz, true);
 	P("scan: cell at %ld.%ld MHz PCI %d%s\n", (long)(khz / 1000), (long)(khz % 1000 / 100), f->pci,
 	  f->nprb ? "" : " (no MIB)");
