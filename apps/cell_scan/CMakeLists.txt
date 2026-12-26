@@ -35,3 +35,8 @@ project(cell_scan)
 add_custom_command(TARGET ${CMAKE_PROJECT_NAME}.elf POST_BUILD
   COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM} -DELF=$<TARGET_FILE:${CMAKE_PROJECT_NAME}.elf>
           -P ${CMAKE_CURRENT_LIST_DIR}/no_tx.cmake)
+if(CONFIG_CELL_SCAN_BOARD_CARDPUTER)
+  add_custom_command(TARGET ${CMAKE_PROJECT_NAME}.elf POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM} -DELF=$<TARGET_FILE:${CMAKE_PROJECT_NAME}.elf>
+            -P ${CMAKE_CURRENT_LIST_DIR}/iram_align.cmake)
+endif()
