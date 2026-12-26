@@ -63,6 +63,7 @@ struct cell {
 	uint16_t sib_schedule_mask, sib_seen_mask;
 	uint8_t n_sched;
 	bool si_overflow;
+	bool sib16;		/* SIB1 announces SIB16: the cell broadcasts the time */
 	/* SIB2's prach-ConfigIndex (0..15, -1 not decoded): the PRACH subframes of the cell, from which the
 	 * RA-RNTIs it will answer follow (scan_rnti_ra_list). */
 	int8_t prach_index;

@@ -404,6 +404,8 @@ static void keep_sched(struct cell *c, const struct sib1_sched *s)
 {
 	c->sib_schedule_mask = (uint16_t)s->sib_schedule_mask;
 	c->n_sched = (uint8_t)s->n_sched;
+	c->sib16 = false;
+	for (unsigned k = 0; k < s->n_sched && k < 32; k++) c->sib16 |= (s->sched_mask[k] >> 16 & 1) != 0;
 	c->si_overflow = (scan_si_schedule_anomalies(s->n_sched, s->si_window_ms, s->sched_period_frames) &
 			  SCAN_SI_ANOM_WINDOW_OVERFLOW) != 0;
 }
@@ -1401,6 +1403,10 @@ void scan_print(const struct cell *c, int n)
 			if (unseen) {
 				size_t at = strlen(details);
 				snprintf(details + at, sizeof(details) - at, " | announced SIB unseen");
+			}
+			if (c->sib16) {
+				size_t at = strlen(details);
+				snprintf(details + at, sizeof(details) - at, " | sends the time");
 			}
 		}
 		/* cell identity checks (scan_verdict.c): the band the SIB1 names must match the frequency's,

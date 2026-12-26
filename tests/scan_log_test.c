@@ -32,7 +32,7 @@ int main(void)
 {
 	struct cell a = {.khz = 1842500, .band = 3, .pci = 123, .signal_db = -12.3f, .snr_db = 15.2f, .nprb = 100, .ports = 2, .sfn = 77,
 			 .sib1 = true, .sib1_tries = 1, .sib1_rc = 28, .prach_index = 3, .lte_prio = 6, .lte_prio_set = true};
-	a.si.nplmn = 2;
+	a.si.nplmn = 2, a.sib16 = true, a.sib_schedule_mask = 0x68;
 	a.si.plmn[0].mcc = 1, a.si.plmn[0].mnc = 1, a.si.plmn[0].mnc_digits = 2;
 	a.si.plmn[1].mcc = 999, a.si.plmn[1].mnc = 70, a.si.plmn[1].mnc_digits = 3;
 	a.si.tac = 4242, a.si.cell_id = 1234567, a.si.band = 3;
@@ -40,7 +40,7 @@ int main(void)
 
 	CHECK(scan_log_full(line, sizeof(line), &a, SCAN_CELL_CLEAN, 0xabcd, 61, 1798302357) > 0, "full line fits");
 	CHECK(fields(line) == fields(scan_log_full_head), "full: a value for each column");
-	CHECK(strstr(line, ",001-01 999-070,4242,1234567,3,0,") && strstr(line, ",clean,2026-12-26 16:25:57\n") && strstr(line, ",read,1,28,"), "full: SIB1");
+	CHECK(strstr(line, ",001-01 999-070,4242,1234567,3,0,") && strstr(line, ",clean,2026-12-26 16:25:57\n") && strstr(line, ",read,1,28,") && strstr(line, ",0x10068,"), "full: SIB1");
 	struct cell b = {.khz = 1842500, .pci = 5, .nprb = 100, .ports = 2, .sib1_tries = 8, .sib1_rc = -EBADMSG};
 	CHECK(scan_log_full(line, sizeof(line), &b, SCAN_CELL_NOT_READ, 1, 1, 0) > 0 && fields(line) == fields(scan_log_full_head),
 	      "full: an unread cell has every column");

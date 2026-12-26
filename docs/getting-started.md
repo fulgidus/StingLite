@@ -145,6 +145,7 @@ surface and the keys drive it; the USB console stays as it is.
   columns `sib1`, `sib1_tries` and `sib1_rc` say if SIB1 was read, in how many captures, and why not.
   A cell too weak to be confirmed is not in `full.csv`; its line in `serial.txt` ends with its SNR.
   A 10 MHz cell whose SIB1 is not read also gets a line in `serial.txt`: why, and how well the whole band was heard.
+  `sibs_scheduled` has bit n set for SIB n; 0x10000 is SIB16: the cell broadcasts the time (`sends the time` in the table).
   With the clock set, the last column `utc` has the date and time, and `serial.txt` gets a line with them once a minute. A
   file begun by an older build keeps its old heading, without `utc`.
 - **15 and 20 MHz cells without PSRAM:** the decoder works in memory the scan and the capture already own, so it needs

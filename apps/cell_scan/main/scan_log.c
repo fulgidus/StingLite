@@ -66,7 +66,7 @@ int scan_log_full(char *out, size_t size, const struct cell *c, enum scan_cell_v
 		out, size, "%08x,%u,%ld.%ld,%d,%d,%.1f,%.1f,%.0f,%ld,%d,%d,%d,%s,%u,%d,%s,%s,%d,%u,0x%x,0x%x,%d,%s,%s,%d,%d,%u,%u,%s,%s\n",
 		boot, uptime_s, (long)(c->khz / 1000), (long)(c->khz % 1000 / 100), c->band, c->pci, (double)c->signal_db,
 		(double)c->snr_db, (double)c->cfo_hz, (long)c->ppb, c->nprb, c->ports, c->sfn, scan_sib1_why(c), c->sib1_tries,
-		c->sib1_rc, plmn, id, c->layout != CS_FDD_NORMAL, c->n_sched, c->sib_schedule_mask, c->sib_seen_mask,
+		c->sib1_rc, plmn, id, c->layout != CS_FDD_NORMAL, c->n_sched, c->sib_schedule_mask | (c->sib16 ? 1U << 16 : 0U), c->sib_seen_mask,
 		c->si_overflow, lte, legacy, c->prach_index, c->null_cipher, c->redirect_rat, c->imsi_verdict,
 		scan_cell_verdict_name(v), when(utc, now));
 	return whole(len, size);

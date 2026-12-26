@@ -55,6 +55,7 @@ static inline void scan_merge(struct cell *was, const struct cell *now)
 		was->sib1 = true;
 		was->si = old.si;
 		was->sib_schedule_mask = old.sib_schedule_mask;
+		was->sib16 = old.sib16;
 		was->n_sched = old.n_sched;
 		was->si_overflow = old.si_overflow;
 		was->sib1_no_mem = old.sib1_no_mem;
