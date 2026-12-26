@@ -9,8 +9,10 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "cardputer_ui.h"
 #include "sound_tones.h"
 #include "ui_layout.h"
+#include "ui_png.h"
 #include "ui_state.h"
 
 /* cardputer_display.c: 0 on success, negative on an ESP-IDF error. One call per text row (0..10). */
@@ -19,6 +21,18 @@ int cp_display_init(void);
  * UI_BAR, a byte 1 + percent and a byte with the width in characters draw a bar. sel: the selected line's background. */
 void cp_row_text(int row, const char *text, bool sel);
 void cp_row_top(int row, const char *text, struct ui_batt batt, enum ui_run run, bool paused, bool usb, enum ui_clock clock, unsigned tick);
+
+/* The backlight, 0..100 %, and the panel's own sleep with the backlight off. */
+void cp_display_light(int percent);
+int cp_display_light_seen(void);
+void cp_sound_off(void);
+void cp_display_sleep(bool on);
+
+/* The splash logo, on the rows row to row + 2. */
+void cp_logo(int row);
+/* Between the two, everything drawn goes into a PNG in place of the panel: all the rows once, from the top. True: written. */
+void cp_shot_begin(ui_png_put put, void *arg);
+bool cp_shot_end(void);
 
 #define UI_C_TEXT  "\x01"
 #define UI_C_LABEL "\x02"	/* what a value is; also what is not known */
@@ -37,6 +51,11 @@ bool cp_kbd_ready(void);
 /* The G0 button: 0 on success; true once for each press. */
 int cp_btn_init(void);
 bool cp_btn_hit(void);
+
+/* cardputer_sleep.c: sleeps; back only from light sleep (UNKNOWN: it did not sleep). cp_woke(): what ended the last sleep, also
+ * after a start from deep sleep, unless another program ran in between. */
+enum cp_woke cp_sleep(uint32_t seconds, bool deep);
+enum cp_woke cp_woke(void);
 
 /* Another device on the keyboard's I2C bus (400 kHz). */
 struct i2c_master_dev_t;
@@ -57,7 +76,7 @@ bool cp_sd_add(const char *name, const char *head, const char *line);
 bool cp_sd_save(const char *name, bool (*write)(FILE *f, void *arg), void *arg);
 FILE *cp_sd_read(const char *name);
 void cp_sd_remove(const char *name);
-void cp_sd_list(void (*each)(const char *name, long bytes));
+void cp_sd_list(const char *sub, void (*each)(const char *name, long bytes));
 
 /* cardputer_batt.c: 0 on success. cp_batt_tick() samples when 2 s have passed: true with a new value. */
 int cp_batt_init(void);

@@ -111,6 +111,19 @@ enum ui_sound cp_sound(enum cp_sound_kind kind)
 	return state;
 }
 
+/* Before the chip sleeps: its I2S pins change then, and an output that is still on makes each change a click. In the order
+ * of Espressif's driver (es8311_suspend): silent, the DAC off, then the analog part. The next sound turns it all on. */
+void cp_sound_off(void)
+{
+	static const uint8_t off[][2] = {{0x32, 0x00}, {0x0E, 0xFF}, {0x12, 0x02}, {0x0D, 0xFA}, {0x02, 0x10}, {0x00, 0x00}, {0x00, 0x1F},
+					 {0x01, 0x30}, {0x01, 0x00}, {0x0D, 0xFC}, {0x02, 0x00}};
+
+	if (s_codec == NULL) return;
+	(void)codec(off, sizeof(off) / sizeof(off[0]));
+	s_settled = false;
+	vTaskDelay(pdMS_TO_TICKS(50));
+}
+
 enum ui_sound cp_sound_test(void)
 {
 	enum ui_sound state = UI_SOUND_OK;

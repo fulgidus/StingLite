@@ -12,6 +12,17 @@ static const char keys[4][14] = {
 	{0, 0, 0, 'z', 'x', 'c', 'v', 'b', 'n', 'm', ',', '.', '/', ' '},
 };
 
+/* With Shift, as printed on the keys. */
+static char shifted(char c)
+{
+	static const char from[] = "`1234567890-=[]\\;',./", to[] = "~!@#$%^&*()_+{}|:\"<>?";
+
+	if (c >= 'a' && c <= 'z') return (char)(c - 'a' + 'A');
+	for (int i = 0; from[i]; i++)
+		if (from[i] == c) return to[i];
+	return c;
+}
+
 struct ui_event kbd_decode(struct kbd_mods *mods, uint8_t ev)
 {
 	const struct ui_event none = {UI_KEY_NONE, 0};
@@ -24,17 +35,20 @@ struct ui_event kbd_decode(struct kbd_mods *mods, uint8_t ev)
 	if (ch == K_FN) mods->fn = press;
 	if (ch == K_SHIFT) mods->shift = press;
 	if (!press || ch == 0 || ch == K_FN || ch == K_SHIFT) return none;
-	/* The arrows are printed on these four keys. The screens take no text, so they work without Fn too. */
+	const char text = mods->shift ? shifted(ch) : ch;
+	const char sign = mods->fn ? 0 : text;
+	/* The arrows are printed on these four keys. The screens take no text, so they work without Fn too; where a command
+	 * is typed, only with it: the character comes along. */
 	switch (ch) {
-	case ';': return (struct ui_event){UI_KEY_UP, 0};
-	case '.': return (struct ui_event){UI_KEY_DOWN, 0};
-	case ',': return (struct ui_event){UI_KEY_LEFT, 0};
+	case ';': return (struct ui_event){UI_KEY_UP, sign};
+	case '.': return (struct ui_event){UI_KEY_DOWN, sign};
+	case ',': return (struct ui_event){UI_KEY_LEFT, sign};
 	case '/':
 		if (mods->shift && !mods->fn) return (struct ui_event){UI_KEY_ASCII, '?'};
-		return (struct ui_event){UI_KEY_RIGHT, 0};
+		return (struct ui_event){UI_KEY_RIGHT, sign};
 	case '`': return (struct ui_event){UI_KEY_ESC, 0};
 	case '\n': return (struct ui_event){UI_KEY_ENTER, 0};
-	default: return (struct ui_event){UI_KEY_ASCII, ch};
+	default: return (struct ui_event){UI_KEY_ASCII, text};
 	}
 }
 

@@ -5,6 +5,7 @@
 
 #include <errno.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 const char scan_log_full_head[] =
@@ -70,6 +71,57 @@ int scan_log_full(char *out, size_t size, const struct cell *c, enum scan_cell_v
 		c->si_overflow, lte, legacy, c->prach_index, c->null_cipher, c->redirect_rat, c->imsi_verdict,
 		scan_cell_verdict_name(v), when(utc, now));
 	return whole(len, size);
+}
+
+bool scan_log_full_read(char *line, struct cell *c)
+{
+	enum { MHZ = 2, BAND, PCI, SIGNAL, SNR, CFO, PPB, PRB, PORTS, SFN, WHY, TRIES, RC, PLMN, TAC, ID, SIB1_BAND, BARRED, TDD, N_SCHED,
+	       SCHED, SEEN, OVERFLOWS, LTE, LEGACY, PRACH, CIPHER, REDIRECT, IMSI, VERDICT, UTC, FIELDS };
+	char *f[FIELDS];
+	int n = 0;
+	long mhz, tenth;
+
+	for (char *p = line; p && n < FIELDS; n++) {
+		f[n] = p;
+		p = strchr(p, ',');
+		if (p) *p++ = '\0';
+	}
+	memset(c, 0, sizeof(*c));
+	if (n != FIELDS || sscanf(f[MHZ], "%ld.%1ld", &mhz, &tenth) != 2 || mhz < 1000 || mhz > 9999) return false;
+#define INT(i) ((int)strtol(f[i], NULL, 10))
+	c->khz = (int32_t)(mhz * 1000 + tenth * 100);
+	c->band = INT(BAND), c->pci = INT(PCI), c->nprb = INT(PRB), c->ports = INT(PORTS), c->sfn = INT(SFN);
+	if (c->pci < 0 || c->pci > 503) return false;
+	c->signal_db = strtof(f[SIGNAL], NULL), c->snr_db = strtof(f[SNR], NULL), c->cfo_hz = strtof(f[CFO], NULL);
+	c->ppb = (int32_t)strtol(f[PPB], NULL, 10);
+	c->sib1 = !strcmp(f[WHY], "read");
+	c->sib1_no_mem = !strcmp(f[WHY], "SIB1: no memory");
+	c->sib1_tries = (uint8_t)INT(TRIES), c->sib1_rc = (int16_t)INT(RC);
+	for (char *p = f[PLMN]; c->sib1 && *p && c->si.nplmn < 6;) {
+		int mcc, mnc, at = 0, from = 0;
+		if (sscanf(p, "%d-%n%d%n", &mcc, &from, &mnc, &at) != 2) break;
+		c->si.plmn[c->si.nplmn].mcc = mcc;
+		c->si.plmn[c->si.nplmn].mnc = mnc;
+		c->si.plmn[c->si.nplmn++].mnc_digits = at - from;
+		p += at;
+		while (*p == ' ') p++;
+	}
+	c->si.tac = (unsigned)strtoul(f[TAC], NULL, 10), c->si.cell_id = (unsigned)strtoul(f[ID], NULL, 10);
+	c->si.band = INT(SIB1_BAND), c->si.barred = INT(BARRED) != 0;
+	c->si.tdd_sa = c->si.tdd_ssp = -1;
+	c->si.tdd = INT(TDD) != 0;
+	c->layout = c->si.tdd ? CS_TDD_NORMAL : CS_FDD_NORMAL;
+	c->n_sched = (uint8_t)INT(N_SCHED);
+	const unsigned long sched = strtoul(f[SCHED], NULL, 16);
+	c->sib_schedule_mask = (uint16_t)sched, c->sib16 = (sched >> 16 & 1) != 0;
+	c->sib_seen_mask = (uint16_t)strtoul(f[SEEN], NULL, 16);
+	c->si_overflow = INT(OVERFLOWS) != 0;
+	c->lte_prio_set = f[LTE][0] != '\0', c->lte_prio = (uint8_t)INT(LTE);
+	c->legacy_prio_set = f[LEGACY][0] != '\0', c->legacy_prio = (uint8_t)INT(LEGACY);
+	c->prach_index = (int8_t)INT(PRACH);
+	c->null_cipher = INT(CIPHER) != 0, c->redirect_rat = (uint8_t)INT(REDIRECT), c->imsi_verdict = (uint8_t)INT(IMSI);
+#undef INT
+	return true;
 }
 
 int scan_log_anon(char *out, size_t size, const enum scan_cell_verdict *v, int n, bool finished)

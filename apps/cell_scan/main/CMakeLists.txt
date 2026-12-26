@@ -5,6 +5,10 @@ set(repo ${CMAKE_CURRENT_LIST_DIR}/../../..)
 idf_component_register(SRCS "app_main.c" "board.c" "scan_log.c" "scan_saved.c" "known.c" "wall_clock.c" "busy_line.c" "scan.c" "scan_verdict.c" "verdict_led.c" "pss.c" "sss.c" "synth.c" "sib1.c" "nr.c" "nr_scan.c" "../../lab_shell.c"
                        INCLUDE_DIRS "." "../.."
                        REQUIRES esp_sdr sdr_os lte_phy lte20 board_xtal esp_timer esp_driver_rmt esp_driver_usb_serial_jtag cardputer_ui nvs_flash esp_app_format)
+if(CONFIG_CELL_SCAN_BOARD_CARDPUTER)
+  target_sources(${COMPONENT_LIB} PRIVATE iram_align.S)
+  target_link_libraries(${COMPONENT_LIB} INTERFACE "-u cell_scan_iram_align")
+endif()
 # lte_phy_internal.h (the PHY worker's start) and srsRAN's headers (nr.c) are not in lte_phy's public include folder.
 target_include_directories(${COMPONENT_LIB} PRIVATE ${repo}/components/common/lte_phy ${repo}/third_party/srsran/include)
 set_source_files_properties(pss.c sss.c synth.c nr.c PROPERTIES COMPILE_OPTIONS "-O2;-ffast-math")

@@ -126,6 +126,8 @@ extern void (*scan_progress)(int32_t khz, int n, int permille, struct cell *seen
 /* A board's keys, or NULL: called often between captures, also while a cell is being read. True: stop now; the reading
  * is dropped and sdr_console_input_getc() gives the stop (BUSY_STOP) to the scan or the lock. */
 extern bool (*scan_poll)(void);
+/* Between two scans: waits, and takes what is typed as during a scan. True: `stop`. */
+bool scan_wait(uint32_t ms);
 /* A line typed during a scan or a lock, other than `stop`: run between two blocks of points, never while a cell is read. */
 extern void (*scan_command)(char *line);
 /* The running scan: its cells so far, how much is done (0..1000). */

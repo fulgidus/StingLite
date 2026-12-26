@@ -45,10 +45,11 @@ int main(void)
 		{3450, 0}, {6300, 0}, {8040, 1930000}, {9770, 2350000}, {65535, 0},
 	};
 	for (size_t i = 0; i < sizeof(f) / sizeof(f[0]); i++) {
-		const bool ok = scan_khz_of_earfcn(f[i].earfcn) == f[i].khz;
+		const bool ok = scan_khz_of_earfcn(f[i].earfcn) == f[i].khz && (!f[i].khz || f[i].earfcn == 8040 || scan_earfcn_of_khz(f[i].khz) == (int32_t)f[i].earfcn);
 		printf("EARFCN %-31u %s\n", f[i].earfcn, ok ? "ok" : "FAIL");
 		fail += !ok;
 	}
+	if (scan_earfcn_of_khz(2600000) != -1 || scan_earfcn_of_khz(2110000) != 0) fail++, printf("FAIL: channel\n");
 	if (fail) printf("%d FAILED\n", fail);
 	else printf("all %zu verdicts ok\n", sizeof(vecs) / sizeof(vecs[0]));
 	return fail ? 1 : 0;

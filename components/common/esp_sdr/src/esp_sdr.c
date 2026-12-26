@@ -209,6 +209,26 @@ out:
 	return ret;
 }
 
+void esp_sdr_sleep(void)
+{
+	sdr_mutex_lock(&esp_sdr_lock);
+	if (esp_sdr_ready) esp_phy_disable(PHY_MODEM_WIFI);
+	esp_sdr_ready = false;
+	sdr_mutex_unlock(&esp_sdr_lock);
+}
+
+void esp_sdr_wake(void)
+{
+	sdr_mutex_lock(&esp_sdr_lock);
+	if (!esp_sdr_ready) {
+		esp_phy_enable(PHY_MODEM_WIFI);
+		phy_wifi_enable_set(1);
+		esp_sdr_rx_prepare(); /* the gain and the filter in use, too */
+		esp_sdr_ready = true;
+	}
+	sdr_mutex_unlock(&esp_sdr_lock);
+}
+
 int esp_sdr_retune(void)
 {
 	if (!esp_sdr_ready) return -EAGAIN;

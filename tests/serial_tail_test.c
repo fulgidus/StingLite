@@ -42,6 +42,16 @@ int main(void)
 	serial_skip(&t);
 	CHECK(!serial_waiting(&t) && serial_take(&t, c, sizeof(c), &lost) == 0 && !c[0], "skip");
 
+	/* what came in is marked in the rows, not in the log */
+	memset(&t, 0, sizeof(t));
+	put(&t, "> ");
+	serial_put_in(&t, "ab\n", 3);
+	put(&t, "ok");
+	serial_put_command(&t, "stop", 4);
+	CHECK(serial_rows(&t, r[0], 4, 10) == 3 && !strcmp(r[0], "> \xe1\xe2") && !strcmp(r[1], "ok") && !strcmp(r[2], "\xbe\xa0\xf3\xf4\xef\xf0"),
+	      "input marked, a command on its own line");
+	CHECK(serial_take(&t, c, sizeof(c), &lost) == 15 && !strcmp(c, "> ab\nok\n> stop\n"), "no marks in the log");
+
 	printf(fail ? "%d FAILED\n" : "serial tail ok\n", fail);
 	return fail ? 1 : 0;
 }

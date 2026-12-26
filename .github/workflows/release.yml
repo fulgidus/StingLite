@@ -54,7 +54,7 @@ jobs:
           cp apps/cell_scan/build-cardputer/cell_scan.bin out/cell_scan-cardputer.bin
           cp apps/cell_scan/build-cardputer/{bootloader/bootloader,partition_table/partition-table}.bin out/cardputer/
           cp docs/flash/*.html docs/flash/*.css docs/flash/*.json out/
-          version="${GITHUB_REF_NAME} $(date -u +%F) ${GITHUB_SHA::7}"
+          version=$(sed -n 's/^#define LTE_BUILD_VERSION "\(.*\)"$/\1/p' apps/cell_scan/build/build_stamp/build_stamp.h) # as the board shows it
           sed -i "s|\"version\": \"dev\"|\"version\": \"$version\"|" out/manifest*.json
           (cd out && sha256sum *.bin uart/*.bin cardputer/*.bin > SHA256SUMS)
       - uses: actions/upload-artifact@v4

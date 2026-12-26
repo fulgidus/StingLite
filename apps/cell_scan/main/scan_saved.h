@@ -11,6 +11,12 @@
 struct scan_place {
 	int32_t next_khz;	/* the first point not searched */
 	int16_t n, permille;	/* cells so far; how much is done */
+	/* A monitor in its pause (pass > 0; next_khz is 0): the pass done, its range (0: every band), whether `monitor` asked for
+	 * it; when the sleep began, on the chip's own timer and by the date (0: not set); how long it should be. */
+	int32_t from_khz, to_khz, pass, nap_s;
+	bool once;
+	uint8_t clock;
+	int64_t slept_us, utc;
 };
 
 /* The place, after cells 0..n-1 that it counts. */

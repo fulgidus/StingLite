@@ -11,6 +11,7 @@
 
 #include "serial_tail.h"
 #include "ui_layout.h"
+#include "ui_png.h"
 #include "ui_state.h"
 
 /* The quick actions a key can fire (ui_action), wired by the app. Any field may be NULL. */
@@ -23,9 +24,11 @@ struct ui_actions {
 	void (*diag)(void);
 	void (*reset)(void);
 	void (*setting)(enum ui_setting which);  /* its next value */
+	void (*shot)(void);
+	void (*line)(const char *command);       /* typed on the Serial page */
 };
 
-enum { UI_CELLS_MAX = 32 };
+enum { UI_CELLS_MAX = 64 }; /* 32 of this run and 32 earlier ones */
 
 /* How a verdict is coloured, worst last. */
 enum ui_level { UI_LVL_UNKNOWN, UI_LVL_GOOD, UI_LVL_WARN, UI_LVL_BAD };
@@ -38,7 +41,10 @@ struct ui_cell {
 	int signal_db, snr_db;        /* in dB x 10 (so 0.1 dB resolution) for the meter */
 	int width_mhz;               /* 0: no MIB */
 	int ports;
-	int age_s;                   /* since it was last heard, -1: before the start */
+	int32_t channel;             /* EARFCN, -1: unknown */
+	bool old, bare;              /* not heard in this run; nothing kept but where and when */
+	char when[22];               /* old: "25/12/2026 18:05 UTC", or empty */
+	int age_s;                   /* since it was last heard, for the others */
 	bool sib1;
 	unsigned tac, cell_id;
 	bool barred;
@@ -60,7 +66,7 @@ struct ui_cell {
 
 /* Init the display, the keyboard and the battery sampler. 0 on success. */
 int cardputer_ui_init(const struct ui_actions *actions);
-/* The cells the screens show: at(i, out) fills cell i (0 <= i < n) when a page draws it; n <= UI_CELLS_MAX. */
+/* The list in its order: at(i, out) fills cell i (0 <= i < n) when a page draws it; n <= UI_CELLS_MAX. */
 void cardputer_ui_set_cells(void (*at)(int i, struct ui_cell *out), int n);
 /* Extra lines on the Diag page: gain, heap, build stamp (optional; NULL clears). */
 void cardputer_ui_diag_info(const char *stamp, const char *heap, const char *gain);
@@ -68,6 +74,17 @@ void cardputer_ui_diag_info(const char *stamp, const char *heap, const char *gai
 void cardputer_ui_summary(const char *line, enum ui_level level);
 /* Draw the current state with the model given. */
 void cardputer_ui_render(const struct ui_state *s, const struct ui_model *m);
+/* The same as a PNG of about 17 KB, given to put in pieces; the panel does not change. True: put took all of it. */
+bool cardputer_ui_shot(const struct ui_state *s, const struct ui_model *m, ui_png_put put, void *arg);
+/* A message in place of the key legend, until "". */
+void cardputer_ui_note(const char *text);
+/* The screen's brightness; off: nothing needs to be drawn. */
+void cardputer_ui_light(enum ui_light light);
+int cardputer_ui_light_seen(void); /* percent, measured on the pin (16 ms) */
+/* The chip sleeps, until the time is over or G0. Back only from light sleep. */
+enum cp_woke { CP_WOKE_UNKNOWN, CP_WOKE_TIMER, CP_WOKE_BUTTON };
+enum cp_woke cardputer_ui_sleep(uint32_t seconds, bool deep);
+enum cp_woke cardputer_ui_woke(void);
 /* The next key pressed, UI_KEY_NONE when none is waiting. The G0 button is s, on any page. */
 struct ui_event cardputer_ui_event(void);
 /* One key through ui_state_key(), and the action it fires. The caller redraws. */
@@ -90,8 +107,9 @@ bool cardputer_ui_sd_add(const char *name, const char *head, const char *line);
 bool cardputer_ui_sd_save(const char *name, bool (*write)(FILE *f, void *arg), void *arg);
 FILE *cardputer_ui_sd_read(const char *name);
 void cardputer_ui_sd_remove(const char *name);
-/* The folder's files, one call each. */
-void cardputer_ui_sd_list(void (*each)(const char *name, long bytes));
+/* The files of that folder, or of the folder sub in it, one call each; not a place to open or remove one. A file of a
+ * subfolder is "sub/name"; saving makes the subfolder. */
+void cardputer_ui_sd_list(const char *sub, void (*each)(const char *name, long bytes));
 /* What the Serial page shows; it is read while the page is drawn. */
 void cardputer_ui_serial(const struct serial_tail *t);
 /* The help overlay (the `?` legend). */

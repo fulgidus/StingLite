@@ -90,6 +90,16 @@ static bool stop_or_command(void)
 }
 
 
+bool scan_wait(uint32_t ms)
+{
+	for (const int64_t end = esp_timer_get_time() + (int64_t)ms * 1000; esp_timer_get_time() < end; sdr_sleep_ms(20))
+		if (stop_or_command()) {
+			g_key = false;
+			return true;
+		}
+	return false;
+}
+
 int scan_tune(int32_t khz)
 {
 	const int32_t mhz = (khz + 500) / 1000;
@@ -860,7 +870,8 @@ static void take(struct cell *f, int32_t khz)
 		out[j] = *f;
 		out[j].known = known_cell(&scan_known, khz, f->pci);
 	}
-	if (f->nprb) known_heard(&scan_known, khz, f->pci, wall_clock(), wall_clock_sure() != 0);
+	/* A known cell heard again counts also when its MIB was not read this time. */
+	if (f->nprb || known_cell(&scan_known, khz, f->pci)) known_heard(&scan_known, khz, f->pci, wall_clock(), wall_clock_sure() != 0);
 	known_visited(&scan_known, khz, true);
 	P("scan: cell at %ld.%ld MHz PCI %d%s\n", (long)(khz / 1000), (long)(khz % 1000 / 100), f->pci,
 	  f->nprb ? "" : " (no MIB)");

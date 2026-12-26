@@ -10,10 +10,15 @@
 #include "cardputer_internal.h"
 #include "cardputer_pins.h"
 #include "ui_layout.h"
+#include "ui_logo.h"
 
 #if defined(ESP_PLATFORM)
 
 #include "driver/gpio.h"
+#include "driver/ledc.h"
+#include "esp_rom_sys.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "driver/spi_master.h"
 #include "esp_err.h"
 #include "esp_lcd_panel_io.h"
@@ -32,6 +37,8 @@
 #define COL_BG 0
 #define COL_TITLE COL(0, 48, 96)
 #define COL_SEL COL(48, 48, 72)
+#define COL_LOGO COL(57, 255, 106)
+#define COL_LOGO_LINE COL(24, 112, 48)
 
 static const uint16_t colours[] = { /* by UI_C_*, 0 unused */
 	0, COL(255, 255, 255), COL(150, 160, 176), COL(64, 224, 96), COL(255, 176, 0), COL(255, 72, 64), COL(64, 200, 255),
@@ -75,10 +82,10 @@ static const uint8_t font6x8[95][6] = {
 	{0x38,0x54,0x54,0x54,0x18,0x00}, {0x08,0x7e,0x09,0x01,0x02,0x00}, {0x08,0x14,0x54,0x54,0x3c,0x00},
 	{0x7f,0x08,0x04,0x04,0x78,0x00}, {0x00,0x44,0x7d,0x40,0x00,0x00}, {0x20,0x40,0x44,0x3d,0x00,0x00},
 	{0x00,0x7f,0x10,0x28,0x44,0x00}, {0x00,0x41,0x7f,0x40,0x00,0x00}, {0x7c,0x04,0x18,0x04,0x78,0x00},
-	{0x7c,0x08,0x04,0x04,0x78,0x00}, {0x38,0x44,0x44,0x44,0x38,0x00}, {0x7c,0x14,0x14,0x14,0x08,0x1c},
-	{0x08,0x14,0x14,0x18,0x7c,0x1c}, {0x7c,0x08,0x04,0x04,0x08,0x00}, {0x48,0x54,0x54,0x54,0x20,0x00},
+	{0x7c,0x08,0x04,0x04,0x78,0x00}, {0x38,0x44,0x44,0x44,0x38,0x00}, {0x7c,0x14,0x14,0x14,0x08,0x00},
+	{0x08,0x14,0x14,0x18,0x7c,0x00}, {0x7c,0x08,0x04,0x04,0x08,0x00}, {0x48,0x54,0x54,0x54,0x20,0x00},
 	{0x04,0x3f,0x44,0x40,0x20,0x00}, {0x3c,0x40,0x40,0x20,0x7c,0x00}, {0x1c,0x20,0x40,0x20,0x1c,0x00},
-	{0x3c,0x40,0x30,0x40,0x3c,0x00}, {0x44,0x28,0x10,0x28,0x44,0x00}, {0x0c,0x50,0x50,0x50,0x3c,0x1c},
+	{0x3c,0x40,0x30,0x40,0x3c,0x00}, {0x44,0x28,0x10,0x28,0x44,0x00}, {0x0c,0x50,0x50,0x50,0x3c,0x00},
 	{0x44,0x64,0x54,0x4c,0x44,0x00}, {0x00,0x08,0x36,0x41,0x00,0x00}, {0x00,0x00,0x7f,0x00,0x00,0x00},
 	{0x00,0x41,0x36,0x08,0x00,0x00}, {0x08,0x04,0x08,0x10,0x08,0x00},
 };
@@ -132,9 +139,74 @@ static void strip_text(const char *s, int first)
 	}
 }
 
+/* A screenshot: there is no picture in memory, so the rows are drawn once more, into a PNG. */
+static struct ui_png s_png;
+static bool s_shot;
+static int s_shot_y;	/* its next line */
+
+static const uint16_t more_colours[] = {COL_BG, COL_TITLE, COL_SEL, COL_LOGO, COL_LOGO_LINE};
+enum { N_COLOURS = sizeof(colours) / sizeof(colours[0]), N_MORE = sizeof(more_colours) / sizeof(more_colours[0]) };
+_Static_assert(N_COLOURS + N_MORE <= UI_PNG_COLOURS, "a colour more than the screenshot's PNG can have");
+
+static uint16_t shot_colour(int i) { return i < N_COLOURS ? colours[i] : more_colours[i - N_COLOURS]; }
+
+/* The lines up to y are black: the margins between and around the rows. */
+static void shot_blank(int y)
+{
+	static const uint8_t black[CP_LCD_W];
+
+	for (; s_shot_y < y; s_shot_y++) ui_png_row(&s_png, black);
+}
+
+static void shot_strip(int y, int h)
+{
+	shot_blank(y);
+	for (int r = 0; r < h; r++, s_shot_y++) {
+		uint8_t *px = (uint8_t *)&s_strip[r * CP_LCD_W]; /* over the pixels, which nobody needs any more: little stack is left */
+
+		for (int x = 0; x < CP_LCD_W; x++) {
+			const uint16_t c = s_strip[r * CP_LCD_W + x];
+			int i = 0;
+
+			while (i < N_COLOURS + N_MORE - 1 && shot_colour(i) != c) i++;
+			px[x] = (uint8_t)i;
+		}
+		ui_png_row(&s_png, px);
+	}
+}
+
+void cp_shot_begin(ui_png_put put, void *arg)
+{
+	uint8_t rgb[N_COLOURS + N_MORE][3];
+
+	for (int i = 0; i < N_COLOURS + N_MORE; i++) {
+		const uint16_t c = (uint16_t)(shot_colour(i) << 8 | shot_colour(i) >> 8);
+
+		rgb[i][0] = (uint8_t)((c >> 11) * 255 / 31);
+		rgb[i][1] = (uint8_t)((c >> 5 & 63) * 255 / 63);
+		rgb[i][2] = (uint8_t)((c & 31) * 255 / 31);
+	}
+	ui_png_begin(&s_png, put, arg, CP_LCD_W, CP_LCD_H, rgb, N_COLOURS + N_MORE);
+	memset(s_shown, 0, sizeof(s_shown));
+	s_shot_y = 0;
+	s_shot = true;
+}
+
+bool cp_shot_end(void)
+{
+	shot_blank(CP_LCD_H);
+	s_shot = false;
+	memset(s_shown, 0, sizeof(s_shown)); /* the panel may show something older */
+	return ui_png_end(&s_png);
+}
+
 /* The strip to the panel at line y. draw_bitmap only queues it: wait until it is out, the next row reuses the buffer. */
 static void strip_send(int y, int h)
 {
+	if (s_shot) {
+		shot_strip(y, h);
+		return;
+	}
 	esp_lcd_panel_draw_bitmap(s_panel, 0, y, CP_LCD_W, y + h, s_strip);
 	esp_lcd_panel_io_tx_param(s_io, -1, NULL, 0);
 }
@@ -197,11 +269,54 @@ int cp_display_init(void)
 	for (int y = 0; y < CP_LCD_H; y += CP_STRIP_ROWS)
 		strip_send(y, CP_LCD_H - y < CP_STRIP_ROWS ? CP_LCD_H - y : CP_STRIP_ROWS);
 	esp_lcd_panel_disp_on_off(s_panel, true);
-	/* Backlight (also the RGB LED power enable): leave it high. */
-	gpio_config_t bl = {.pin_bit_mask = 1ULL << CP_LCD_BL, .mode = GPIO_MODE_OUTPUT};
-	if (gpio_config(&bl) == ESP_OK) gpio_set_level(CP_LCD_BL, 1);
 	s_ready = true;
+	cp_display_light(100);
 	return 0;
+}
+
+/* The backlight (also the RGB LED's power enable), as M5GFX drives it on this board: always by pulses, 256 Hz, 9 bits,
+ * channel 7, and an offset of 16 of 255, since the lowest duties give no light. 0 is off, 100 a constant level. */
+void cp_display_light(int percent)
+{
+	enum { bits = 9, offset = 16 };
+	static bool started;
+	const uint32_t of_255 = (uint32_t)percent * 255 / 100;
+	const uint32_t duty = percent <= 0 ? 0 : (of_255 * (257 - offset) + offset * 255 + (1U << (15 - bits))) >> (16 - bits);
+
+	if (!s_ready) return;
+	if (!started) {
+		const gpio_config_t bl = {.pin_bit_mask = 1ULL << CP_LCD_BL, .mode = GPIO_MODE_INPUT_OUTPUT}; /* input: cp_display_light_seen() */
+		const ledc_channel_config_t c = {.gpio_num = CP_LCD_BL, .speed_mode = LEDC_LOW_SPEED_MODE, .channel = LEDC_CHANNEL_7,
+						 .timer_sel = LEDC_TIMER_3, .duty = 0};
+		const ledc_timer_config_t t = {.speed_mode = LEDC_LOW_SPEED_MODE, .duty_resolution = (ledc_timer_bit_t)bits,
+					       .timer_num = LEDC_TIMER_3, .freq_hz = 256, .clk_cfg = LEDC_USE_XTAL_CLK};
+
+		gpio_set_level(CP_LCD_BL, percent > 0); /* stays so if the pulses cannot be had */
+		if (gpio_config(&bl) != ESP_OK || ledc_timer_config(&t) != ESP_OK || ledc_channel_config(&c) != ESP_OK) return;
+		started = true;
+	}
+	(void)ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_7, duty);
+	(void)ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_7);
+}
+
+/* How much of the time the backlight's pin is high, in percent: measured on the pin over four pulses. */
+int cp_display_light_seen(void)
+{
+	enum { reads = 800 };
+	int high = 0;
+
+	for (int i = 0; i < reads; i++) {
+		high += gpio_get_level(CP_LCD_BL);
+		esp_rom_delay_us(20);
+	}
+	return (high * 100 + reads / 2) / reads;
+}
+
+void cp_display_sleep(bool on)
+{
+	if (!s_ready) return;
+	if (on) cp_display_light(0);
+	esp_lcd_panel_disp_sleep(s_panel, on); /* it keeps its picture */
 }
 
 void cp_row_text(int row, const char *text, bool sel)
@@ -213,6 +328,29 @@ void cp_row_text(int row, const char *text, bool sel)
 		if (sel) strip_fill(1, 0, CP_LCD_W - 2, CP_ROW_PITCH, COL_SEL);
 		strip_text(text, row == UI_ROWS - 1 ? C_LABEL : C_TEXT);
 		strip_send(CP_ROW_TOP + row * CP_ROW_PITCH + s_y0, CP_STRIP_ROWS);
+	}
+}
+
+/* The logo over three rows from this one: one of its lines is as high as a strip. In the web page's green. */
+void cp_logo(int row)
+{
+	const int x0 = (CP_LCD_W - UI_LOGO_W) / 2;
+
+	_Static_assert(UI_LOGO_CH == CP_STRIP_ROWS && UI_LOGO_H == 3 * CP_ROW_PITCH, "the logo's lines are the strips");
+	for (int l = 0; l < UI_LOGO_ROWS; l++) {
+		const int r = row + l / 2;
+
+		if (l % 2 == 0 && !row_changed(r, hash(2166136261U + (uint32_t)l, ui_logo, sizeof(ui_logo)))) {
+			l++;
+			continue;
+		}
+		strip_clear();
+		for (int y = 0; y < CP_STRIP_ROWS; y++)
+			for (int x = 0; x < UI_LOGO_W; x++) {
+				const enum ui_logo_px px = ui_logo_at(x, l * UI_LOGO_CH + y);
+				if (px != UI_LOGO_NONE) s_strip[y * CP_LCD_W + x0 + x] = px == UI_LOGO_FACE ? COL_LOGO : COL_LOGO_LINE;
+			}
+		strip_send(CP_ROW_TOP + r * CP_ROW_PITCH + l % 2 * CP_STRIP_ROWS, CP_STRIP_ROWS);
 	}
 }
 

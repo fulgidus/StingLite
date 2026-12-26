@@ -62,7 +62,7 @@ static bool ours(const struct kept *k, int max)
 	struct kept now;
 	stamp(&now);
 	return !memcmp(k->build, now.build, sizeof(k->build)) && k->cell_bytes == now.cell_bytes && k->place.n >= 0 && k->place.n <= max &&
-	       k->place.next_khz > 0;
+	       (k->place.next_khz > 0 || k->place.pass > 0);
 }
 
 bool scan_saved_write(FILE *f, const struct cell *cells, const struct scan_place *p)

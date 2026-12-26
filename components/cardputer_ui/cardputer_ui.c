@@ -20,6 +20,7 @@ static const struct serial_tail *s_serial;
 static bool s_ready;
 static char s_stamp[40], s_heap[48], s_gain[24], s_summary[UI_COLS + 1];
 static enum ui_level s_summary_level;
+static char s_note[UI_COLS + 1];
 
 enum { LINE = UI_COLS + 25 };	/* a row with the colour changes in it */
 
@@ -31,6 +32,22 @@ static void fmt_line(char out[LINE], const char *fmt, ...)
 	va_start(ap, fmt);
 	(void)vsnprintf(out, LINE, fmt, ap);
 	va_end(ap);
+}
+
+/* A row of the Serial page: what came in is blue, what this board says white. */
+static void serial_line(char out[LINE], const char *row)
+{
+	size_t at = 0;
+	int in = 0;
+
+	for (; *row && at + 2 < LINE; row++) {
+		if ((*row & SERIAL_IN) != in) {
+			in = *row & SERIAL_IN;
+			out[at++] = in ? UI_C_LIVE[0] : UI_C_TEXT[0];
+		}
+		out[at++] = (char)(*row & 0x7f);
+	}
+	out[at] = '\0';
 }
 
 static const char *level_colour(enum ui_level l)
@@ -63,7 +80,7 @@ static void draw_screen(const struct ui_state *s, const struct ui_model *m, cons
 	ui_top_row(s->help ? "Keys" : ui_state_title(s), m->batt_pct, m->host || m->charging, row);
 	cp_row_top(0, row, batt, m->run, m->paused, m->usb, m->clock, m->tick);
 	for (int i = 0; i < UI_CONTENT_ROWS; i++) cp_row_text(1 + i, i < n ? lines[i] : "", i == sel);
-	ui_hint_row(ui_state_hint(s, m), row);
+	ui_hint_row(s_note[0] ? s_note : ui_state_hint(s, m), row);
 	cp_row_text(UI_ROWS - 1, row, false);
 }
 
@@ -71,18 +88,18 @@ static void draw_screen(const struct ui_state *s, const struct ui_model *m, cons
 static const char *age(char out[8], int s)
 {
 	out[0] = '\0';
-	if (s < 0) (void)snprintf(out, 8, " old");
-	else if (s >= 5940) (void)snprintf(out, 8, "%3dh", s / 3600 > 99 ? 99 : s / 3600);
-	else if (s >= 120) (void)snprintf(out, 8, "%3dm", s / 60);
+	if (s < 120) return out;
+	if (s >= 5940) (void)snprintf(out, 8, "%3dh", s / 3600 > 99 ? 99 : s / 3600);
+	else (void)snprintf(out, 8, "%3dm", s / 60);
 	return out;
 }
 
 /* The selected cell into *c; false when there is none. */
 static bool sel_cell(const struct ui_model *m, const struct ui_state *s, struct ui_cell *c)
 {
-	const int i = s->sel < m->ncells ? s->sel : 0;
+	const int i = s->sel < m->nlist ? s->sel : 0;
 
-	if (m->ncells <= 0 || !s_cell_at || i >= s_ncells) return false;
+	if (m->nlist <= 0 || !s_cell_at || i >= s_ncells) return false;
 	s_cell_at(i, c);
 	return true;
 }
@@ -93,11 +110,11 @@ void cardputer_ui_show_help(const struct ui_model *m)
 		UI_C_LIVE "G0 or s" UI_C_TEXT "  start / stop the scan",
 		UI_C_LIVE "n" UI_C_TEXT "  new scan from the start",
 		UI_C_LIVE "< >" UI_C_TEXT "  change page, also during a scan",
-		UI_C_LIVE "^ v" UI_C_TEXT "  move in the cell list",
+		UI_C_LIVE "^ v" UI_C_TEXT "  next cell   " UI_C_LIVE "o" UI_C_TEXT "  order of the list",
 		UI_C_LIVE "enter" UI_C_TEXT "  open the cell / follow it",
 		UI_C_LIVE "l" UI_C_TEXT "  follow the strongest cell",
 		UI_C_LIVE "esc (`)" UI_C_TEXT "  back to Overview",
-		UI_C_LIVE "d" UI_C_TEXT " diag  " UI_C_LIVE "r" UI_C_TEXT " restart  " UI_C_LIVE "?" UI_C_TEXT " these keys",
+		UI_C_LIVE "d" UI_C_TEXT " diag  " UI_C_LIVE "r" UI_C_TEXT " restart  " UI_C_LIVE "c" UI_C_TEXT " screenshot",
 		UI_C_GOOD "clean " UI_C_WARN "hint " UI_C_BAD "suspicious " UI_C_LABEL "not read",
 	};
 	struct ui_state hs = {.page = UI_PAGE_OVERVIEW, .sel = 0, .help = true};
@@ -120,9 +137,16 @@ void cardputer_ui_render(const struct ui_state *s, const struct ui_model *m)
 		return;
 	}
 	switch (s->page) {
-	case UI_PAGE_OVERVIEW:
+	case UI_PAGE_OVERVIEW: {
+		char earlier[28] = "";
+
+		if (m->nlist > m->ncells) (void)snprintf(earlier, sizeof(earlier), "  and %d earlier", m->nlist - m->ncells);
 		if (m->run == UI_RUN_LOCK) {
 			fmt_line(lines[n++], UI_C_LIVE "following a cell: see Meter");
+		} else if (m->pausing) {
+			char t[12];
+			ui_time_text(t, m->pause_s);
+			fmt_line(lines[n++], UI_C_WARN "pause" UI_C_TEXT " %s, %s sleep" UI_C_LABEL "  G0 ends it", t, m->deep ? "deep" : "light");
 		} else if (m->run == UI_RUN_SCAN) {
 			char pass[20] = "";
 			if (m->pass) (void)snprintf(pass, sizeof(pass), "  pass %d", m->pass);
@@ -139,7 +163,7 @@ void cardputer_ui_render(const struct ui_state *s, const struct ui_model *m)
 				 bar(b, m->permille / 10, 33), m->permille / 10);
 		else
 			lines[n++][0] = '\0';
-		fmt_line(lines[n++], UI_C_LABEL "cells    " UI_C_TEXT "%d", m->ncells);
+		fmt_line(lines[n++], UI_C_LABEL "cells    " UI_C_TEXT "%d" UI_C_LABEL "%s", m->ncells, earlier);
 		if (s_summary[0]) fmt_line(lines[n++], UI_C_LABEL "verdict  %s%s", level_colour(s_summary_level), s_summary);
 		if (m->ncells > 0 && m->run != UI_RUN_SCAN) {
 			fmt_line(lines[n++], UI_C_LABEL "best     " UI_C_TEXT "%.1f dB  %ssnr %.1f dB", m->signal_db / 10.0,
@@ -151,21 +175,32 @@ void cardputer_ui_render(const struct ui_state *s, const struct ui_model *m)
 		if (m->crystal_stored) fmt_line(lines[n++], UI_C_LABEL "crystal  " UI_C_TEXT "corrected %+.1f ppm", m->crystal_ppb / 1000.0);
 		else fmt_line(lines[n++], UI_C_LABEL "crystal  not measured yet, slower scan");
 		break;
+	}
 	case UI_PAGE_CELLS: {
 		const int first = (s->sel / UI_CONTENT_ROWS) * UI_CONTENT_ROWS;
 
-		for (int i = 0; i < UI_CONTENT_ROWS && first + i < s_ncells && first + i < m->ncells; i++) {
+		for (int i = 0; i < UI_CONTENT_ROWS && first + i < s_ncells && first + i < m->nlist; i++) {
 			const struct ui_cell *c = &cell;
 
 			s_cell_at(first + i, &cell);
+			char where[12];
+
+			if (s->sort < UI_SORT_CH_UP) (void)snprintf(where, sizeof(where), "%4ld.%ld", (long)(c->khz / 1000), (long)(c->khz % 1000 / 100));
+			else if (c->channel < 0) (void)snprintf(where, sizeof(where), "ch   ?");
+			else (void)snprintf(where, sizeof(where), "%6ld", (long)c->channel);
 			(void)age(ago, c->age_s);
-			fmt_line(lines[n], "%4ld.%ld " UI_C_LABEL "b%-2d pci" UI_C_TEXT "%3d %s%s" UI_C_TEXT " %s%s",
-				 (long)(c->khz / 1000), (long)(c->khz % 1000 / 100), c->band, c->pci, ago[0] ? UI_C_LABEL : snr_colour(c->snr_db),
+			char day[sizeof(c->when)] = "no date";
+
+			if (c->when[0]) (void)snprintf(day, sizeof(day), "%.5s%.11s", c->when, c->when + 10); /* without the year */
+			if (c->old) /* all in grey, with the day and time in place of what it was like */
+				fmt_line(lines[n], UI_C_LABEL "%s b%-2d pci%3d %s", where, c->band, c->pci, day);
+			else fmt_line(lines[n], "%s " UI_C_LABEL "b%-2d pci" UI_C_TEXT "%3d %s%s" UI_C_TEXT " %s%s",
+				 where, c->band, c->pci, ago[0] ? UI_C_LABEL : snr_colour(c->snr_db),
 				 ago[0] ? ago : bar(b, snr_percent(c->snr_db), 4), level_colour(c->level), c->verdict); /* an old level says little */
 			if (first + i == s->sel) sel = n;
 			n++;
 		}
-		if (m->ncells == 0) fmt_line(lines[n++], UI_C_LABEL "%s", m->run == UI_RUN_SCAN ? "no cells so far" : "no cells: G0 starts a scan");
+		if (m->nlist == 0) fmt_line(lines[n++], UI_C_LABEL "%s", m->run == UI_RUN_SCAN ? "no cells so far" : "no cells: G0 starts a scan");
 		break;
 	}
 	case UI_PAGE_DETAILS: {
@@ -175,8 +210,15 @@ void cardputer_ui_render(const struct ui_state *s, const struct ui_model *m)
 			fmt_line(lines[n++], UI_C_LABEL "no cell selected");
 			break;
 		}
-		fmt_line(lines[n++], "%ld.%ld MHz  " UI_C_LABEL "band " UI_C_TEXT "%d  " UI_C_LABEL "pci " UI_C_TEXT "%d",
-			 (long)(c->khz / 1000), (long)(c->khz % 1000 / 100), c->band, c->pci);
+		fmt_line(lines[n++], "%s%ld.%ld MHz  " UI_C_LABEL "band %d  pci %s%d" UI_C_LABEL "  %d/%d", c->old ? UI_C_LABEL : UI_C_TEXT,
+			 (long)(c->khz / 1000), (long)(c->khz % 1000 / 100), c->band, c->old ? UI_C_LABEL : UI_C_TEXT, c->pci,
+			 s->sel < m->nlist ? s->sel + 1 : 1, m->nlist);
+		if (c->channel >= 0) fmt_line(lines[n++], UI_C_LABEL "channel " UI_C_TEXT "%ld", (long)c->channel);
+		if (c->bare) {
+			fmt_line(lines[n++], UI_C_LABEL "last heard %s", c->when[0] ? c->when : "at an unknown time");
+			fmt_line(lines[n++], UI_C_LABEL "no more of it is on the SD card");
+			break;
+		}
 		if (c->width_mhz)
 			fmt_line(lines[n++], UI_C_LABEL "width " UI_C_TEXT "%d MHz  " UI_C_LABEL "ports " UI_C_TEXT "%d",
 				 c->width_mhz, c->ports);
@@ -192,7 +234,7 @@ void cardputer_ui_render(const struct ui_state *s, const struct ui_model *m)
 			fmt_line(lines[n++], UI_C_LABEL "%s", c->reason[0] ? c->reason : "SIB1 not read");
 		}
 		fmt_line(lines[n++], UI_C_LABEL "verdict %s%s", level_colour(c->level), c->verdict);
-		if (c->age_s < 0) fmt_line(lines[n++], UI_C_LABEL "heard   before the restart");
+		if (c->old) fmt_line(lines[n++], UI_C_LABEL "heard   %s", c->when[0] ? c->when : "in an earlier scan, no date");
 		else if (c->age_s < 120) fmt_line(lines[n++], UI_C_LABEL "heard   " UI_C_TEXT "%d s ago", c->age_s);
 		else fmt_line(lines[n++], UI_C_LABEL "heard   " UI_C_TEXT "%d min ago", c->age_s / 60);
 		break;
@@ -233,10 +275,11 @@ void cardputer_ui_render(const struct ui_state *s, const struct ui_model *m)
 		/* the strongest cells so far, also while the scan finds them */
 		int top[UI_CONTENT_ROWS], db[UI_CONTENT_ROWS], k = 0;
 
-		for (int i = 0; i < s_ncells && i < m->ncells; i++) {
+		for (int i = 0; i < s_ncells && i < m->nlist; i++) {
 			int at = k < UI_CONTENT_ROWS ? k : UI_CONTENT_ROWS;
 
 			s_cell_at(i, &cell);
+			if (cell.old) continue;
 			while (at > 0 && cell.signal_db > db[at - 1]) at--;
 			if (at == UI_CONTENT_ROWS) continue;
 			if (k < UI_CONTENT_ROWS) k++;
@@ -271,6 +314,8 @@ void cardputer_ui_render(const struct ui_state *s, const struct ui_model *m)
 		enum { shown = UI_CONTENT_ROWS - 2 }; /* the rest scrolls; two rows below for the help and the card */
 		const int first = s->set < shown / 2 ? 0 : s->set > UI_SET_COUNT - 1 - shown / 2 ? UI_SET_COUNT - shown : s->set - shown / 2;
 
+		char t[12];
+
 		sel = s->set - first;
 		for (int i = first; i < first + shown; i++) switch ((enum ui_setting)i) {
 		case UI_SET_SOUND: fmt_line(lines[n++], "sound        %s", m->sound ? sound[m->sound_state] : UI_C_LABEL "off"); break;
@@ -278,6 +323,22 @@ void cardputer_ui_render(const struct ui_state *s, const struct ui_model *m)
 			fmt_line(lines[n++], "audio test   %s", !m->sound_tested ? UI_C_LABEL "enter plays them all"
 				 : m->sound_state == UI_SOUND_OK ? UI_C_GOOD "played" : sound[m->sound_state] + strlen(UI_C_BAD "on, "));
 			break;
+		case UI_SET_DIM:
+			ui_time_text(t, m->dim_s);
+			if (m->dim_s) fmt_line(lines[n++], "screen dims  after %s", t);
+			else fmt_line(lines[n++], "screen dims  " UI_C_LABEL "never");
+			break;
+		case UI_SET_DARK:
+			ui_time_text(t, m->dark_s);
+			if (m->dark_s) fmt_line(lines[n++], "screen off   after %s", t);
+			else fmt_line(lines[n++], "screen off   " UI_C_LABEL "never");
+			break;
+		case UI_SET_PAUSE:
+			ui_time_text(t, m->pause_s);
+			if (m->pause_s) fmt_line(lines[n++], "  pause      %s after each scan", t);
+			else fmt_line(lines[n++], "  pause      " UI_C_LABEL "none");
+			break;
+		case UI_SET_SLEEP: fmt_line(lines[n++], "  sleep      %s", m->deep ? "deep" : "light"); break;
 		case UI_SET_LOG: fmt_line(lines[n++], "log on SD    %s", log[m->log]); break;
 		case UI_SET_SERIAL: fmt_line(lines[n++], "serial on SD %s", m->serial ? UI_C_WARN "on" : UI_C_LABEL "off"); break;
 		case UI_SET_FOLDER:
@@ -299,6 +360,9 @@ void cardputer_ui_render(const struct ui_state *s, const struct ui_model *m)
 		if (s->edit) fmt_line(lines[n++], UI_C_LABEL "letters, digits and -");
 		else if (s->set == UI_SET_SERIAL) fmt_line(lines[n++], UI_C_WARN "shows where you are, even with anon");
 		else if (s->set == UI_SET_MONITOR) fmt_line(lines[n++], UI_C_LABEL "G0 starts it; sounds only for news");
+		else if (s->set == UI_SET_DIM || s->set == UI_SET_DARK) fmt_line(lines[n++], UI_C_LABEL "without a key; the next one wakes it");
+		else if (s->set == UI_SET_PAUSE) fmt_line(lines[n++], UI_C_LABEL "asleep: no USB; G0 ends the monitor");
+		else if (s->set == UI_SET_SLEEP) fmt_line(lines[n++], UI_C_LABEL "%s", m->deep ? "uses least, starts again after it" : "uses more, goes on where it was");
 		else if (s->set == UI_SET_DAYS) fmt_line(lines[n++], UI_C_LABEL "%d known; by date if the clock is set", m->known);
 		else if (s->set == UI_SET_SCANS) fmt_line(lines[n++], UI_C_LABEL "%d known; for those without a date", m->known);
 		else fmt_line(lines[n++], UI_C_LABEL "log: %s", log_what[m->log]);
@@ -322,7 +386,7 @@ void cardputer_ui_render(const struct ui_state *s, const struct ui_model *m)
 			char when[20];
 
 			(void)gmtime_r(&t, &d);
-			(void)strftime(when, sizeof(when), "%Y-%m-%d %H:%M", &d);
+			(void)strftime(when, sizeof(when), "%d/%m/%Y %H:%M", &d);
 			fmt_line(lines[n++], UI_C_LABEL "time     %s%s UTC" UI_C_LABEL " %s", m->clock == UI_CLOCK_USB ? UI_C_LIVE : UI_C_GOOD, when,
 				 m->clock == UI_CLOCK_USB ? "usb" : "cell");
 		} else {
@@ -334,8 +398,15 @@ void cardputer_ui_render(const struct ui_state *s, const struct ui_model *m)
 	case UI_PAGE_SERIAL: {
 		char rows[UI_CONTENT_ROWS][UI_COLS + 1];
 
-		if (s_serial) n = serial_rows(s_serial, rows[0], UI_CONTENT_ROWS, UI_COLS);
-		for (int i = 0; i < n; i++) fmt_line(lines[i], "%s", rows[i]);
+		if (s_serial) n = serial_rows(s_serial, rows[0], UI_CONTENT_ROWS - s->edit, UI_COLS);
+		for (int i = 0; i < n; i++) serial_line(lines[i], rows[i]);
+		if (s->edit) { /* the end of a long command */
+			const int len = (int)strlen(s->text), cut = len > UI_COLS - 3 ? len - (UI_COLS - 3) : 0;
+
+			n = UI_CONTENT_ROWS;
+			fmt_line(lines[n - 1], UI_C_LIVE "> " UI_C_TEXT "%s" UI_C_LIVE "_", s->text + cut);
+			sel = n - 1;
+		}
 		break;
 	}
 	default: break;
@@ -343,6 +414,16 @@ void cardputer_ui_render(const struct ui_state *s, const struct ui_model *m)
 	for (int i = 0; i < n && i < UI_CONTENT_ROWS; i++) lp[i] = lines[i];
 	draw_screen(s, m, lp, n, sel);
 }
+
+bool cardputer_ui_shot(const struct ui_state *s, const struct ui_model *m, ui_png_put put, void *arg)
+{
+	if (!s_ready || !s || !m) return false;
+	cp_shot_begin(put, arg);
+	cardputer_ui_render(s, m);
+	return cp_shot_end();
+}
+
+void cardputer_ui_note(const char *text) { (void)snprintf(s_note, sizeof(s_note), "%s", text); }
 
 struct ui_event cardputer_ui_event(void)
 {
@@ -361,6 +442,11 @@ void cardputer_ui_key(struct ui_state *s, struct ui_event e, const struct ui_mod
 	case UI_ACT_XTAL: if (s_actions.xtal) s_actions.xtal(); break;
 	case UI_ACT_DIAG: if (s_actions.diag) s_actions.diag(); break;
 	case UI_ACT_RESET: if (s_actions.reset) s_actions.reset(); break;
+	case UI_ACT_SHOT: if (s_actions.shot) s_actions.shot(); break;
+	case UI_ACT_LINE:
+		if (s_actions.line) s_actions.line(s->text);
+		s->text[0] = '\0';
+		break;
 	case UI_ACT_SETTING: if (s_actions.setting) s_actions.setting((enum ui_setting)s->set); break;
 	default: break;
 	}
@@ -400,9 +486,10 @@ void cardputer_ui_splash(void)
 	char row[LINE];
 
 	if (!s_ready) return;
+	cp_logo(1);
 	for (int i = 0; i < UI_ROWS; i++) {
+		if (i >= 1 && i <= 3) continue; /* the logo */
 		row[0] = '\0';
-		if (i == 3) fmt_line(row, "%15s" UI_C_LIVE "StingLite", "");
 		if (i == 5) fmt_line(row, "%7spassive LTE cell scanner", "");
 		if (i == 6) fmt_line(row, UI_C_LABEL "%6sreceives only, never sends", "");
 		if (i == 9) fmt_line(row, UI_C_LABEL "%*s%s", (UI_COLS - (int)strlen(s_stamp)) / 2, "", s_stamp);
@@ -437,6 +524,10 @@ enum ui_sound cardputer_ui_sound_cell(enum ui_level level)
 	return s_ready ? cp_sound(level == UI_LVL_BAD ? CP_SOUND_ALARM : level == UI_LVL_WARN ? CP_SOUND_HINT : CP_SOUND_NEW) : UI_SOUND_ERROR;
 }
 
+void cardputer_ui_light(enum ui_light light) { cp_display_light(light == UI_LIGHT_OFF ? 0 : light == UI_LIGHT_DIM ? 20 : 100); }
+int cardputer_ui_light_seen(void) { return s_ready ? cp_display_light_seen() : 0; }
+enum cp_woke cardputer_ui_sleep(uint32_t seconds, bool deep) { return s_ready ? cp_sleep(seconds, deep) : CP_WOKE_UNKNOWN; }
+enum cp_woke cardputer_ui_woke(void) { return cp_woke(); }
 enum ui_sd cardputer_ui_sd_open(void) { return cp_sd_open(); }
 void cardputer_ui_sd_folder(const char *name) { cp_sd_folder(name); }
 void cardputer_ui_serial(const struct serial_tail *t) { s_serial = t; }
@@ -445,4 +536,4 @@ bool cardputer_ui_sd_add(const char *name, const char *head, const char *line) {
 bool cardputer_ui_sd_save(const char *name, bool (*write)(FILE *f, void *arg), void *arg) { return cp_sd_save(name, write, arg); }
 FILE *cardputer_ui_sd_read(const char *name) { return cp_sd_read(name); }
 void cardputer_ui_sd_remove(const char *name) { cp_sd_remove(name); }
-void cardputer_ui_sd_list(void (*each)(const char *name, long bytes)) { cp_sd_list(each); }
+void cardputer_ui_sd_list(const char *sub, void (*each)(const char *name, long bytes)) { cp_sd_list(sub, each); }
