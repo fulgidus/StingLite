@@ -487,7 +487,9 @@ NoModem has no token or coin. Any crypto using its name isn't mine.
   read on the chip. The 20 MHz console looks for its frequency too.
   The random access follows the cell's settings (preamble made on the chip; PRACH configurations 0-15).
 - **Boards:** tested on our ESP32-S3-WROOM-1U board. Any ESP32-S3 with 4 MB flash or more should work (same chip
-  and radio); modules with octal flash may need another flash mode in `menuconfig`.
+  and radio); modules with octal flash may need another flash mode in `menuconfig`. **M5Stack Cardputer ADV**
+  (240x135 screen, TCA8418 keyboard, battery icon: build with `scripts/make_cardputer_bin.sh`; untested on
+  hardware until a run is reported).
 - **Crystal correction per board:** run the scanner once (it stores the value), or set `LTE_BOARD_XTAL_PPB`.
 - **The scanner** received cells in bands 1, 3 and 7 so far. The radio also tunes to 1840-1880, 1930-2020,
   2110-2200, 2350-2360 and 2620-2690 MHz (all or part of bands 2, 4, 23, 25, 30, 66, 70): untested. It names TDD

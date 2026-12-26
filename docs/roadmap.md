@@ -53,6 +53,12 @@ Marks: `[x]` done, `[ ]` to do, `[~]` needs a lab bench.
 
 Passive, nothing beyond what the scanner already hears.
 
+- [~] **Cardputer ADV screen + launcher**: `components/cardputer_ui` (ST7789 240x135 strip display, TCA8418
+      keyboard, battery ADC on GPIO10) and the `apps/cell_scan/main/board.c` hooks: the six screens (Overview,
+      Cells, Details, Capture, Meter, Diag) with key navigation, the battery icon with a charging bolt, the
+      quick-action letters and `?` legend; `scripts/make_cardputer_bin.sh` builds the `.bin` for the M5
+      Launcher (`CARDPUTER=1`). Host-tested layout/state (`tests/ui_layout_test.c`, `tests/ui_state_test.c`);
+      the display orientation, the keymap and the battery divider are untested on a board.
 - [ ] **TAC anomaly**: a TAC that belongs to another area (needs a known TAC list/expected area; no
       offline data today — flag only when a cell's TAC is 0 or the all-ones special value).
 
