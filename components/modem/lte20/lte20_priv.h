@@ -40,6 +40,8 @@ extern int l20_nprb;
 int lte20_refine(const struct esp_sdr_rx_span *span, int nominal, int radius, bool *locked,
 		 float *cfo_hz);
 /* The same by the cyclic prefixes of symbols 0 and 1, for a capture of two symbols (LTE20_CTRL2_SAMPLES). */
+/* The same for the first capture of a cell: over the whole subframe when the capture holds it, without the DC. */
+int lte20_refine_wide(const struct esp_sdr_rx_span *span, int nominal, int radius, bool *locked, float *cfo_hz);
 int lte20_refine_short(const struct esp_sdr_rx_span *span, int nominal, int radius, bool *locked,
 		       float *cfo_hz);
 

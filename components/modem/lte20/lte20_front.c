@@ -374,28 +374,38 @@ enum { refine_syms = 2 };
 static const int refine_cp12[refine_syms] = {2875, 5729}, refine_cp04[refine_syms] = {10, 11438};
 /* Symbols 0 (CP 208) and 1: all a two-symbol capture holds. */
 static const int refine_cp01[refine_syms] = {10, 2875};
+/* The first search of a cell, over all but the last symbol of a subframe: a weak cell stands out only in their sum. */
+enum { refine_all = 13 };
+static const int refine_cp_all[refine_all] = {10, 2875, 5729, 8583, 11438, 14292, 17146, 20010, 22875, 25729, 28583, 31438, 34292};
 
 static int refine(const struct esp_sdr_rx_span *span, int nominal, int radius, bool *locked, float *cfo_hz,
-		  const int *cp_at);
+		  const int *cp_at, int syms);
+
+int lte20_refine_wide(const struct esp_sdr_rx_span *span, int nominal, int radius, bool *locked, float *cfo_hz)
+{
+	if ((uint32_t)(nominal + radius + 1 + refine_cp_all[refine_all - 1] + 187 + 2667) > span->count)
+		return lte20_refine(span, nominal, radius, locked, cfo_hz);
+	return refine(span, nominal, radius, locked, cfo_hz, refine_cp_all, refine_all);
+}
 
 int lte20_refine(const struct esp_sdr_rx_span *span, int nominal, int radius, bool *locked,
 		 float *cfo_hz)
 {
 	const bool long_capture = (uint32_t)(nominal + radius + refine_cp04[1] + 187 + 2667) <= span->count;
 
-	return refine(span, nominal, radius, locked, cfo_hz, long_capture ? refine_cp04 : refine_cp12);
+	return refine(span, nominal, radius, locked, cfo_hz, long_capture ? refine_cp04 : refine_cp12, refine_syms);
 }
 
 int lte20_refine_short(const struct esp_sdr_rx_span *span, int nominal, int radius, bool *locked,
 		       float *cfo_hz)
 {
-	return refine(span, nominal, radius, locked, cfo_hz, refine_cp01);
+	return refine(span, nominal, radius, locked, cfo_hz, refine_cp01, refine_syms);
 }
 
 static int refine(const struct esp_sdr_rx_span *span, int nominal, int radius, bool *locked, float *cfo_hz,
-		  const int *cp_at)
+		  const int *cp_at, int syms)
 {
-	enum { cp = 187, lag = 2667, syms = refine_syms };
+	enum { cp = 187, lag = 2667 };
 	const int lo = nominal - radius, n = 2 * radius + 1;
 	struct cp_sum sum = {0, 0};
 	int64_t best = -1;
@@ -404,9 +414,23 @@ static int refine(const struct esp_sdr_rx_span *span, int nominal, int radius, b
 
 	if (locked != NULL) *locked = false;
 	if (lo < 0 || (uint32_t)(lo + n + cp_at[syms - 1] + cp + lag) > span->count) return nominal;
+	/* A constant (the receiver's DC) correlates with itself everywhere: on a weak cell the wide search would take it. */
+	float dc = 0; /* its power */
+	if (syms == refine_all) {
+		int32_t re = 0, im = 0, k = 0;
+
+		for (uint32_t at = 0; at < span->count; at += 7, k++) {
+			const uint32_t w = span_word(span, at);
+
+			re += esp_sdr_rx_i(w);
+			im += esp_sdr_rx_q(w);
+		}
+		dc = ((float)re * (float)re + (float)im * (float)im) / ((float)k * (float)k);
+	}
 	for (int s = 0; s < syms; s++) {
 		for (int j = 0; j < cp; j++) cp_add(&sum, span, (uint32_t)(lo + cp_at[s] + j), 1);
 	}
+	sum.re -= (int32_t)(dc * (float)(syms * cp));
 	for (int d = 0; d < n; d++) {
 		const int64_t mag = (int64_t)sum.re * sum.re + (int64_t)sum.im * sum.im;
 
@@ -434,13 +458,14 @@ static int refine(const struct esp_sdr_rx_span *span, int nominal, int radius, b
 			eb += esp_sdr_rx_i(b) * esp_sdr_rx_i(b) + esp_sdr_rx_q(b) * esp_sdr_rx_q(b);
 		}
 	}
-	const float norm = 2.0f * sqrtf((float)ea * (float)eb);
+	const float still = dc * (float)(syms * (cp + 1) / 2);
+	const float norm = 2.0f * sqrtf(MAX((float)ea - still, 0.0f) * MAX((float)eb - still, 0.0f));
 	const float rho = norm > 0.0f ? sqrtf((float)best) / norm : 0.0f;
 
 	if (cfo_hz != NULL) {
 		/* x[n] conj(x[n + lag]) turns by -2 pi f lag / fs; the symbol is 2666.67 samples, so lags 2666 and 2667 cancel a
 		 * spectral asymmetry phase. */
-		float re66 = 0, im66 = 0;
+		float re66 = -dc * (float)(syms * cp), im66 = 0;
 
 		for (int s = 0; s < syms; s++) {
 			for (int j = 0; j < cp; j++) {
@@ -459,7 +484,7 @@ static int refine(const struct esp_sdr_rx_span *span, int nominal, int radius, b
 
 		*cfo_hz = -(p67 + d * (1.0f / 3.0f)) * (float)(LTE20_RATE_HZ / (2.0 * M_PI * 2666.667));
 	}
-	if (rho < 0.35f || best_at == 0 || best_end == n - 1) return nominal;
+	if (rho < (syms == refine_all ? 0.18f : 0.35f) || best_at == 0 || best_end == n - 1) return nominal;
 	if (locked != NULL) *locked = true;
 	return at;
 }

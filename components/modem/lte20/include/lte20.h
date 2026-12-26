@@ -130,6 +130,9 @@ int lte20_pdsch(const struct esp_sdr_rx_span *span, int start, unsigned sf,
 		uint8_t *out, size_t cap);
 
 /* HARQ: a failed C-RNTI block is kept (int8, <= 4 KB heap) and its next copy within 40 ms added. */
+/* The same for SI-RNTI blocks up to 1 s apart: on only while every one read is the same message (SIB1); each call
+ * starts from nothing. */
+void lte20_combine_si(bool on);
 
 /* Cell timing: sf_abs 0 = subframe 0 of frame sfn0; SFN = (sfn0 + sf_abs / 10) % 1024. Steered by every locked
  * capture. */
