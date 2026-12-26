@@ -1306,7 +1306,7 @@ static void plmns(const struct cell *c, char *s, size_t size)
 				       c->si.plmn[i].mnc_digits, c->si.plmn[i].mnc);
 }
 
-static struct scan_signals cell_signals(const struct cell *c)
+struct scan_signals scan_cell_signals(const struct cell *c)
 {
 	const enum scan_downgrade dv = scan_downgrade_verdict(c->lte_prio_set, c->lte_prio, c->legacy_prio_set,
 							     c->legacy_prio);
@@ -1508,7 +1508,7 @@ void scan_print(const struct cell *c, int n)
 			if (ph & SCAN_PRIO_HINT_LTE_ZERO) P(",\"lte_prio_zero\":true");
 		}
 		{
-			const struct scan_signals sg = cell_signals(x);
+			const struct scan_signals sg = scan_cell_signals(x);
 			const enum scan_cell_verdict cv = scan_detect(&sg);
 			if (cv != SCAN_CELL_CLEAN) P(",\"verdict\":\"%s\"", scan_cell_verdict_name(cv));
 		}
@@ -1521,7 +1521,7 @@ void scan_print(const struct cell *c, int n)
 	int count[SCAN_CELL_VERDICTS] = {0};
 	bool null_cipher = false;
 	for (int i = 0; i < n && i < SCAN_CELLS_MAX; i++) {
-		const struct scan_signals sg = cell_signals(base + i);
+		const struct scan_signals sg = scan_cell_signals(base + i);
 		cvs[i] = scan_detect(&sg);
 		count[cvs[i]]++;
 		null_cipher = null_cipher || base[i].null_cipher;

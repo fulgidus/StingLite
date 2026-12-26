@@ -46,25 +46,8 @@ static bool g_stop;	/* the stop key: kept until the scan or the lock takes it */
  * the soft hints the SIB1 schedule gives) and the downlink signals the foreign chain sets. */
 static enum scan_cell_verdict cell_verdict(const struct cell *c)
 {
-	struct scan_signals sg = {.unread = !c->sib1};
-
-	const enum scan_downgrade dg = scan_downgrade_verdict(c->lte_prio_set, c->lte_prio, c->legacy_prio_set,
-							     c->legacy_prio);
-	sg.downgrade = dg == SCAN_DOWNGRADE_PREFERS_LEGACY;
-	sg.legacy_only = dg == SCAN_DOWNGRADE_LEGACY_ONLY;
-	sg.redirect_rat = c->redirect_rat;
-	sg.null_cipher = c->null_cipher;
-	sg.imsi_high = c->imsi_verdict == SCAN_IMSI_HIGH;
-	if (c->sib1) {
-		const unsigned sib1a = scan_sib1_anomalies(c->n_sched, (unsigned)c->si.nplmn, c->si.barred);
-		const unsigned sia = c->si_overflow ? SCAN_SI_ANOM_WINDOW_OVERFLOW : SCAN_SI_ANOM_NONE;
-		const uint64_t unseen = scan_si_unseen(c->sib_schedule_mask, c->sib_seen_mask);
-		const unsigned ida = scan_cell_identity_anomalies(c->khz, (unsigned)c->si.band, c->pci);
-		const unsigned ph = scan_priority_hints(c->lte_prio_set, c->lte_prio, c->legacy_prio_set,
-							c->legacy_prio);
-		sg.hint = scan_cell_flagged(scan_sib1_incomplete(c->n_sched), sib1a, sia, unseen != 0, ph, ida);
-	}
-	return scan_detect(&sg);
+	const struct scan_signals s = scan_cell_signals(c);
+	return scan_detect(&s);
 }
 
 static enum ui_level verdict_level(enum scan_cell_verdict v)

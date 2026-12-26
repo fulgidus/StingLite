@@ -117,6 +117,8 @@ extern int scan_diag;
 extern bool scan_wide;
 /* Why SIB1 was not read, from a cell's sib1_rc; "read" when it was. */
 const char *scan_sib1_why(const struct cell *c);
+/* What scan_detect() makes the verdict from: the console, the screen, the sounds and the logs all use this. */
+struct scan_signals scan_cell_signals(const struct cell *c);
 /* A board's screen, or NULL: during a scan the point, how much of the ranges is done (0..1000) and the cells so far
  * (seen NULL, or the cell in the scan's table that was just added or read better), during a lock what is heard (n -1; seen->pci -1: nothing). Between captures, on the caller's task. */
 extern void (*scan_progress)(int32_t khz, int n, int permille, struct cell *seen);
