@@ -665,11 +665,12 @@ int scan_run_from(const int32_t (*ranges)[2], int nranges, int step, int shifts,
 	const int64_t t = esp_timer_get_time();
 	const int32_t from = *next;
 	int points = 0, unreachable = 0, uncaptured = 0, total = 0, before = 0;
-	/* Rounds more at one point, those without another trace of a signal before giving it up, and in each range (about
-	 * 0.3 s each): noise must not use up the time of the ranges that come later. */
-	enum { again_max = 20, again_quiet = 4, again_range = 400 };
-	int again_left = again_range;
-	bool again_cut = false;
+	/* Listening again, in rounds of about 0.3 s: at most again_max for a channel (points up to 300 kHz apart glimpse the
+	 * same cell), but again_min for each of its points, as the first may use up the time before the cell's own; and
+	 * again_quiet without another trace of a signal give the point up. No channel takes time from another. */
+	enum { again_max = 20, again_min = 6, again_quiet = 4 };
+	int32_t channel_khz = 0;
+	int channel_used = 0;
 	memset(&scan_stats, 0, sizeof(scan_stats));
 	bool stopped = false;
 	*next = 0;
@@ -678,7 +679,6 @@ int scan_run_from(const int32_t (*ranges)[2], int nranges, int step, int shifts,
 	}
 	for (int r = 0; r < nranges && !stopped; before += (int)((ranges[r][1] - ranges[r][0]) / step) + 1, r++) {
 		if (from > ranges[r][1]) continue; /* done before the stop */
-		again_left = again_range;
 		const int32_t lo = from > ranges[r][0] ? from : ranges[r][0];
 		P("scan: %ld.%ld - %ld.%ld MHz\n", (long)(lo / 1000), (long)(lo % 1000 / 100),
 		  (long)(ranges[r][1] / 1000), (long)(ranges[r][1] % 1000 / 100));
@@ -698,15 +698,18 @@ int scan_run_from(const int32_t (*ranges)[2], int nranges, int step, int shifts,
 			int k = pss_round(shifts, found, 6);
 			bool cut = false;
 			/* Something near the noise: listen longer before calling the point empty. */
-			if (k == 0 && g_peak >= CS_PSS_AGAIN && !again_left) again_cut = true;
-			if (k == 0 && g_peak >= CS_PSS_AGAIN && again_left > 0 && !cell_near(out, n, khz)) {
-				scan_stats.again++;
-				for (int a = 0, quiet = 0; a < again_max && quiet < again_quiet && k == 0 && again_left > 0 && !stop_asked();
-				     a++, again_left--) {
+			if (k == 0 && g_peak >= CS_PSS_AGAIN && !cell_near(out, n, khz)) {
+				if (!channel_khz || khz - channel_khz > 300) channel_khz = khz, channel_used = 0;
+				const int room = again_max - channel_used > again_min ? again_max - channel_used : again_min;
+				int a = 0, quiet = 0;
+				for (; a < room && quiet < again_quiet && k == 0 && !stop_asked(); a++) {
 					g_peak = 0;
 					k = pss_round(shifts, found, 6);
 					quiet = g_peak >= CS_PSS_AGAIN ? 0 : quiet + 1;
 				}
+				channel_used += a;
+				scan_stats.again++;
+				scan_stats.at_limit += k == 0 && a == room && quiet < again_quiet;
 			}
 			if (k < 0) uncaptured++; /* the radio gave no burst: this point was not searched */
 			for (int i = 0; i < k && n < max; i++) {
@@ -754,8 +757,8 @@ int scan_run_from(const int32_t (*ranges)[2], int nranges, int step, int shifts,
 	scan_stats.points = points, scan_stats.not_tunable = unreachable, scan_stats.not_heard = uncaptured;
 	scan_stats.seconds = (int)((esp_timer_get_time() - t) / 1000000);
 	if (scan_stats.again)
-		P("scan: listened again at %d points; %d weak signals not confirmed%s\n", scan_stats.again, scan_stats.weak,
-		  again_cut ? " (time for it used up in a range)" : "");
+		P("scan: listened again at %d points (%d up to the limit); %d weak signals not confirmed\n", scan_stats.again,
+		  scan_stats.at_limit, scan_stats.weak);
 	if (uncaptured) P("scan: %d points not searched: the radio returned no capture there\n", uncaptured);
 	return n;
 }

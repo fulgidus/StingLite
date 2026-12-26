@@ -46,9 +46,9 @@ int main(void)
 	CHECK(!strcmp(line, "finished,2,1,0,0,0,0,1,0,0\n"), "anon: the counts");
 	CHECK(fields(line) == fields(scan_log_anon_head), "anon: a value for each column");
 
-	const struct scan_stats st = {.points = 3005, .not_tunable = 217, .not_heard = 4, .again = 9, .weak = 2, .seconds = 380};
+	const struct scan_stats st = {.points = 3005, .not_tunable = 217, .not_heard = 4, .again = 9, .weak = 2, .seconds = 380, .at_limit = 3};
 	CHECK(scan_log_scan(line, sizeof(line), &st, 0, true, 0xabcd, 400) > 0 && fields(line) == fields(scan_log_scan_head) &&
-	      !strcmp(line, "0000abcd,400,finished,3005,217,4,9,2,0,380\n"), "an empty scan has its line");
+	      !strcmp(line, "0000abcd,400,finished,3005,217,4,9,2,0,380,3\n"), "an empty scan has its line");
 	CHECK(scan_log_scan(line, 20, &st, 0, true, 1, 1) == -1, "scan: a cut line is refused");
 
 	printf(fail ? "%d FAILED\n" : "scan log ok\n", fail);

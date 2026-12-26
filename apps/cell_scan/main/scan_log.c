@@ -11,12 +11,12 @@ const char scan_log_full_head[] =
 
 const char scan_log_anon_head[] = "scan,cells,not_read,clean,hint,legacy_only,downgrade,redirect,identity_asked,cipher_stripped\n";
 
-const char scan_log_scan_head[] = "boot,uptime_s,scan,points,not_tunable,not_heard,listened_again,not_confirmed,cells,seconds\n";
+const char scan_log_scan_head[] = "boot,uptime_s,scan,points,not_tunable,not_heard,listened_again,not_confirmed,cells,seconds,at_limit\n";
 
 int scan_log_scan(char *out, size_t size, const struct scan_stats *s, int cells, bool finished, unsigned boot, unsigned uptime_s)
 {
-	const int len = snprintf(out, size, "%08x,%u,%s,%d,%d,%d,%d,%d,%d,%d\n", boot, uptime_s, finished ? "finished" : "stopped",
-				 s->points, s->not_tunable, s->not_heard, s->again, s->weak, cells, s->seconds);
+	const int len = snprintf(out, size, "%08x,%u,%s,%d,%d,%d,%d,%d,%d,%d,%d\n", boot, uptime_s, finished ? "finished" : "stopped",
+				 s->points, s->not_tunable, s->not_heard, s->again, s->weak, cells, s->seconds, s->at_limit);
 	return len > 0 && (size_t)len < size ? len : -1;
 }
 

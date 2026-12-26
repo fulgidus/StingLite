@@ -112,7 +112,8 @@ surface and the keys drive it; the USB console stays as it is.
   the scan log is on *anon*. *anon* adds one line per scan to
   `anon.csv` with counts of verdicts only: no cell, network, frequency, time or signal. *full* adds a line per cell to
   `full.csv` the followed cell's levels to `follow.csv`, and a line per scan to `scans.csv` (points
-  searched, not tunable, not heard, listened to again, weak signals not confirmed): **it tells where you were**, so do not share it. The
+  searched, not tunable, not heard, listened to again, weak signals not confirmed, points left at the
+  limit of 20 more rounds per channel): **it tells where you were**, so do not share it. The
   columns `sib1`, `sib1_tries` and `sib1_rc` say if SIB1 was read, in how many captures, and why not.
 - **15 and 20 MHz cells without PSRAM:** the decoder works in memory the scan and the capture already own, so it needs
   no free heap. Tried on this board with a 20 MHz cell of 4 ports (SIB1, SIB3, SIB5-7). A cell that is not read shows "not read", never "clean".
