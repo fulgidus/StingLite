@@ -260,11 +260,14 @@ static void wide_done(void)
  * identity (nprb, ports, phich_res, phich_ext), not the SFN which differs per frame. 1, 0 (none), or -errno. */
 static int read_mib(struct cell *c, uint64_t *frame_start, struct esp_sdr_rx_burst *b, float *cfo, bool *precise)
 {
-	struct scan_mib_vote votes[6];
-	uint64_t vote_at[6];
-	float vote_cfo[6];
+	enum { vote_room = 6 };
+	struct scan_mib_vote votes[vote_room];
+	uint64_t vote_at[vote_room];
+	float vote_cfo[vote_room];
 	int nvote = 0;
-	for (int attempt = 0; attempt < 8 && !stop_asked(); attempt++) {
+	/* near the noise one frame in four decodes, and two are needed */
+	const int tries = c->weak || c->snr_db < 6.0f ? 20 : 8;
+	for (int attempt = 0; attempt < tries && (attempt < 10 || nvote) && !stop_asked(); attempt++) {
 		int start, fst, sf, start_cp;
 		float coh;
 		uint64_t observed = 0;
@@ -328,6 +331,12 @@ static int read_mib(struct cell *c, uint64_t *frame_start, struct esp_sdr_rx_bur
 			return 1;
 		}
 		/* a weak cell: keep the decode as a vote and look for a second frame that agrees */
+		if (nvote == vote_room) { /* none of them agree: the oldest goes */
+			nvote--;
+			memmove(&votes[0], &votes[1], sizeof(votes[0]) * (size_t)nvote);
+			memmove(&vote_at[0], &vote_at[1], sizeof(vote_at[0]) * (size_t)nvote);
+			memmove(&vote_cfo[0], &vote_cfo[1], sizeof(vote_cfo[0]) * (size_t)nvote);
+		}
 		votes[nvote].nprb = mib.nprb;
 		votes[nvote].ports = mib.ports;
 		votes[nvote].phich_res = mib.phich_res;
@@ -562,7 +571,7 @@ static void read_sib2_diag(struct cell *c, uint64_t frame_start, struct esp_sdr_
  * a short 40 MS/s capture on the cell's PSS keeps the real cell and drops the image. */
 static bool real_cell(const struct cell *c)
 {
-	for (int k = 0; k < (c->weak ? 4 : 2); k++) { /* a weak one fades: more chances */
+	for (int k = 0; k < (c->weak || c->snr_db < 6.0f ? 6 : 2); k++) { /* a weak one fades: more chances */
 		struct esp_sdr_rx_burst b;
 		uint64_t t0;
 		/* The PSS 150 us into the 409 us capture. */
@@ -656,8 +665,11 @@ int scan_run_from(const int32_t (*ranges)[2], int nranges, int step, int shifts,
 	const int64_t t = esp_timer_get_time();
 	const int32_t from = *next;
 	int points = 0, unreachable = 0, uncaptured = 0, total = 0, before = 0;
-	enum { again_max = 12, again_total = 240 }; /* rounds more at one point, in the whole scan (about 0.3 s each) */
-	int again_left = again_total;
+	/* Rounds more at one point, those without another trace of a signal before giving it up, and in each range (about
+	 * 0.3 s each): noise must not use up the time of the ranges that come later. */
+	enum { again_max = 20, again_quiet = 4, again_range = 400 };
+	int again_left = again_range;
+	bool again_cut = false;
 	memset(&scan_stats, 0, sizeof(scan_stats));
 	bool stopped = false;
 	*next = 0;
@@ -666,6 +678,7 @@ int scan_run_from(const int32_t (*ranges)[2], int nranges, int step, int shifts,
 	}
 	for (int r = 0; r < nranges && !stopped; before += (int)((ranges[r][1] - ranges[r][0]) / step) + 1, r++) {
 		if (from > ranges[r][1]) continue; /* done before the stop */
+		again_left = again_range;
 		const int32_t lo = from > ranges[r][0] ? from : ranges[r][0];
 		P("scan: %ld.%ld - %ld.%ld MHz\n", (long)(lo / 1000), (long)(lo % 1000 / 100),
 		  (long)(ranges[r][1] / 1000), (long)(ranges[r][1] % 1000 / 100));
@@ -685,10 +698,15 @@ int scan_run_from(const int32_t (*ranges)[2], int nranges, int step, int shifts,
 			int k = pss_round(shifts, found, 6);
 			bool cut = false;
 			/* Something near the noise: listen longer before calling the point empty. */
+			if (k == 0 && g_peak >= CS_PSS_AGAIN && !again_left) again_cut = true;
 			if (k == 0 && g_peak >= CS_PSS_AGAIN && again_left > 0 && !cell_near(out, n, khz)) {
 				scan_stats.again++;
-				for (int a = 0; a < again_max && k == 0 && again_left > 0 && !stop_asked(); a++, again_left--)
+				for (int a = 0, quiet = 0; a < again_max && quiet < again_quiet && k == 0 && again_left > 0 && !stop_asked();
+				     a++, again_left--) {
+					g_peak = 0;
 					k = pss_round(shifts, found, 6);
+					quiet = g_peak >= CS_PSS_AGAIN ? 0 : quiet + 1;
+				}
 			}
 			if (k < 0) uncaptured++; /* the radio gave no burst: this point was not searched */
 			for (int i = 0; i < k && n < max; i++) {
@@ -702,7 +720,11 @@ int scan_run_from(const int32_t (*ranges)[2], int nranges, int step, int shifts,
 				details(&found[i]);
 				if ((cut = stop_asked())) break; /* half read: not kept, this point is searched again */
 				if (found[i].weak && !found[i].nprb) { /* not confirmed by a MIB */
-					scan_stats.weak += !cell_near(out, n, khz);
+					if (!cell_near(out, n, khz)) {
+						scan_stats.weak++;
+						P("scan: PCI %d perhaps at %ld.%ld MHz, too weak for its MIB\n", found[i].pci, (long)(khz / 1000),
+						  (long)(khz % 1000 / 100));
+					}
 					continue;
 				}
 				const bool again = j < n;
@@ -733,7 +755,7 @@ int scan_run_from(const int32_t (*ranges)[2], int nranges, int step, int shifts,
 	scan_stats.seconds = (int)((esp_timer_get_time() - t) / 1000000);
 	if (scan_stats.again)
 		P("scan: listened again at %d points; %d weak signals not confirmed%s\n", scan_stats.again, scan_stats.weak,
-		  again_left > 0 ? "" : " (time for it used up)");
+		  again_cut ? " (time for it used up in a range)" : "");
 	if (uncaptured) P("scan: %d points not searched: the radio returned no capture there\n", uncaptured);
 	return n;
 }
@@ -754,7 +776,7 @@ int scan_xtal_measure(const struct cell *cells, int n, int32_t *ppb, int *which)
 	int32_t v[4];
 	int got = 0;
 	maybe_reset();
-	for (int k = 0; k < (rough ? 12 : 6) && got < 4; k++) {
+	for (int k = 0; k < (rough ? 24 : 6) && got < 4; k++) {
 		struct cell f[6];
 		const int m = pss_round(3, f, 6);
 		for (int i = 0; i < m; i++) {
