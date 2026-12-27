@@ -218,7 +218,7 @@ equipment I could test every evening. Sponsors make that possible:
 
 Besides SIB1 (PLMN, TAC, cell identity), the scanner decodes the cell reselection priorities broadcast in
 **SIB3** (serving frequency), **SIB5** (inter-frequency LTE neighbours), **SIB6** and **SIB7** (legacy 3G/2G
-neighbours). They are read from the broadcast — no SIM, no attach — and printed with the scan:
+neighbours). They are read from the broadcast (no SIM, no attach) and printed with the scan:
 
 A `legacy` priority higher than `lte` in the same cell is the 2G-downgrade indicator. The scanner prints both
 numbers and leaves the verdict to the reader: it is a passive observer, not a detector with an opinion.

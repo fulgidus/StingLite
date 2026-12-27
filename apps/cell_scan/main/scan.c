@@ -662,7 +662,7 @@ void scan_print(const struct cell *c, int n)
 		} else {
 			snprintf(details, sizeof(details), "no SIB1 (weak?)");
 		}
-		/* cellReselectionPriority of the broadcast SIBs, when decoded (36.331): both shown, no verdict — a
+		/* cellReselectionPriority of the broadcast SIBs, when decoded (36.331): both shown, no verdict: a
 		 * higher legacy than LTE priority is the 2G-downgrade indicator, decided by the consumer. */
 		if (c->sib1 && (c->lte_prio_set || c->legacy_prio_set)) {
 			size_t at = strlen(details);
