@@ -2,7 +2,7 @@
 
 `components/modem/lte_netif` makes the LTE link a normal ESP-IDF network interface. Bring it up almost like Wi-Fi,
 wait for the "got IP" event, then use ordinary sockets: `getaddrinfo`, `socket`, `sendto`, `recvfrom`,
-`connect`, `send`, `recv`. 10 MHz cell only. Lab use only (see the [README](../README.md)).
+`connect`, `send`, `recv`. On a 10 MHz cell, or with one build setting on a 20 MHz one. Lab use only (see the [README](../README.md)).
 
 ## Quick start
 
@@ -32,6 +32,8 @@ Once per project:
    `set(SDKCONFIG_DEFAULTS "<repo>/components/modem/lte_netif/sdkconfig.lte" "sdkconfig.defaults")`.
    The five that matter most are checked: a wrong one stops the build with a message that names it.
    The app partition must be 1.5 MB or more.
+   For a 20 MHz cell add `<repo>/components/modem/lte_netif/sdkconfig.lte20` right after `sdkconfig.lte`: it turns
+   `LTE_CELL_20MHZ` on and gives the receiver its memory. Your code stays the same.
 2. **Permission to transmit.** In `menuconfig` → "Component config" → "LTE network interface", tick "The radio may transmit" only in
    an authorized, cabled lab. Without it `lte_netif_start` returns `ESP_ERR_NOT_ALLOWED` and nothing is sent.
 3. **Components.** `REQUIRES lte_netif esp_netif esp_event lwip` in `main/CMakeLists.txt`, and the repo's
@@ -96,12 +98,17 @@ after the next "got IP".
 
 | Topic | Limit |
 |---|---|
-| Cell | A 10 MHz cell on the build's frequency ([your cell](getting-started.md#your-cell)). Other frequencies are refused ("this tower type is not supported"). |
+| Cell | One width per build. 10 MHz: the build's frequency ([your cell](getting-started.md#your-cell)); others are refused ("this tower type is not supported"). 20 MHz (experimental): `tower.dl_khz`, or 0 to find one of the cells you allow. On a cell of the other width the log names the build it needs. |
 | Packet size | MTU 80 bytes: keep UDP payloads to 52 bytes. lwIP cuts TCP data into 40-byte pieces. |
 | Speed | A small packet takes 0.4 to 2 s to go up. |
 | Link life | Until the cell lets go or a packet is lost for good, then a new sign-in (the address usually stays the same, don't rely on it). |
 | Reliability | Expect lost packets: retry UDP; TCP retries by itself while the link lasts. |
 | IP | IPv4 only. |
 | CPU | The radio task owns core 1 during a sign-in and a link; run your tasks on core 0. |
-| Memory | Lowest free internal heap during the example app: about 37 KB. |
+| Memory | Lowest free internal heap during the example app: about 37 KB; at 20 MHz about 15 KB. |
 | Missing | Cell search, roaming, power saving, IPv6, SMS. Web pages and TLS are too slow to be practical. |
+
+**On a 20 MHz cell: small exchanges well, large downloads slow.** DNS, MQTT and short requests are what it is made for. LTE
+wants an answer to every block of data within 4 ms, and reading one takes longer than that here. So the phone says "received" only
+when a block it has read comes again, and says nothing otherwise; the cell then sends blocks more than once. In the
+simulation a page of 12 KB takes 25 to 40 s.

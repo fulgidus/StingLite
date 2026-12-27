@@ -1,0 +1,11 @@
+# sdkconfig.lte20: sign in to 20 MHz cells instead of 10 MHz ones. Add this file to your SDKCONFIG_DEFAULTS after
+# sdkconfig.lte (apps/lte_sockets does it with LTE_CELL_20MHZ=1 in the environment).
+CONFIG_LTE_CELL_20MHZ=y
+# I-cache 16 KB (32 KB in sdkconfig.lte): the 20 MHz receiver needs the memory
+CONFIG_ESP32S3_INSTRUCTION_CACHE_16KB=y
+# CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB is not set
+# flash: dio (qio in sdkconfig.lte), as the 20 MHz timing was measured
+CONFIG_ESPTOOLPY_FLASHMODE_DIO=y
+# CONFIG_ESPTOOLPY_FLASHMODE_QIO is not set
+# transmit gain step (17 for 10 MHz): as proven on the lab's 20 MHz cable
+CONFIG_LTE_NETIF_TX_GAIN=14

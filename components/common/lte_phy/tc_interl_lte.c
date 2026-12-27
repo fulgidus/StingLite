@@ -4,11 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "srsran/phy/common/phy_common.h"
-#include "srsran/phy/fec/cbsegm.h"
-#include "srsran/phy/fec/turbo/tc_interl.h"
-#include "srsran/phy/utils/debug.h"
-#include "srsran/phy/utils/vector.h"
+#include "srsran.h"
 #include "lte_phy_internal.h"
 
 /* LTE turbo code interleaver */
@@ -37,19 +33,8 @@ const uint32_t f2_list[SRSRAN_NOF_TC_CB_SIZES] = {
 
 int srsran_tc_interl_LTE_gen(srsran_tc_interl_t* h, uint32_t long_cb)
 {
-  return srsran_tc_interl_LTE_gen_interl(h, long_cb, 1);
-}
-
-#define deinter(x, win) ((x % (long_cb / win)) * (win) + x / (long_cb / win))
-#define inter(x, win) ((x % win) * (long_cb / win) + x / win)
-
-int srsran_tc_interl_LTE_gen_interl(srsran_tc_interl_t* h, uint32_t long_cb, uint32_t interl_win)
-{
   uint32_t cb_table_idx, f1, f2;
 
-  if (!long_cb || !interl_win || long_cb % interl_win) {
-    return -1;
-  }
   if (long_cb > h->max_long_cb) {
     ERROR("Interleaver initiated for max_long_cb=%d", h->max_long_cb);
     return -1;
@@ -76,19 +61,6 @@ int srsran_tc_interl_LTE_gen_interl(srsran_tc_interl_t* h, uint32_t long_cb, uin
     step += delta;
     if (step >= long_cb) step -= long_cb;
   }
-  if (interl_win != 1) {
-    uint16_t* f = srsran_vec_u16_malloc(long_cb);
-    uint16_t* r = srsran_vec_u16_malloc(long_cb);
-    memcpy(f, h->forward, long_cb * sizeof(uint16_t));
-    memcpy(r, h->reverse, long_cb * sizeof(uint16_t));
-    for (uint32_t i = 0; i < long_cb; i++) {
-      h->forward[i] = deinter(f[inter(i, interl_win)], interl_win);
-      h->reverse[i] = deinter(r[inter(i, interl_win)], interl_win);
-    }
-    free(f);
-    free(r);
-  }
-
   return 0;
 }
 
@@ -99,14 +71,8 @@ int srsran_tc_interl_init(srsran_tc_interl_t* h, uint32_t max_long_cb)
   h->reverse = srsran_vec_u16_malloc(max_long_cb);
   if (!h->forward || !h->reverse) {
     pusch_arena_rewind(mark);
-    srsran_tc_interl_free(h);
     return -1;
   }
   h->max_long_cb = max_long_cb;
   return 0;
-}
-
-void srsran_tc_interl_free(srsran_tc_interl_t* h)
-{
-  memset(h, 0, sizeof(srsran_tc_interl_t));
 }

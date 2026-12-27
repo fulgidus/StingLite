@@ -56,8 +56,6 @@ static void test_resamp(void)
 {
 	static int16_t taps[125 * 8] __attribute__((aligned(16)));
 	int bad = 0;
-	struct pie_emu_stats st = {0};
-	long words = 0;
 	for (int t = 0; t < 2000; t++) {
 		const int n = 1 + (int)((unsigned)random() % 125), sh = (int)((unsigned)random() % 10), off = (int)((unsigned)random() % 8);
 		int16_t *x = malloc(sizeof(int16_t) * 2 * (size_t)(off + 48 + 24));   /* n * 48 / 125 + 8, and the load past them */
@@ -69,12 +67,11 @@ static void test_resamp(void)
 		struct enb_ctrl_resamp_job job = {x + 2 * off, taps, a, (uint32_t)n, (int)((unsigned)random() % 125), 1 + (int)((unsigned)random() % 2000)};
 		enb_ctrl_resamp_core(&job);
 		job.dst = b;
-		pie_emu_call("enb_ctrl_resamp_core", (uint32_t)(uintptr_t)&job, &st);
+		pie_emu_call("enb_ctrl_resamp_core", (uint32_t)(uintptr_t)&job);
 		bad += memcmp(a, b, sizeof(a)) != 0;
-		words += n;
 		free(x);
 	}
-	printf("resampler: 2000 jobs, %d differ %s; %.1f cycles an output\n", bad, bad ? "FAIL" : "OK", (double)st.cycles / words);
+	printf("resampler: 2000 jobs, %d differ %s\n", bad, bad ? "FAIL" : "OK");
 	CHECK(bad == 0, "the kernel differs from its C reference");
 }
 #endif
@@ -138,7 +135,7 @@ int main(int argc, char **argv)
 		const float pk = 7.0f / stored(5, 1);   /* nib is rebuilt below */
 		int ok[2] = {0, 0}, sib = 0;
 		for (int with = 1; with >= 0; with--) {   /* the frame of a block, then an idle frame: the stored subframe alone */
-			static float lw[2 * 512];
+			static uint8_t lw[ENB_LIVE_WORK];
 			struct enb_pbch_live lv;
 			int16_t lut[16];
 			store_lut((float)cell.peak, lut);
@@ -146,8 +143,7 @@ int main(int argc, char **argv)
 			else stored(5, 0);
 			CHECK(enb_live_init(&lv, ENB_MSG4_LIVE_L0, ENB_MSG4_LIVE_N, ENB_MSG4_LIVE_MASK, ENB_PCI, (float)cell.peak / pk) == 0 &&
 			      enb_live_set(&lv, enb_dl1a_band, &m4, lw) == 0, "overlay");
-			enb_pbch_live_mix_i16(&lv, 0, ENB_SF_OUT - 2 * ENB_ST_SYM_WORDS, nib, lut, 511, iq);
-			memset(iq + 2 * (ENB_SF_OUT - 2 * ENB_ST_SYM_WORDS), 0, sizeof(int16_t) * 4 * ENB_ST_SYM_WORDS);
+			overlay(&lv, nib, lut, ENB_SF_OUT - 2 * ENB_ST_SYM_WORDS);
 			enb_pbch_live_free(&lv);
 			snr_db = 5.0;
 			seed = (unsigned)k + 1;

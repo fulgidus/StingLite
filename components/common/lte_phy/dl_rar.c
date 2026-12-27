@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2013-2026 Software Radio Systems Limited
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Written for this project except rm_isdummy, which follows srsRAN 4G's srsran_rm_turbo_rx (rm_turbo.c).
 // Onboard LTE downlink decoder: 16 MS/s captures resampled to 15.36 MS/s, CP removed, 1024-point FFTs.
 #include <errno.h>
 #include <stdlib.h>
@@ -12,7 +11,7 @@
 #include "sdr_os.h"
 #include "esp_sdr/dl_decode.h"
 #include "esp_sdr/esp_sdr_rx.h"
-#include "srsran/phy/phch/ra.h"
+#include "srsran.h"
 #include "cell_regs.h"
 #include "esp_sdr/esp_sdr_tx.h"
 
@@ -44,7 +43,6 @@ static void sym_offsets(int* off)
 }
 
 /* CRS channel estimation + validation */
-#include "srsran/phy/common/sequence.h"
 /* Physical cell id the DL chain works on (esp_sdr_dl_set_pci()). */
 static int g_pci = -1;
 #define PCI g_pci
@@ -73,32 +71,24 @@ float esp_sdr_dl_get_cfo(void) { return g_cfo_hz; }
  * carrier's centre: with 20 counts on a weak signal the data blocks there fail from 2.3 kHz on, the DCIs do not. */
 static float g_dc_i, g_dc_q;
 
-/* sc16 block-float FFT path: the fast path scales the resampled td to int16, runs fft1024_fwd_sc16 (~4x the
- * float kernel) and widens back; other demods use the float FFT. */
-static inline cplxf grid_at(const cplxf* fd, int used_sc);   /* defined below */
+/* Used subcarrier (0 to 599, without the one at 0 Hz) -> bin. */
+static inline int used_bin(int used_sc) { return used_sc + (used_sc >= NUSED / 2); }
+static inline cplxf grid_at(const cplxf* fd, int used_sc) { return fd[used_bin(used_sc)]; }
 
 static inline uint32_t capture_word(const uint32_t *words, int count, int index, bool complete)
 {
 	return complete || (index >= 0 && index < count) ? words[index] : 0;
 }
 
-static __attribute__((noclone)) void demod_full_symbol(const uint32_t *w, int nw, int start, int osym, cplxf *td, bool fast)
+/* 1024 samples of a symbol, linearly interpolated (24/25; the guard bands make droop and images tolerable) and turned in the same pass: the CFO out, and
+ * the lowest used subcarrier (-300) to 0 Hz, so that the used ones are the transform's first 601 bins. x 32. */
+static void demod_samples(const uint32_t *w, int nw, int start, int osym, int16_t *d16)
 {
 	int off[NSYM]; sym_offsets(off);
 	int s0 = start + off[osym];
-	/* Linear interpolation (24/25; the guard bands make droop/images tolerable) with the CFO derotation in the
-	 * same pass. */
-	float* tr = (float*)td;
-	/* FFT input and output share the aligned complex-float arena. */
-	typedef int16_t alias_sc16 __attribute__((may_alias));
-	alias_sc16 *d16 = (alias_sc16 *)td;
-	int cfo_on = (g_cfo_hz != 0.0f);
-	float pr = 1.0f, pi = 0.0f, sr = 1.0f, si = 0.0f;
-	if (cfo_on) {
-		const float w0 = -2.0f * (float)M_PI * g_cfo_hz / 15.36e6f;
-		float a = fmodf(w0 * (float)s0, 2.0f * (float)M_PI);
-		pr = cosf(a); pi = sinf(a); sr = cosf(w0); si = sinf(w0);
-	}
+	const float w0 = -2.0f * (float)M_PI * g_cfo_hz / 15.36e6f, step = w0 + 2.0f * (float)M_PI * (NUSED / 2) / NFFT;
+	const float a = fmodf(w0 * (float)s0, 2.0f * (float)M_PI), sr = cosf(step), si = sinf(step);
+	float pr = cosf(a), pi = sinf(a);
 	/* Incremental base/phase: no per-output divide/modulo (~30 cycles each on Xtensa). */
 	long pos0 = (long)s0 * RS_DOWN;
 	int base = (int)(pos0 / RS_UP);
@@ -125,94 +115,32 @@ static __attribute__((noclone)) void demod_full_symbol(const uint32_t *w, int nw
 			a0r = esp_sdr_rx_i(next) - dc_i;
 			a0i = esp_sdr_rx_q(next) - dc_q;
 		}
-		float outr, outi;
-		if (cfo_on) {
-			outr = xr * pr - xi * pi;
-			outi = xr * pi + xi * pr;
-			float npr = pr * sr - pi * si;
-			pi = pr * si + pi * sr; pr = npr;
-		} else {
-			outr = xr; outi = xi;
-		}
-		if (fast) {
-			/* A rotated 10-bit ADC sample stays within ±725. */
-			d16[2 * i] = (int16_t)(outr * 32.0f);
-			d16[2 * i + 1] = (int16_t)(outi * 32.0f);
-		} else {
-			tr[2 * i] = outr; tr[2 * i + 1] = outi;
-		}
-	}
-	if (fast) {
-		/* int16 kernel on x32 samples (e = 5); the widen undoes the scale (unnormalised DFT units). */
-		const int e = 5;
-		fft1024_fwd_sc16(d16);
-		/* Widen from the end so each int16 is read before it is overwritten. */
-		const float outsc = (float)(1U << (14 - e)) * (1.0f / 16.0f);
-		for (int k = 2 * NFFT - 1; k >= 0; k--) tr[k] = (float)d16[k] * outsc;
-	} else {
-		fft1024_fwd((float*)td);
-	}
-}
-
-/* demod_full_symbol(fast) without the widen: returns the sc16 FFT's int16 bins (the C-RNTI EXACT fast path). */
-static void demod_fast16(const uint32_t *w, int nw, int start, int osym, int16_t *d16)
-{
-	int off[NSYM]; sym_offsets(off);
-	int s0 = start + off[osym];
-	float pr = 1.0f, pi = 0.0f, sr = 1.0f, si = 0.0f;
-	const int cfo_on = (g_cfo_hz != 0.0f);
-	if (cfo_on) {
-		const float w0 = -2.0f * (float)M_PI * g_cfo_hz / 15.36e6f;
-		float a = fmodf(w0 * (float)s0, 2.0f * (float)M_PI);
-		pr = cosf(a); pi = sinf(a); sr = cosf(w0); si = sinf(w0);
-	}
-	long pos0 = (long)s0 * RS_DOWN;
-	int base = (int)(pos0 / RS_UP);
-	int ph = (int)(pos0 - (long)base * RS_UP);
-	if (ph < 0) { ph += RS_UP; base--; }
-	const float dc_i = g_dc_i, dc_q = g_dc_q;	/* not read again in the loop */
-	const float inv_up = 1.0f / (float)RS_UP;
-	bool all_samples = base >= 0 && base + (NFFT * RS_DOWN) / RS_UP + 2 <= nw;
-	uint32_t first_word = capture_word(w, nw, base, all_samples);
-	float a0r = esp_sdr_rx_i(first_word) - dc_i, a0i = esp_sdr_rx_q(first_word) - dc_q;
-	for (int i = 0; i < NFFT; i++) {
-		float frac = (float)ph * inv_up;
-		uint32_t next = capture_word(w, nw, ++base, all_samples);
-		float a1r = esp_sdr_rx_i(next) - dc_i, a1i = esp_sdr_rx_q(next) - dc_q;
-		float xr = a0r + (a1r - a0r) * frac;
-		float xi = a0i + (a1i - a0i) * frac;
-		ph += RS_DOWN - RS_UP;
-		a0r = a1r;
-		a0i = a1i;
-		if (ph >= RS_UP) {
-			ph -= RS_UP;
-			next = capture_word(w, nw, ++base, all_samples);
-			a0r = esp_sdr_rx_i(next) - dc_i;
-			a0i = esp_sdr_rx_q(next) - dc_q;
-		}
-		float outr, outi;
-		if (cfo_on) {
-			outr = xr * pr - xi * pi;
-			outi = xr * pi + xi * pr;
-			float npr = pr * sr - pi * si;
-			pi = pr * si + pi * sr; pr = npr;
-		} else {
-			outr = xr; outi = xi;
-		}
+		const float outr = xr * pr - xi * pi, outi = xr * pi + xi * pr, npr = pr * sr - pi * si;
+		pi = pr * si + pi * sr; pr = npr;
 		d16[2 * i] = (int16_t)(outr * 32.0f);
 		d16[2 * i + 1] = (int16_t)(outi * 32.0f);
 	}
-	fft1024_fwd_sc16(d16);
 }
 
+/* Bins 0 to 607 into tones, whose room is 8 KB in all. A step is 32 of the DFT of the samples. */
+static __attribute__((noinline)) void demod_fast16(const uint32_t *w, int nw, int start, int osym, int16_t *tones)
+{
+	int16_t *x = tones + 2 * NFFT;
+	demod_samples(w, nw, start, osym, x);
+	fft1024_rev_sc16(x);
+	fft1024_tones(x, tones, 19, fft_rev5);
+}
+
+/* The same as floats, in those units. */
 static void demod_symbol(const uint32_t *w, int nw, int start, int osym, cplxf *td)
 {
-	demod_full_symbol(w, nw, start, osym, td, false);
+	typedef int16_t alias_sc16 __attribute__((may_alias));
+	demod_fast16(w, nw, start, osym, (int16_t *)td);
+	/* From the end, so that each int16 is read before it is overwritten. */
+	for (int k = 2 * (NUSED + 1) - 1; k >= 0; k--) ((float *)td)[k] = (float)((alias_sc16 *)td)[k] * 32.0f;
 }
 
-#define CONTROL_GRID_SCALE 32.0f   /* float bin = int16 bin * 32, as the fast path's widen (e = 5) */
-
-/* A control-symbol grid: float bins (1024, or the 600 used when compact) or demod_fast16's int16 bins. */
+/* A control-symbol grid: float bins (601, or the 600 used when compact) or demod_fast16's int16 bins (x 32). */
 struct grid_ref {
 	const cplxf *f;
 	const int16_t *s;
@@ -222,9 +150,9 @@ struct grid_ref {
 static inline cplxf grid_ref_at(struct grid_ref g, int used_sc)
 {
 	if (g.s) {
-		const int bin = used_sc < 300 ? NFFT - 300 + used_sc : used_sc - 300 + 1;
-		return CMPLXF((float)g.s[2 * bin] * CONTROL_GRID_SCALE,
-			      (float)g.s[2 * bin + 1] * CONTROL_GRID_SCALE);
+		const int bin = used_bin(used_sc);
+		return CMPLXF((float)g.s[2 * bin] * 32.0f,
+			      (float)g.s[2 * bin + 1] * 32.0f);
 	}
 	return g.compact ? g.f[used_sc] : grid_at(g.f, used_sc);
 }
@@ -251,41 +179,15 @@ static void crs_ref(int ns, int lp, int ref_idx_in_slot, cplxf* ref, int* kpos, 
 	}
 }
 
-/* Used subcarrier s (0..599, DC skipped) -> FFT bin: fd[468..767] negative, fd[1..300] positive. */
-static inline cplxf grid_at(const cplxf* fd, int used_sc)
-{
-	if (used_sc < 300) return fd[NFFT - 300 + used_sc];   /* -300..-1 */
-	else               return fd[used_sc - 300 + 1];      /* +1..+300 */
-}
-
 /* Full onboard PDSCH decode: RE demap, descramble and streaming rate dematch (no full E-LLR buffer);
  * K = TBS + 24 (single CB), E = nof_bits. */
-#include "srsran/phy/fec/turbo/turbodecoder.h"
-#include "srsran/phy/fec/crc.h"
-#define NCOLS_RM 32
-static const uint8_t RMPERM[32] = {0,16,8,24,4,20,12,28,2,18,10,26,6,22,14,30,
-				   1,17,9,25,5,21,13,29,3,19,11,27,7,23,15,31};
+#include "rm_dematch.h"
+#include "turbo.h"
 #define RXNULL 10000.0f
-
-/* Is w_buff position jp a dummy/filler? Mirrors srsran_rm_turbo_rx. */
-static int rm_isdummy(int jp, int K_p, int nrows, int ndummy)
-{
-	int d_i, d_j;
-	if (jp < K_p || !(jp % 2)) {
-		if (jp >= K_p) { d_i = ((jp - K_p) / 2) / nrows; d_j = ((jp - K_p) / 2) % nrows; }
-		else           { d_i = jp / nrows;               d_j = jp % nrows; }
-		return (d_j * NCOLS_RM + RMPERM[d_i] >= ndummy) ? 0 : 1;   /* nof_filler=0 */
-	} else {
-		int jpp = (jp - K_p - 1) / 2;
-		int kidx = (RMPERM[jpp / nrows] + NCOLS_RM * (jpp % nrows) + 1) % K_p;
-		return (kidx - ndummy < 0) ? 1 : 0;
-	}
-}
 
 struct dl_control_crs {
 	cplxf h0[NCRS], h1[NCRS];
 	const cplxf *data[2];
-	srsran_tdec_t *decoder;
 	struct pusch_workspace turbo_workspace;
 	int first_cached_symbol;
 };
@@ -321,30 +223,6 @@ static int pdsch_qpsk_bits(int subframe, int cfi, int rb_start, int nprb)
 		elements += mapped_prbs * (pdsch_has_crs(l) ? 8 : 12);
 	}
 	return 2 * elements;
-}
-
-static int pdsch_turbo(srsran_tdec_t *decoder, int16_t *llr, int K, uint8_t *out, int *crc_ok)
-{
-	*crc_ok = 0;
-	if (srsran_tdec_init(decoder, K)) return -ENOMEM;
-	if (srsran_tdec_new_cb(decoder, K)) return -EINVAL;
-	srsran_crc_t crc;
-	srsran_crc_init(&crc, 0x1864CFB, 24);
-	const int payload_bytes = K / 8 - ESP_SDR_RAR_CRC_BYTES;
-	/* Stop at the first CRC-valid result; reject all-zero/all-one payloads when most observations are absent. */
-	for (int iteration = 0; iteration < 4; iteration++) {
-		srsran_tdec_iteration(decoder, llr, out);
-		int zero = 0, ones = 0;
-		for (int i = 0; i < payload_bytes; i++) {
-			zero += out[i] == 0;
-			ones += out[i] == 0xff;
-		}
-		if (zero < payload_bytes && ones < payload_bytes && srsran_crc_checksum_byte(&crc, out, K) == 0) {
-			*crc_ok = 1;
-			break;
-		}
-	}
-	return 0;
 }
 
 static int pdsch_decode(const uint32_t* words, int n, int start, int subframe, int rb_start,
@@ -423,7 +301,7 @@ static int pdsch_decode(const uint32_t* words, int n, int start, int subframe, i
 	int nrows = ((outlen/3 - 1)/NCOLS_RM) + 1, K_p = nrows*NCOLS_RM, Ncb = 3*K_p;
 	int ndummy = K_p - outlen/3; if (ndummy<0) ndummy=0;
 	int jp = nrows * (24 * rv + 2); /* ceil(3 * 32 / 8) is 12. */
-	for (int i=0;i<Ncb;i++) wb[i]=(int16_t)10000;
+	for (int i=0;i<Ncb;i++) wb[i]=(int16_t)RXNULL;
 	srsran_sequence_state_t sq; srsran_sequence_state_init(&sq, cinit);
 	float seqblk[128]; int seqpos=128;
 	/* RE demap: symbols cfi..13, CRS REs skipped; QPSK soft demod */
@@ -441,7 +319,7 @@ static int pdsch_decode(const uint32_t* words, int n, int start, int subframe, i
 				    control->data[cached_index] : NULL;
 		if (grid == NULL) {
 			if (control) {
-				demod_full_symbol(words, n, start, l, td, true);
+				demod_symbol(words, n, start, l, td);
 			} else {
 				demod_symbol(words, n, start, l, td);
 			}
@@ -480,7 +358,7 @@ static int pdsch_decode(const uint32_t* words, int n, int start, int subframe, i
 					if (++jp == Ncb) jp = 0;
 				}
 				int16_t lv=(int16_t)(llr>127?127:llr<-127?-127:llr);
-				if (wb[jp]==(int16_t)10000) wb[jp]=lv; else wb[jp]=(int16_t)(wb[jp]+lv);
+				if (wb[jp]==(int16_t)RXNULL) wb[jp]=lv; else wb[jp]=(int16_t)(wb[jp]+lv);
 				if (++jp == Ncb) jp = 0;
 				kidx_in++;
 				if (kidx_in>=E) goto demap_done;
@@ -489,30 +367,19 @@ static int pdsch_decode(const uint32_t* words, int n, int start, int subframe, i
 	}
 demap_done:;
 	pusch_arena_rewind(mk);   /* free dft/td/ref/sbuf/invh; wb persists */
-	/* finalize dematch -> decoder input */
-	int16_t* demi = pusch_arena_alloc(sizeof(int16_t) * (outlen + 16));
-	if (!demi) return -14;
-	for (int i=0;i<outlen/3;i++){
-		int d_i=(i+ndummy)/NCOLS_RM, d_j=(i+ndummy)%NCOLS_RM;
-		for (int j=0;j<3;j++){
-			int kidx;
-			if (j!=2){ kidx = K_p*j + (j+1)*(RMPERM[d_j]*nrows + d_i); }
-			else { int kk=(i+ndummy-1)%K_p; if(kk<0)kk+=K_p; kidx=(kk/NCOLS_RM + nrows*RMPERM[kk%NCOLS_RM])%K_p; kidx=2*kidx+K_p+1; }
-			demi[i*3+j] = (wb[kidx]!=(int16_t)10000)? wb[kidx] : 0;
-		}
-	}
+	int8_t *input = pusch_arena_alloc((uint32_t)outlen);
+	if (!input) return -14;
+	rm_collect(input, wb, outlen / 3, nrows, ndummy, (int16_t)RXNULL);
 	/* Reuse the dead rate buffer for the decoder input. */
-	memcpy(wb, demi, sizeof(*wb) * outlen);
-	memset(wb + outlen, 0, sizeof(*wb) * 16);
-	demi = wb;
+	memcpy(wb, input, (size_t)outlen);
 	pusch_arena_rewind(rate_buffer_end);
 	bool borrowed = control && control->turbo_workspace.data;
 	struct pusch_workspace saved;
-	srsran_tdec_t *tdec = control && control->decoder ? control->decoder : pusch_arena_alloc(sizeof(*tdec));
 	if (borrowed) saved = pusch_arena_exchange(control->turbo_workspace);
-	int result = tdec ? pdsch_turbo(tdec, demi, K, out, crc_ok) : -ENOMEM;
+	int result = lte_turbo_arena((int8_t *)wb, K, 4, out);
 	if (borrowed) (void)pusch_arena_exchange(saved);
-	return result;
+	*crc_ok = result == 1;
+	return result < 0 ? result : 0;
 }
 
 /* Subframe sync for a capture at any phase:
@@ -1315,7 +1182,7 @@ static void pdcch_reg_llr(const cplxf *fft, const cplxf *h0, const cplxf *h1,
 struct ul_control_grid {
 	cplxf *first;
 	cplxf *second;
-	/* Instead of first/second: demod_fast16 grids (C-RNTI EXACT path); second16 is CPU1's symbol 1. */
+	/* Instead of first/second: demod_fast16 grids (dl_crnti.c); second16 is CPU1's symbol 1. */
 	int16_t *first16;
 	int16_t *second16;
 	bool pending;
@@ -1433,9 +1300,7 @@ static int pdcch_front_run(struct pdcch_front *front, const uint32_t *words, int
 	bool compact_second = !front->soft && grid->second && grid->second_mark;
 	if (compact_second) {
 		control_join(grid);
-		const size_t half = NUSED / 2;
-		memmove(grid->second + half, grid->second + 1, half * sizeof(*grid->second));
-		memcpy(grid->second, grid->second + NFFT - half, half * sizeof(*grid->second));
+		memmove(grid->second + NUSED / 2, grid->second + NUSED / 2 + 1, NUSED / 2 * sizeof(*grid->second));
 		pusch_arena_rewind(ROUND_UP(grid->second_mark, 16U) + NUSED * sizeof(*grid->second));
 		front->soft = pusch_arena_alloc(sizeof(float) * front->nregs * 8);
 	}
@@ -1457,7 +1322,7 @@ static int pdcch_front_run(struct pdcch_front *front, const uint32_t *words, int
 			control_join(grid);
 			fft = grid->second;
 		} else if (symbol > 0) {
-			demod_full_symbol(words, n, start, symbol, fft, true);
+			demod_symbol(words, n, start, symbol, fft);
 		}
 		pdcch_front_gather(front, fft, symbol, compact_second && symbol == 1);
 	}
@@ -1486,7 +1351,7 @@ static __attribute__((noipa)) /* keeps the measured code */ int phich_from_captu
 	if (!fft || !ref || !scratch) {
 		return -ENOMEM;
 	}
-	demod_full_symbol(words, n, start, 0, fft, true);
+	demod_symbol(words, n, start, 0, fft);
 	control_channel_crs(fft, subframe, control.h0, control.h1, ref, scratch);
 
 	float descramble[12];
@@ -2001,7 +1866,7 @@ struct ul_control_fft_job {
 static void demod_second_control_symbol(void *arg)
 {
 	const struct ul_control_fft_job *job = arg;
-	demod_full_symbol(job->words, job->count, job->start, 1, job->grid, true);
+	demod_symbol(job->words, job->count, job->start, 1, job->grid);
 }
 
 int esp_sdr_ul_grant_from_capture_until(const uint32_t *words, int n, int start, int subframe,
@@ -2030,7 +1895,7 @@ int esp_sdr_ul_grant_from_capture_until(const uint32_t *words, int n, int start,
 		grid.second = second;
 		grid.second_mark = mark;
 	}
-	demod_full_symbol(words, n, start, 0, fft, true);
+	demod_symbol(words, n, start, 0, fft);
 	control_channel_crs(fft, subframe, control.h0, control.h1, ref, scratch);
 	control_join(&grid);
 	int ret = cell_ul_dci_from_grid(words, n, start, subframe, rnti, &grid, &control, grant);
@@ -2064,8 +1929,8 @@ static void pdsch_prefetch_fft(void *argument)
 	const struct pdsch_fft_job *job = argument;
 
 	for (unsigned i = 0; i < 2; i++) {
-		demod_full_symbol(job->words, job->n, job->start, job->symbol + (int)i,
-				  job->grid[i], true);
+		demod_symbol(job->words, job->n, job->start, job->symbol + (int)i,
+				  job->grid[i]);
 	}
 }
 
@@ -2124,10 +1989,10 @@ static int pdcch_dl_grant(const uint32_t *words, int n, int start, int subframe,
 	bool early_rar = common && rnti != 0xffff;
 	bool submitted = early_rar && submit_prefetch_fft(&job, common);
 	if (FOUR_PORTS) { /* ports 2 and 3 first: their CRS are in symbol 1 */
-		demod_full_symbol(words, n, start, 1, fft, true);
+		demod_symbol(words, n, start, 1, fft);
 		control_channel_crs_at(float_grid(fft, false), subframe, 1, g_h2, g_h3, ref, buf);
 	}
-	demod_full_symbol(words, n, start, 0, fft, true);
+	demod_symbol(words, n, start, 0, fft);
 	control_channel_crs(fft, subframe, h0, h1, ref, buf);
 	if (*cfi == 0) {
 		float metric;
@@ -2154,7 +2019,7 @@ static int pdcch_dl_grant(const uint32_t *words, int n, int start, int subframe,
 			grid = control->data[0];
 		}
 		if (symbol != 0 && grid == fft) {
-			demod_full_symbol(words, n, start, symbol, fft, true);
+			demod_symbol(words, n, start, symbol, fft);
 		}
 		for (int i = 0; i < nregs; i++) {
 			if (regs[i] / NUSED == symbol) {
@@ -2185,19 +2050,6 @@ DL_COLD int esp_sdr_si_from_capture(const uint32_t *words, int n, int start, int
 	if (!words || !out || n <= 0 || sf < 0 || sf > 9) return -EINVAL;
 	const uint16_t rnti = 0xffff;
 	struct dl_control_crs control = {0};
-#if CONFIG_LTE_PHY_ANY_CELL
-	/* Receive-only builds: no transmit banks; the turbo decoder's own block, made once. */
-	static void *decoder;
-	if (!decoder) decoder = aligned_alloc(16, (sizeof(*control.decoder) + 15U) & ~(size_t)15U); /* as the banks */
-	control.decoder = decoder;
-#else
-	if (words == esp_sdr_rx_burst_words()) {
-		size_t count;
-		uint32_t *bank = esp_sdr_tx_loop_buf(2, &count);
-		/* This standalone RX owns the spare bank; its prefetched FFT is consumed before the turbo decode. */
-		if (bank && count * sizeof(*bank) >= sizeof(*control.decoder)) control.decoder = (void *)bank;
-	}
-#endif
 	struct esp_sdr_rar_dl_grant grant;
 	int cfi = 0;
 	int ret = pdcch_dl_grant(words, n, start, sf, &cfi, rnti, &grant, &control);

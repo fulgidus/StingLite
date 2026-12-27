@@ -4,8 +4,9 @@
  *
  * On-device PUSCH encoder (Msg3 and later grants), ported from srsRAN: CRC24A, turbo, rate match, scramble,
  * modulate, DFT precode, DM-RS, IFFT+CP; then 15.36 -> 40 MS/s linear interpolation (pie_pack_uplink_words_flash).
- * Derived from srsRAN 4G: tcod_encode_adapted is srsRAN's srsran_tcod_encode (turbocoder.c), trimmed; the other
- * steps call this folder's srsRAN-derived files or were written for this project.
+ * Derived from srsRAN 4G: tcod_encode_adapted is srsRAN's srsran_tcod_encode (turbocoder.c), trimmed;
+ * pusch_cqi_long is its encode_cqi_long (uci.c) with srsran_convcoder_encode and srsran_rm_conv_tx folded in; the
+ * other steps call this folder's srsRAN-derived files or were written for this project.
  */
 #include <string.h>
 #include <math.h>
@@ -17,17 +18,7 @@
 #include <esp_sdr/dl_decode.h>
 #include <esp_sdr/msg3_real.h>
 
-#include "srsran/phy/fec/crc.h"
-#include "srsran/phy/fec/cbsegm.h"
-#include "srsran/phy/fec/turbo/turbocoder.h"
-#include "srsran/phy/fec/turbo/tc_interl.h"
-#include "srsran/phy/fec/turbo/rm_turbo.h"
-#include "srsran/phy/phch/ra.h"
-#include "srsran/phy/common/sequence.h"
-#include "srsran/phy/common/zc_sequence.h"
-#include "srsran/phy/modem/modem_table.h"
-#include "srsran/phy/modem/mod.h"
-#include "srsran/phy/utils/bit.h"
+#include "srsran.h"
 
 #include "lte_phy_internal.h"
 
@@ -168,22 +159,20 @@ static int pusch_fill_dmrs(struct pusch_dmrs_cache *c, cplxf (*dst)[96], struct 
   return 0;
 }
 
-static int msg3_prepare_dmrs(uint32_t l_crbs, uint32_t slot, uint32_t pci, uint32_t n_dmrs)
-{
-  if (lte_phy_mem_init() != 0) return -ENOMEM;
-  return pusch_fill_dmrs(&dmrs_live, g_msg3_state->dmrs, &pusch_dmrs, l_crbs, slot, pci, n_dmrs);
-}
-
 /* 36.213 Table 8.6.3-3 beta_offset^CQI in eighths, indexed by betaOffset-CQI-Index. */
 static const uint8_t beta_cqi_eighths[16] = {
   0, 0, 9, 10, 11, 13, 14, 16, 18, 20, 23, 25, 28, 32, 40, 50,
 };
 
+/* 36.213 Table 8.6.3-2 beta_offset^RI in eighths, indexed by betaOffset-RI-Index. */
+static const uint8_t beta_ri_eighths[13] = {10, 13, 16, 20, 25, 32, 40, 50, 64, 80, 101, 127, 160};
+
 static bool pusch_cqi_valid(const struct esp_sdr_pusch_allocation *grant)
 {
-  return grant->cqi_len == 0U ||
-         (grant->cqi_len <= 11U && grant->beta_cqi_index >= 2U && grant->beta_cqi_index <= 15U &&
-          grant->cqi_bits < (1U << grant->cqi_len));
+  return (grant->cqi_len == 0U && grant->ri_len == 0U) ||
+         (grant->cqi_len >= 1U && grant->cqi_len <= 56U && grant->beta_cqi_index >= 2U &&
+          grant->beta_cqi_index <= 15U && grant->cqi_bits < (1ULL << grant->cqi_len) && grant->ri_len <= 1U &&
+          grant->ri_bit <= 1U && grant->beta_ri_index < sizeof(beta_ri_eighths));
 }
 
 /* 36.212 5.2.2.6 Q'_CQI (L = 0 for O <= 11, N_symb = 12); betas are multiples of 1/8, so integer math matches
@@ -204,19 +193,20 @@ static uint32_t pusch_ack_q_prime(uint32_t M, uint32_t K)
   return MIN(q_prime, 4U * M);
 }
 
-/* 36.212 5.2.2.8: HARQ-ACK group k at row M-1-k/4 of column 2, 9, 8, 3 (k mod 4), overwriting data; after
- * scrambling (36.211 5.3.1) y repeats the previous bit and each x is 1. */
+/* 36.212 5.2.2.8: HARQ-ACK group k at row M-1-k/4 of column 2, 9, 8, 3 (k mod 4), overwriting data (RI: columns
+ * 1, 10, 7, 4, around which the data was written); after scrambling (36.211 5.3.1) y repeats the previous bit and
+ * each x is 1. */
+static const uint8_t ack_columns[4] = {2, 9, 8, 3}, ri_columns[4] = {1, 10, 7, 4};
 static void pusch_ack_place(uint8_t *bits, uint32_t M, uint32_t Qm, uint32_t q_prime,
-                            bool scrambled)
+                            bool scrambled, const uint8_t column[4], uint8_t bit)
 {
-  static const uint8_t column[4] = {2, 9, 8, 3};
   for (uint32_t k = 0; k < q_prime; k++) {
     uint8_t *group = bits + (column[k % 4U] * M + M - 1U - k / 4U) * Qm;
     if (scrambled) {
       group[1] = group[0];
       memset(group + 2, 1, Qm - 2U);
     } else {
-      group[0] = 1;
+      group[0] = bit;
     }
   }
 }
@@ -241,23 +231,56 @@ static void pusch_cqi_encode(uint8_t *out, uint32_t q_cqi, uint32_t O, uint32_t 
   for (uint32_t i = 0; i < q_cqi; i++) out[i] = code[i % 32U];
 }
 
-/* Build the interleaved (unscrambled) PUSCH bits: coded CQI then data rate-matched to G = 12*M*Qm - Q_CQI
- * (36.212 5.2.2.7); ACK punctures. Returns Q'_ACK (0 without ACK) or -errno. */
-static int ulsch_build_interleaved_crc(uint8_t *dst, int tbs, uint32_t M, uint32_t Qm, uint32_t rv,
-                                       const uint8_t *mac_pdu, const uint8_t *request,
-                                       const struct esp_sdr_pusch_allocation *uci, srsran_crc_t *crc24a)
+/* 36.212 5.2.2.6.4 for O > 11: CRC8, then the tail-biting convolutional code (133, 171, 165 octal) rate matched
+ * to q_cqi bits (5.1.4.2): sub-block interleaved streams, circularly read; o_0 is cqi_bits' bit O-1. */
+static void pusch_cqi_long(uint8_t *out, uint32_t q_cqi, uint32_t O, uint64_t cqi_bits)
+{
+  static const uint8_t perm[32] = {1, 17, 9, 25, 5, 21, 13, 29, 3, 19, 11, 27, 7, 23, 15, 31,
+                                   0, 16, 8, 24, 4, 20, 12, 28, 2, 18, 10, 26, 6, 22, 14, 30};
+  static const uint8_t poly[3] = {0x6D, 0x4F, 0x57};
+  uint8_t c[64 + 8], w[3 * 32 * 3];
+  const uint32_t n = O + 8U, rows = (n + 31U) / 32U, dummy = 32U * rows - n;
+  srsran_crc_t crc8;
+  uint32_t k = 0;
+
+  for (uint32_t i = 0; i < O; i++) c[i] = (uint8_t)((cqi_bits >> (O - 1U - i)) & 1U);
+  srsran_crc_init(&crc8, 0x19B, 8);
+  srsran_crc_attach(&crc8, c, (int)O);
+  for (uint32_t s = 0; s < 3U; s++) {
+    for (uint32_t col = 0; col < 32U; col++) {
+      for (uint32_t r = 0; r < rows; r++) {
+        const uint32_t idx = r * 32U + perm[col];
+        if (idx < dummy) continue;
+        uint32_t sr = 0; /* the register at bit idx - dummy: the last 6 bits wrap (tail-biting) */
+        for (uint32_t t = 7; t-- > 0;) sr = sr << 1 | c[(idx - dummy + n - t) % n];
+        w[k++] = (uint8_t)__builtin_parity(sr & poly[s]);
+      }
+    }
+  }
+  for (uint32_t i = 0; i < q_cqi; i++) out[i] = w[i % k];
+}
+
+/* Build the interleaved (unscrambled) PUSCH bits: coded CQI then data rate-matched to G = 12*M*Qm - Q_CQI - Q_RI
+ * (36.212 5.2.2.7), around the RI; ACK punctures. tbs 0: CQI and RI only (5.2.4). Returns Q'_RI << 16 | Q'_ACK or -errno. */
+static int ulsch_build_interleaved(uint8_t *dst, int tbs, uint32_t M, uint32_t Qm, uint32_t rv,
+                                   const uint8_t *mac_pdu, const uint8_t *request,
+                                   const struct esp_sdr_pusch_allocation *uci)
 {
   const uint32_t e_bits = 12U * M * Qm;
-  srsran_cbsegm_t cbs;
-  if (srsran_cbsegm(&cbs, (uint32_t)tbs) != 0 || cbs.C != 1U) return -EINVAL;
+  srsran_cbsegm_t cbs = {0};
+  if (tbs != 0 && (srsran_cbsegm(&cbs, (uint32_t)tbs) != 0 || cbs.C != 1U)) return -EINVAL;
 
   const uint32_t long_cb = cbs.K1;
-  uint32_t q_cqi = 0;
+  uint32_t q_cqi = 0, q_ri = 0; /* q_ri: Q'_RI */
   if (uci && uci->cqi_len) {
-    q_cqi = Qm * pusch_cqi_q_prime(uci->cqi_len, uci->beta_cqi_index, M, long_cb, 0);
-    if (q_cqi >= e_bits) {
-      return -EINVAL; /* No room left for the transport block. */
+    const uint32_t O = uci->cqi_len + (uci->cqi_len > 11U ? 8U : 0U);
+    if (uci->ri_len) { /* UCI only: beta_RI / beta_CQI over O + L */
+      const uint64_t num = 12ULL * M * beta_ri_eighths[uci->beta_ri_index];
+      const uint64_t den = tbs ? 8ULL * long_cb : (uint64_t)beta_cqi_eighths[uci->beta_cqi_index] * O;
+      q_ri = MIN((uint32_t)((num + den - 1U) / den), 4U * M);
     }
+    q_cqi = Qm * (tbs ? pusch_cqi_q_prime(O, uci->beta_cqi_index, M, long_cb, q_ri) : 12U * M - q_ri);
+    if (tbs != 0 && q_cqi + Qm * q_ri >= e_bits) return -EINVAL; /* No room left for the transport block. */
   }
   const uint32_t coded_len = 3U * long_cb + 12U;
   size_t mark = pusch_arena_mark();
@@ -266,6 +289,7 @@ static int ulsch_build_interleaved_crc(uint8_t *dst, int tbs, uint32_t M, uint32
   uint8_t *bufB = pusch_arena_alloc(coded_len);
   int ret = -ENOMEM;
   if (!bufA || !bufB) goto out;
+  if (tbs == 0) goto interleave;
   if (!mac_pdu) {
     ret = esp_sdr_msg3_mac_pdu(bufA, (uint32_t)tbs / 8U, request);
     if (ret != 0) goto out;
@@ -275,13 +299,7 @@ static int ulsch_build_interleaved_crc(uint8_t *dst, int tbs, uint32_t M, uint32
   srsran_bit_unpack_vector(mac_pdu, bufB, tbs);
   memset(bufA, 0, long_cb);
   memcpy(bufA, bufB, tbs);
-  if (crc24a) {
-    srsran_crc_attach(crc24a, bufA, tbs);
-  } else {
-    srsran_crc_t crc_tb;
-    srsran_crc_init(&crc_tb, 0x1864CFB, 24);
-    srsran_crc_attach(&crc_tb, bufA, tbs);
-  }
+  srsran_crc_attach(crc24a_live, bufA, tbs);
 
   size_t mark_interl = pusch_arena_mark();
   srsran_tc_interl_t interl;
@@ -295,23 +313,30 @@ static int ulsch_build_interleaved_crc(uint8_t *dst, int tbs, uint32_t M, uint32
   const uint32_t wlen = 3U * ((long_cb + 4U + 31U) / 32U) * 32U;
   uint8_t *wbuf = pusch_arena_alloc(wlen);
   if (!wbuf) goto out;
-  if (q_cqi) pusch_cqi_encode(bufA, q_cqi, uci->cqi_len, uci->cqi_bits);
-  if (srsran_rm_turbo_tx(wbuf, wlen, bufB, coded_len, bufA + q_cqi, e_bits - q_cqi, 0) < 0 ||
-      (rv != 0 &&
-       srsran_rm_turbo_tx(wbuf, wlen, bufB, coded_len, bufA + q_cqi, e_bits - q_cqi, rv) < 0)) {
+  const uint32_t g_bits = e_bits - q_cqi - Qm * q_ri;
+  if (srsran_rm_turbo_tx(wbuf, wlen, bufB, coded_len, bufA + q_cqi, g_bits, 0) < 0 ||
+      (rv != 0 && srsran_rm_turbo_tx(wbuf, wlen, bufB, coded_len, bufA + q_cqi, g_bits, rv) < 0)) {
     ret = -EINVAL;
     goto out;
   }
 
-  /* 36.212 5.2.2.8 channel interleaver: groups fill 12 columns row by row and are read column by column;
-   * HARQ-ACK then punctures the last rows (no RI). */
-  for (uint32_t j = 0; j < M; j++) {
-    for (uint32_t i = 0; i < 12U; i++) memcpy(dst + (i * M + j) * Qm, bufA + (j * 12U + i) * Qm, Qm);
+interleave:
+  if (q_cqi && uci->cqi_len > 11U) pusch_cqi_long(bufA, q_cqi, uci->cqi_len, uci->cqi_bits);
+  else if (q_cqi) pusch_cqi_encode(bufA, q_cqi, uci->cqi_len, (uint32_t)uci->cqi_bits);
+  /* 36.212 5.2.2.8 channel interleaver: groups fill 12 columns row by row, skipping the RI's (rows M-1-k/4 of
+   * columns 1, 10, 7, 4), and are read column by column; HARQ-ACK then punctures the last rows. */
+  for (uint32_t j = 0, g = 0; j < M; j++) {
+    for (uint32_t i = 0; i < 12U; i++) {
+      const uint32_t slot = i == 1U ? 0U : i == 10U ? 1U : i == 7U ? 2U : i == 4U ? 3U : 4U;
+      if (slot < 4U && 4U * (M - 1U - j) + slot < q_ri) continue;
+      memcpy(dst + (i * M + j) * Qm, bufA + g++ * Qm, Qm);
+    }
   }
-  ret = 0;
+  pusch_ack_place(dst, M, Qm, q_ri, false, ri_columns, uci ? uci->ri_bit : 0U);
+  ret = (int)(q_ri << 16);
   if (uci && uci->ack_len) {
-    ret = (int)pusch_ack_q_prime(M, long_cb);
-    pusch_ack_place(dst, M, Qm, (uint32_t)ret, false);
+    ret += (int)pusch_ack_q_prime(M, long_cb);
+    pusch_ack_place(dst, M, Qm, (uint32_t)ret & 0xffffU, false, ack_columns, !uci->nack);
   }
 
 out:
@@ -319,28 +344,22 @@ out:
   return ret;
 }
 
-static int ulsch_build_interleaved(uint8_t *dst, int tbs, uint32_t M, uint32_t Qm, uint32_t rv,
-                                   const uint8_t *mac_pdu, const uint8_t *request,
-                                   const struct esp_sdr_pusch_allocation *uci)
-{
-  return ulsch_build_interleaved_crc(dst, tbs, M, Qm, rv, mac_pdu, request, uci, NULL);
-}
-
 /* Precompute the pending CCCH message for the two cell grant families. */
 static uint8_t rach_bits[4][2][12 * 48 * 2];
 static uint8_t rach_request[ESP_SDR_MSG3_CCCH_BYTES];
-static bool rach_bits_ready, rach_fixture;
+static bool rach_bits_ready;
 
 static bool rach_cache_matches(const uint8_t *request)
 {
-  return rach_bits_ready && (request ? !rach_fixture &&
-         memcmp(rach_request, request, sizeof(rach_request)) == 0 : rach_fixture);
+  return rach_bits_ready && memcmp(rach_request, request, sizeof(rach_request)) == 0;
 }
 
 static int rach_bit_cache_index(uint32_t l_crbs, uint32_t mcs)
 {
+#if !CONFIG_LTE_CELL_20MHZ /* that phone prepares none: their 9 KB stay out of its image */
   if (l_crbs == 3 && mcs == 0) return 0;
   if (l_crbs == 4 && mcs == 5) return 1;
+#endif
   return -1;
 }
 
@@ -350,6 +369,7 @@ int msg3_real_prepare_rach_request(const uint8_t *request)
   esp_sdr_seq_pregen();
   int worker = sdr_phy_worker_start();
   if (worker != 0) return worker;
+  if (lte_phy_mem_init() != 0) return -ENOMEM;
   if (rach_cache_matches(request)) return 0;
 
   rach_bits_ready = false;
@@ -364,8 +384,7 @@ int msg3_real_prepare_rach_request(const uint8_t *request)
     }
     if (ret != 0) return ret;
   }
-  if (request) memcpy(rach_request, request, sizeof(rach_request));
-  rach_fixture = request == NULL;
+  memcpy(rach_request, request, sizeof(rach_request));
   rach_bits_ready = true;
   return 0;
 }
@@ -374,18 +393,20 @@ int msg3_real_prepare_dmrs(uint32_t l_crbs, uint32_t slot, uint32_t pci)
 {
   if (l_crbs < 1U || l_crbs > 8U || slot >= 20U || pci > 503U) return -EINVAL;
   g_msg3_ready = false;
-  return msg3_prepare_dmrs(l_crbs, slot, pci, 0U);
+  if (lte_phy_mem_init() != 0) return -ENOMEM;
+  return pusch_fill_dmrs(&dmrs_live, g_msg3_state->dmrs, &pusch_dmrs, l_crbs, slot, pci, 0U);
 }
 
 static int pusch_tbs(const struct esp_sdr_pusch_allocation *grant)
 {
   uint32_t l_crbs = grant->rb_count, rb_start = grant->rb_start, n_rb_ul = grant->bandwidth_prbs;
-  if (l_crbs < 1U || l_crbs > 8U || n_rb_ul > N_IFFT / SRSRAN_NRE ||
+  if (l_crbs < 1U || l_crbs > 8U || l_crbs == 7U /* no uplink width of LTE, 36.211 5.3.3 */ || n_rb_ul > N_IFFT / SRSRAN_NRE ||
       l_crbs > n_rb_ul || rb_start > n_rb_ul - l_crbs || grant->rv > 3U ||
       grant->slot >= 20U || grant->pci > 503U || grant->n_dmrs >= ARRAY_SIZE(pusch_n_dmrs2) ||
       !pusch_cqi_valid(grant) || grant->ack_len > (grant->cqi_len == 0U)) {
     return -EINVAL;
   }
+  if (grant->mcs == 29U && grant->cqi_len && !grant->tbs_bytes) return 0; /* aperiodic CQI only (36.213 8.6.2) */
   int tbs_idx = srsran_ra_tbs_idx_from_mcs(grant->mcs, false, true);
   if (grant->tbs_bytes) {
     enum { max_tb_bytes = (6144 - 24) / 8 }; /* One turbo block with a 24-bit CRC. */
@@ -406,8 +427,7 @@ static int pusch_encode_to(const struct esp_sdr_pusch_allocation *grant,
   if (tbs < 0) return tbs;
   if (mac_pdu && mac_size != (size_t)tbs / 8U) return -EMSGSIZE;
   /* No uplink 64QAM in category 1: Qm' = min(4, Qm), the TBS still from the MCS (36.213 8.6.1). */
-  srsran_mod_t mod = mcs > 10U && mcs <= 28U ? SRSRAN_MOD_16QAM : SRSRAN_MOD_QPSK;
-  uint32_t Qm = mod == SRSRAN_MOD_QPSK ? 2U : 4U;
+  uint32_t Qm = mcs > 10U && mcs <= 28U ? 4U : 2U;
   uint32_t M = l_crbs * SRSRAN_NRE;
   uint32_t n_re = M * 12U;
   uint32_t e_bits = n_re * Qm;
@@ -422,12 +442,13 @@ static int pusch_encode_to(const struct esp_sdr_pusch_allocation *grant,
   }
   int q_ack = 0;
   if (interleaved == scrambled) {
-    q_ack = ulsch_build_interleaved_crc(scrambled, tbs, M, Qm, rv, mac_pdu, request, grant, crc24a_live);
+    q_ack = ulsch_build_interleaved(scrambled, tbs, M, Qm, rv, mac_pdu, request, grant);
     if (q_ack < 0) return q_ack;
   }
   uint32_t seed = ((uint32_t)grant->rnti << 14) + ((n_s / 2U) << 9) + n_id_cell;
   srsran_sequence_apply_bit(interleaved, scrambled, e_bits, seed);
-  pusch_ack_place(scrambled, M, Qm, (uint32_t)q_ack, true);
+  pusch_ack_place(scrambled, M, Qm, (uint32_t)q_ack & 0xffffU, true, ack_columns, 0);
+  pusch_ack_place(scrambled, M, Qm, (uint32_t)q_ack >> 16, true, ri_columns, 0);
 
   cplxf *symbols = pusch_arena_alloc(sizeof(cplxf) * n_re);
   if (!symbols) return -ENOMEM;
@@ -439,28 +460,16 @@ static int pusch_encode_to(const struct esp_sdr_pusch_allocation *grant,
       symbols[i] = re + im * I;
     }
   } else {
-    srsran_modem_table_t table;
-    srsran_modem_table_init(&table);
-    if (srsran_modem_table_lte(&table, mod)) return -EINVAL;
-    srsran_mod_modulate(&table, scrambled, (cf_t *)symbols, e_bits);
-  }
-  if (ul_precode_supported((int)M)) { /* the fixed Stockham precoder (ul_precode.c), 12..96 */
-    for (int sym = 0; sym < 12; sym++) {
-      (void)ul_precode((const float *)(symbols + (uint32_t)sym * M), (float *)(st->precoded + (uint32_t)sym * M),
-                       (int)M);
+    /* 16QAM (36.211 table 7.1.3-1): the signs, then the levels of I and Q. */
+    const float level[2] = {1.0f / sqrtf(10.0f), 3.0f / sqrtf(10.0f)};
+    for (uint32_t i = 0; i < n_re; i++) {
+      const uint8_t *b = scrambled + 4 * i;
+      symbols[i] = (b[0] ? -level[b[2]] : level[b[2]]) + (b[1] ? -level[b[3]] : level[b[3]]) * I;
     }
-  } else {
-    dft_ctx_t precoder_ctx;
-    if (dft_ctx_init(&precoder_ctx, (int)M)) return -EINVAL;
-    float inv_dft_scale = 1.0f / sqrtf((float)M);
-    for (int sym = 0; sym < 12; sym++) {
-      cplxf *row = st->precoded + (uint32_t)sym * M;
-      dft_run(&precoder_ctx, symbols + (uint32_t)sym * M, row, 0);
-      for (uint32_t i = 0; i < M; i++) {
-        float re = crealf(row[i]) * inv_dft_scale;
-        float im = cimagf(row[i]) * inv_dft_scale;
-        row[i] = re + im * I;
-      }
+  }
+  for (int sym = 0; sym < 12; sym++) {
+    if (ul_precode((const float *)(symbols + (uint32_t)sym * M), (float *)(st->precoded + (uint32_t)sym * M), (int)M) != 0) {
+      return -EINVAL;
     }
   }
 
@@ -533,20 +542,18 @@ struct staged_uplink {
 };
 
 /* The pack is PIE (59 us vs 269 per symbol in C), the transform too (33.5k vs 60k cycles per 20 MHz symbol, at most
- * 3 LSB of int16 off the C one). NULL: the C one. */
+ * 3 LSB of int16 off the C one, lte_ul_symbol_sc16). */
 #include "pie_kernels.h"
-static msg3_transform_kernel_fn render_transform = pie_ul_symbol_sc16;
 
 /* Both CPUs write disjoint DAC samples; bounds per symbol so job order does not matter. */
 static __attribute__((section(".iram1.lte_render")))
 void render_uplink_symbol(const struct staged_uplink *job, int symbol, unsigned worker)
 {
-  const msg3_transform_kernel_fn transform = render_transform ? render_transform : lte_ul_symbol_sc16;
   unsigned in_slot = (unsigned)symbol % 7U;
   unsigned slot = (unsigned)symbol / 7U;
   unsigned native_start = slot * samples_per_slot + in_slot * 1096U + (in_slot ? 8U : 0U);
   int16_t *scratch = job->scratch[worker];
-  unsigned length = transform(&job->symbols[symbol], symbol, job->cfo_step, native_start, scratch);
+  unsigned length = pie_ul_symbol_sc16(&job->symbols[symbol], symbol, job->cfo_step, native_start, scratch);
   const int16_t *td = scratch + 2 * (1024 + 80 - length);
   unsigned first = native_start * RESAMP_UP;
   unsigned begin = (first + MSG3_STAGED_RESAMP_DOWN - 1) / MSG3_STAGED_RESAMP_DOWN;
@@ -864,7 +871,7 @@ int msg3_real_stage_set_dmrs(unsigned n_dmrs)
   }
   if (n_dmrs == pusch_dmrs.n_dmrs) return 0;
   msg3_frame_staged = false;
-  int ret = msg3_prepare_dmrs(pusch_dmrs.l_crbs, pusch_dmrs.slot, pusch_dmrs.pci, n_dmrs);
+  int ret = pusch_fill_dmrs(&dmrs_live, g_msg3_state->dmrs, &pusch_dmrs, pusch_dmrs.l_crbs, pusch_dmrs.slot, pusch_dmrs.pci, n_dmrs);
   if (ret != 0) return ret;
   bool second = false;
   ret = sdr_phy_worker_start();
@@ -1280,44 +1287,6 @@ int msg3_real_fire_staged_at(uint32_t target_cycle, uint32_t frequency_mhz)
   return ret;
 }
 
-static float stage_fixed_gain;
-
-static int fixed_gain_transform(const struct lte_ul_symbol *allocation, int symbol, float cfo_step,
-                                unsigned native_start, int16_t *samples)
-{
-  return lte_ul_symbol_sc16_gain(allocation, stage_fixed_gain, symbol, cfo_step, native_start,
-                                 samples);
-}
-
-/* gain 0: each symbol at its own peak; else one gain for the frame. */
-static int stage_pucch1a_frame(const struct lte_pucch1a_frame *frame, unsigned bandwidth_prbs,
-                               float gain, float cfo_hz, size_t counts[3])
-{
-  struct staged_uplink job = {0};
-  int ret = bind_uplink_banks(&job, cfo_hz, NULL);
-  if (ret != 0) return ret;
-  const msg3_transform_kernel_fn transform = render_transform;
-  if (gain != 0.0f) {
-    stage_fixed_gain = gain;
-    render_transform = fixed_gain_transform;
-  }
-  for (unsigned i = 0; i < 14; i++) {
-    job.symbols[i] = (struct lte_ul_symbol){
-      .bins = frame->symbols[i],
-      .count = 12,
-      .first_subcarrier = (int)frame->prb[i / 7] * 12 - (int)bandwidth_prbs * 6,
-    };
-  }
-  msg3_frame_staged = false;
-  int symbols_here = 14;
-  if (sdr_phy_worker_start() == 0 && sdr_phy_worker_submit_if_idle(render_second_slot, &job)) symbols_here = 7;
-  for (int i = 0; i < symbols_here; i++) render_uplink_symbol(&job, i, 0);
-  if (symbols_here == 7) sdr_phy_worker_join();
-  render_transform = transform;
-  memcpy(counts, lte_ul_dac_counts, sizeof(lte_ul_dac_counts));
-  return 0;
-}
-
 int esp_sdr_pucch1a_stage(const struct esp_sdr_pucch1a_config *cfg, bool ack,
                           float cfo_hz, size_t counts[3])
 {
@@ -1326,20 +1295,21 @@ int esp_sdr_pucch1a_stage(const struct esp_sdr_pucch1a_config *cfg, bool ack,
   struct lte_pucch1a_frame frame;
   int ret = lte_pucch1a_build(cfg, ack, &frame);
   if (ret != 0) return ret;
-  return stage_pucch1a_frame(&frame, cfg->bandwidth_prbs, 0.0f, cfo_hz, counts);
-}
-
-/* One gain puts the sum's largest sample at the single-resource peak (400 DAC steps). */
-int esp_sdr_pucch1a_stage_sum(const struct esp_sdr_pucch1a_config *cfg, const uint16_t *resources,
-                              unsigned count, bool ack, float cfo_hz, size_t counts[3])
-{
-  if (msg3_stage_running) return -EBUSY;
-  if (!cfg || !counts || cfg->bandwidth_prbs > 85 || !isfinite(cfo_hz)) return -EINVAL;
-  struct lte_pucch1a_frame frame;
-  int ret = lte_pucch1a_build_sum(cfg, resources, count, ack, &frame);
+  struct staged_uplink job = {0};
+  ret = bind_uplink_banks(&job, cfo_hz, NULL);
   if (ret != 0) return ret;
-  const bool single = (frame.kept & (frame.kept - 1U)) == 0;
-  if (!single && !(frame.peak > 0.0f && frame.unit_peak > 0.0f)) return -EINVAL;
-  return stage_pucch1a_frame(&frame, cfg->bandwidth_prbs, single ? 0.0f : 400.0f * 64.0f / frame.peak,
-                             cfo_hz, counts);
+  for (unsigned i = 0; i < 14; i++) {
+    job.symbols[i] = (struct lte_ul_symbol){
+      .bins = frame.symbols[i],
+      .count = 12,
+      .first_subcarrier = (int)frame.prb[i / 7] * 12 - (int)cfg->bandwidth_prbs * 6,
+    };
+  }
+  msg3_frame_staged = false;
+  int symbols_here = 14;
+  if (sdr_phy_worker_start() == 0 && sdr_phy_worker_submit_if_idle(render_second_slot, &job)) symbols_here = 7;
+  for (int i = 0; i < symbols_here; i++) render_uplink_symbol(&job, i, 0);
+  if (symbols_here == 7) sdr_phy_worker_join();
+  memcpy(counts, lte_ul_dac_counts, sizeof(lte_ul_dac_counts));
+  return 0;
 }

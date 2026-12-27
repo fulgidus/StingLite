@@ -31,8 +31,9 @@ void cs_pss_value(int nid2, int n, float *re, float *im);
 float cs_cic_by(float f, int d);
 #define cs_cic(f) cs_cic_by(f, CS_DEC)
 
-#define CS_PSS_FLOATS 6144	/* two blocks of 24 KB, aligned to 8 bytes: the references' spectra (p) and work (w) */
-void pss_init(float *p, float *w);
+#define CS_PSS_FLOATS 6144	/* the work (w), 16-byte aligned */
+#define CS_PSS_REFS 3072	/* the references' spectra (p), as floats of memory */
+void pss_init(int16_t *p, float *w);
 void pss_refs(bool nr);	/* the references: LTE's (pss_init) or 5G NR's */
 /* Raw receive words (I bits 19:10, Q 9:0) from sample phase: mean removed, CIC2 / 16; complex (re, im) pairs. */
 int cs_decimate_by(const uint32_t *words, int n, int d, int phase, float *out); /* CIC2 / d */
@@ -79,7 +80,9 @@ int cs_identify(const float *x0, int n0, const float *x1, int n1, const struct p
 #define NR_PSS_LEN 177
 struct nr_cell {
 	int pci, ssb, sfn;	/* ssb: the block's index (beam) */
-	int kssb, scs, coreset0, ss0;	/* the MIB; scs: of SIB1 (kHz); kssb >= 24: no SIB1 here */
+	int half, at;		/* the half frame; the raw word where the PSS starts (after its prefix) */
+	float turn;		/* the SSS's phase from the PSS's (turns) */
+	int kssb, scs, dmrs, coreset0, ss0;	/* the MIB; scs: of SIB1 (kHz); dmrs: its first pilot symbol; kssb >= 24: no SIB1 here */
 	bool barred, mib;	/* mib: the PBCH's CRC agrees (else only pci and sss count) */
 	float sss, cfo_hz, signal_db, snr_db;	/* cfo_hz: SSB centre - expected */
 };

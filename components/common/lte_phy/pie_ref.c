@@ -152,7 +152,7 @@ int pie_ul_symbol_sc16(const struct lte_ul_symbol *allocation, int sym_idx, floa
     float magnitude = fabsf(crealf(grid[i])) + fabsf(cimagf(grid[i]));
     if (magnitude > peak_grid) peak_grid = magnitude;
   }
-  const float input_scale = 24576.0f / peak_grid;
+  const float input_scale = 16383.0f / peak_grid;
   pie_zero(body, 2 * fft_size * sizeof(*body) / 16U);
   uint32_t l1 = 0;
   for (uint32_t i = 0; i < allocation->count; i++) {

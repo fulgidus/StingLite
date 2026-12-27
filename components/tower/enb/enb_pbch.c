@@ -7,7 +7,7 @@
  *   frame is independently decodable; the segment carries the SFN's 2 LSBs. */
 #include "enb_pbch.h"
 
-#include "srsran/phy/common/sequence.h"
+#include "srsran.h"
 
 #ifndef M_SQRT1_2
 #define M_SQRT1_2 0.70710678118654752440

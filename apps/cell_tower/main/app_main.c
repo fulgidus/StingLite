@@ -37,13 +37,13 @@
  * band's downlink (2110-2170 MHz), so a phone cannot camp on an image and send its uplink 40 MHz off. */
 #define TOWER_DL_MHZ 2140U
 #define M4_UL_MHZ    (TOWER_DL_MHZ - 190U)   /* band 1 duplex spacing: 1950 MHz (EARFCN 18300) */
-#define M4_RX_GAIN   20
+#define M4_RX_GAIN   35
 #ifndef TOWER_CRS_SF
 #define TOWER_CRS_SF 0x200    /* the cell's CRS-only subframes (bits 4, 9): 9. Without it a phone's time and frequency
 			       * loops run free, and it is lost 2 us (10 s) after each attach. 4 needs heap and staging time */
 #endif
 #define TOWER_PEAK   500         /* DAC amplitude of the strongest sample (<= 511) */
-#define TOWER_GAIN   17          /* TX power ladder 0..17 */
+#define TOWER_GAIN   14          /* TX power ladder 0..17, 2 dB a step; enb_sib2.h's referenceSignalPower goes with it */
 
 /* The carrier comes from this board's crystal correction (board_xtal NVS, as cell_scan measures and stores it): a
  * commercial UE only takes a carrier within ~4 ppm of its reference, which follows the last cell it camped on, even

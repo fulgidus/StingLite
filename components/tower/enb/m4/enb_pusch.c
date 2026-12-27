@@ -1,23 +1,19 @@
-/* SPDX-FileCopyrightText: Copyright (C) 2013-2026 Software Radio Systems Limited */
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
-/* Written for this project except turbo and map_dec's trellis, which follow srsRAN 4G's turbo decoder
- * (turbodecoder_iter.h). See enb_pusch.h. Portable C on three vector kernels (enb_pusch_pie.h).
+/* See enb_pusch.h. Portable C on a vector kernel (enb_pusch_pie.h); the turbo decoder is lte_phy's (turbo.c).
  *
  * Front end: per 8 words one table complex multiply-accumulate each (as enb_prach.c), then the block sum times a
  * float phasor. Back end: the direct DFT of all symbols bin pair by bin pair (one int16 phasor for all), then per
- * symbol equalizer, mixed-radix inverse DFT and soft bits in float; turbo decoding in int16. */
+ * symbol equalizer, mixed-radix inverse DFT and soft bits in float. */
 #include "enb_pusch.h"
 #include "enb_pusch_pie.h"
+#include "turbo.h"
 
 #include <complex.h>
 #include <math.h>
 #include <stdbool.h>
 #include <string.h>
 
-#include "srsran/phy/common/sequence.h"
-#include "srsran/phy/common/zc_sequence.h"
-#include "srsran/phy/fec/cbsegm.h"
-#include "srsran/phy/utils/primes.h"
+#include "srsran.h"
 
 #define TAU   6.283185307179586
 #define FS    16000000.0
@@ -295,84 +291,9 @@ static void idft(const float *in, float *out, int n, int s, const float *tw)
 	}
 }
 
-/* The hard decisions of l and their CRC24A (over the block and its CRC: 0): 1 when valid and not all zero. */
-static int check(const int16_t *l, uint8_t *out, int K)
-{
-	uint32_t r = 0, byte = 0, any = 0;
-	for (int i = 0; i < K; i++) {
-		const uint32_t bit = l[i] > 0;
-		byte = byte << 1 | bit;
-		r = r << 1 ^ (((r >> 23) ^ bit) & 1U ? 0x864cfbU : 0U);
-		if (i % 8 == 7) out[i / 8] = (uint8_t)byte;
-		if (i < K - 24) any |= bit;
-	}
-	return any && (r & 0xffffffU) == 0;
-}
-
-/* The max-log-MAP decoder of srsRAN's trellis over windows of TW bits: each window's backward metrics are trained
- * from TW bits beyond it (or from the terminated tail), so only 8 x (2 TW + 2) of them are kept. x: systematic plus a
- * priori soft bits, y: parity, K + 3 each (the tail). |x| <= XMAX: the metrics stay below 2^15 over a window. The K
- * output LLRs go to out[QPP(k)] (f1, f2; 1, 0: in order). */
-#define TW   32
-#define XMAX 255
-static const int16_t map_sign[5][8] = {{-256, 256, 256, -256, -256, 256, 256, -256}, {-1, 1, -1, 1, 1, -1, 1, -1},
-				       {-256, 256, -256, 256, 256, -256, 256, -256}, {-1, -1, 1, 1, 1, 1, -1, -1},
-				       {-1, 0, -1, 0, 0, -1, 0, -1}};
-static void map_dec(const int16_t *x, const int8_t *y, int K, int16_t *bw, int16_t *out, unsigned f1, unsigned f2)
-{
-	struct enb_pusch_map w = {.out = out, .step = (f1 + f2) % (unsigned)K, .delta = 2U * f2 % (unsigned)K, .K = (uint32_t)K};
-	memcpy(w.sign, map_sign, sizeof(w.sign));
-	for (int i = 1; i < 8; i++) w.al[i] = -10000;   /* both ends of the block in state 0 */
-	for (int a = 0; a < K; a += TW) {
-		const int s = a + 2 * TW < K ? a + 2 * TW : K + 3;
-		for (int i = 1; i < 8 && s > K; i++) w.end[i] = -10000;
-		w.n = s - 1 - a;   /* beta_k for k = s - 1 .. a + 1 */
-		w.bw = bw + 8 * (w.n - 1);
-		w.x = x + s - 1;
-		w.y = y + s - 1;
-		enb_pusch_beta_core(&w);
-		w.n = a + TW < K ? TW : K - a;
-		w.bw = bw;
-		w.x = x + a;
-		w.y = y + a;
-		enb_pusch_alpha_core(&w);
-	}
-}
-
 static inline int16_t clip(int v, int lim)
 {
 	return (int16_t)(v > lim ? lim : v < -lim ? -lim : v);
-}
-
-/* srsRAN's turbo iteration (turbodecoder_iter.h) on map_dec. d: the three streams of K + 4 soft bits (+: bit 1; 36.212
- * 5.1.3.2.2's tail); x: K + 3, a1, e1: K int16s; bw: 8 x (2 TW + 2), 16-byte aligned. Stops at the first CRC-valid,
- * non-zero block. 1, or 0. */
-extern const uint32_t f1_list[], f2_list[];
-static int turbo(int8_t *d, int16_t *x, int16_t *a1, int16_t *e1, int16_t *bw, int K, uint8_t *out)
-{
-	const int ci = srsran_cbsegm_cbindex((uint32_t)K), n = K + 4;
-	const unsigned f1 = f1_list[ci], f2 = f2_list[ci];
-	int8_t tail[12];   /* x z x z x z of encoder 1, then of encoder 2 */
-	for (int i = 0; i < 12; i++) tail[i] = d[i % 3 * n + K + i / 3];
-	for (int i = 0; i < 6; i++) d[(1 + i / 3) * n + K + i % 3] = tail[2 * i + 1];
-	memset(a1, 0, sizeof(int16_t) * (size_t)K);
-	memset(e1, 0, sizeof(int16_t) * (size_t)K);
-	for (int it = 0; it < HALF_ITERS; it++) {
-		for (int t = 0; t < 3; t++) x[K + t] = tail[6 * (it & 1) + 2 * t];
-		if (!(it & 1)) {   /* decoder 1: systematic + decoder 2's extrinsic */
-			for (int k = 0; k < K; k++) {
-				x[k] = clip(d[k] + a1[k] - e1[k], XMAX);
-				a1[k] = (int16_t)(x[k] - d[k]);
-			}
-			map_dec(x, d + n, K, bw, e1, 1, 0);
-		} else {   /* decoder 2 on the interleaved systematic + decoder 1's extrinsic */
-			for (int k = 0; k < K; k++) e1[k] = clip(e1[k] - a1[k], XMAX);
-			for (unsigned i = 0; i < (unsigned)K; i++) x[i] = e1[(f1 + f2 * i) % (unsigned)K * i % (unsigned)K];
-			map_dec(x, d + 2 * n, K, bw, a1, f1, f2);
-		}
-		if (check(it & 1 ? a1 : e1, out, K)) return 1;
-	}
-	return 0;
 }
 
 /* Channel de-interleaver (e = (12 row + column) 2 + bit, sent column by column) and rate de-matching of the E soft
@@ -405,7 +326,7 @@ static void dematch(const int8_t *llr, int E, unsigned rv, int8_t *d, int K)
  * over those) or the turbo decoder's (a1, e1, the window, the block), whichever is larger; then the decoder input and x, in
  * the consumed iq or after it. */
 #define DEMOD_BYTES(m) (56L * (m) + (24L * (m) > 8 * ENB_PUSCH_CORR ? 24L * (m) : 8 * ENB_PUSCH_CORR))
-#define TURBO_BYTES(K) (4L * (K) + 16L * (2 * TW + 2) + (K) / 8)
+#define TURBO_BYTES(K) ((long)LTE_TURBO_WORK(K) + (K) / 8)
 #define INPUT_BYTES(K) ((3L * (K) + 13) / 2 * 2 + 2L * ((K) + 3))
 
 static int decode(const struct enb_pusch_cfg *c, const struct enb_pusch_iq *iq, void *work, int work_size, void *s2,
@@ -528,10 +449,9 @@ estimate:
 	}
 
 	int8_t *d = s2;
-	int16_t *a1 = work, *e1 = a1 + K, *bw = e1 + K;   /* K a multiple of 8: bw 16-byte aligned */
-	uint8_t *block = (uint8_t *)(bw + 8 * (2 * TW + 2));
+	uint8_t *block = (uint8_t *)work + LTE_TURBO_WORK(K);
 	dematch(llr, E, c->rv, d, K);
-	r->crc_ok = turbo(d, (int16_t *)(d + (3 * K + 13) / 2 * 2), a1, e1, bw, K, block);
+	r->crc_ok = lte_turbo(d, (int16_t *)(d + (3 * K + 13) / 2 * 2), work, K, HALF_ITERS, block);
 	if (!r->crc_ok) return -1;
 	memcpy(pdu, block, c->tbs / 8);
 	return (int)c->tbs / 8;

@@ -14,7 +14,8 @@ body:
       options:
         - cell_scan (scanner)
         - lte_sockets (lab)
-        - mhz20 (lab)
+        - lte_sockets for 20 MHz cells (lab)
+        - cell_tower, nr_cell or nr_phone (lab)
         - my own app on lte_netif
     validations:
       required: true

@@ -1,13 +1,28 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /*
  * PUSCH transform precoder (36.211 5.3.3): M-point DFT / sqrt(M), M = 12..96, as an iterative Stockham FFT
- * (radix 4/3/2/5, float re/im, twiddles in ul_precode_tw.h). Reentrant (768-byte stack buffer).
+ * (radix 4/3/2/5, float re/im). Reentrant (768-byte stack buffer).
  */
 #include <math.h>
 
+#include "esp_attr.h"
 #include "lte_phy_internal.h"
 
-#include "ul_precode_tw.h"
+/* e^(-2 pi i k / M), re and im, worked out by the compiler: a block for each M, at ul_precode_tw_off[M / 12]. */
+#define TURN(k, m) (float)__builtin_cos(-2 * M_PI * (k) / (m)), (float)__builtin_sin(-2 * M_PI * (k) / (m))
+#define TURNS_4(k, m) TURN(k, m), TURN((k) + 1, m), TURN((k) + 2, m), TURN((k) + 3, m)
+#define TURNS_12(k, m) TURNS_4(k, m), TURNS_4((k) + 4, m), TURNS_4((k) + 8, m)
+#define TURNS_24(k, m) TURNS_12(k, m), TURNS_12((k) + 12, m)
+static const unsigned short ul_precode_tw_off[9] = {0, 0, 12, 36, 72, 120, 180, 0, 252};
+static const DRAM_ATTR float ul_precode_tw[2 * 348] = {
+	TURNS_12(0, 12),
+	TURNS_24(0, 24),
+	TURNS_24(0, 36), TURNS_12(24, 36),
+	TURNS_24(0, 48), TURNS_24(24, 48),
+	TURNS_24(0, 60), TURNS_24(24, 60), TURNS_12(48, 60),
+	TURNS_24(0, 72), TURNS_24(24, 72), TURNS_24(48, 72),
+	TURNS_24(0, 96), TURNS_24(24, 96), TURNS_24(48, 96), TURNS_24(72, 96),
+};
 
 #define UL_PRECODE_MAX 96
 /* In IRAM like the renderer: no flash cache misses in flight. */
@@ -24,13 +39,6 @@ static int plan(int m, uint8_t radix[8])
 	while (m % 3 == 0) { radix[k++] = 3; m /= 3; }
 	while (m % 5 == 0) { radix[k++] = 5; m /= 5; }
 	return m == 1 ? k : 0;
-}
-
-bool ul_precode_supported(int m)
-{
-	uint8_t radix[8];
-
-	return m % 12 == 0 && plan(m, radix) > 0;
 }
 
 /* y = twiddle(index) * (re, im) */

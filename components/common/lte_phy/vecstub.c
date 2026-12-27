@@ -9,7 +9,7 @@
 #include <string.h>
 #include <complex.h>
 #include "sdr_os.h"
-#include "srsran/phy/utils/vector.h"
+#include "srsran.h"
 #include <esp_sdr/msg3_real.h>
 #include "lte_phy_internal.h"
 
@@ -75,7 +75,7 @@ static void* arena_alloc(uint32_t size)
 		return NULL;
 	}
 	size = size ? size : 1;
-	/* ESP-DSP vector loads require 16-byte alignment. */
+	/* The FFT's vector loads require 16-byte alignment. */
 	size_t aligned_off = (a->used + 15U) & ~(size_t)15U;
 	if (aligned_off > a->capacity || size > a->capacity - aligned_off) {
 		return NULL;
@@ -95,25 +95,7 @@ void srsran_vec_sc_prod_fcc(const float* x, const cf_t h, cf_t* z, const uint32_
   for (uint32_t i = 0; i < len; i++) z[i] = x[i] * h;
 }
 
-void srsran_vec_sub_sss(const int16_t *x, const int16_t *y, int16_t *z, const uint32_t len)
-{
-	for (uint32_t i = 0; i < len; i++) { z[i] = (int16_t)(x[i] - y[i]); }
-}
-void srsran_vec_sub_bbb(const int8_t *x, const int8_t *y, int8_t *z, const uint32_t len)
-{
-	for (uint32_t i = 0; i < len; i++) { z[i] = (int8_t)(x[i] - y[i]); }
-}
-void srsran_vec_lut_sss(const short *x, const unsigned short *lut, short *y, const uint32_t len)
-{
-	for (uint32_t i = 0; i < len; i++) { y[lut[i]] = x[i]; }
-}
-void srsran_vec_lut_bbb(const int8_t *x, const unsigned short *lut, int8_t *y, const uint32_t len)
-{
-	for (uint32_t i = 0; i < len; i++) { y[lut[i]] = x[i]; }
-}
-
 /* srsRAN's debug hooks (was debugstub.c): verbose level 0, its prints off. */
 int get_srsran_verbose_level(void) { return 0; }
 bool is_handler_registered(void) { return true; } // suppress internal printf path
-void srsran_phy_log_print(int level, const char* fmt, ...) { (void)level; (void)fmt; }
-
+void srsran_phy_log_print(phy_logger_level_t level, const char* fmt, ...) { (void)level; (void)fmt; }

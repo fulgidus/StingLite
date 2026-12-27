@@ -7,11 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#include "srsran/phy/fec/cbsegm.h"
-#include "srsran/phy/fec/turbo/rm_turbo.h"
-#include "srsran/phy/utils/bit.h"
-#include "srsran/phy/utils/debug.h"
-#include "srsran/phy/utils/vector.h"
+#include "srsran.h"
 
 #define NCOLS 32
 

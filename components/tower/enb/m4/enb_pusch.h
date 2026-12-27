@@ -17,7 +17,7 @@
  * free: tbs + 24 a turbo size, up to 6144), srsRAN's max-log-MAP trellis in windows of 32 bits (the backward metrics
  * trained 32 bits ahead: no per-bit state table), up to 4 iterations, CRC24A; none below -7 dB DMRS SNR.
  *
- * Links lte_phy's sequence.c, cbsegm.c, tc_interl_lte.c (the QPP table), zc_sequence.c, lte_tables.c, and the vector
+ * Links lte_phy's sequence.c, cbsegm.c, tc_interl_lte.c (the QPP table), zc_sequence.c, and the vector
  * kernels enb_pusch_pie.S (host: host/enb_pusch_pie_ref.c); those need task context, and iq and work in internal RAM. */
 #ifndef ENB_PUSCH_H_
 #define ENB_PUSCH_H_

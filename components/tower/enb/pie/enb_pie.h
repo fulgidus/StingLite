@@ -6,12 +6,10 @@
  *                            EE.LDXQ.32 gathers 16 table words per 16 source bytes: 25 cycles / 16 words
  *                            (counted with TRM table 1.7-2; the board figure: test_app/).
  *  enb_pbch_live_mix_pie() = enb_pbch_live_mix() (enb_pbch_live.c, kept as the reference): the flat part of each
- *                            PBCH symbol (96% of the live span) on the vector unit, ~6.4 cycles a sample counted
+ *                            PBCH symbol (96% of the live span) on the vector unit, ~8.4 cycles a sample counted
  *                            (the nibble -> int16 pair gather, then 19 instructions per 4 words, in place); the
  *                            cross-fades, heads to a 16-byte aligned dst and tails under 4 words go to the C
  *                            reference (it is position-exact: any split of the range gives the same words).
- *                            Fixed configurations of nfft 512 (ENB_PBCH_LIVE_CFG_FW) and 256 (about 2 cycles a
- *                            sample more) only; anything else runs the C reference whole.
  *
  * They clobber q0..q7, QACC, SAR, SAR_BYTE. Task context only (no ISR): FreeRTOS saves the vector unit per task,
  * as for lte_phy's pie_pack. Tables the vector loads read are in internal RAM (vector loads from flash fault

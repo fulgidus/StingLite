@@ -48,8 +48,7 @@ int s3_lte_dns_query(uint16_t id, const char *name, uint16_t qtype, uint8_t *out
 
 struct s3_lte_dns_reply {
 	uint16_t id;
-	bool truncated;		/* TC */
-	uint16_t questions, answers;
+	uint16_t answers;
 	uint8_t a_count;	/* A records (class IN) kept in a[], in answer order */
 	uint8_t a[S3_LTE_DNS_MAX_A][4];
 };
@@ -61,9 +60,9 @@ int s3_lte_dns_parse(const uint8_t *msg, size_t size, struct s3_lte_dns_reply *o
 
 enum { S3_LTE_PDCP_DRB_HEADER = 2, S3_LTE_PDCP_DRB_SN_BITS = 12 };
 
-/* Header (D/C = 1, SN = count mod 4096) at pdu[0..1]; the SDU at pdu + 2 is ciphered in place with 128-EEA2
- * when key is not NULL. Returns 0, -EINVAL or -EIO. */
-int s3_lte_pdcp_drb_protect(const uint8_t *key, uint8_t bearer, uint8_t direction,
+/* Header (D/C = 1, SN = count mod 4096) at pdu[0..1]; the SDU at pdu + 2 goes through the link's cipher in place (128-EEA2:
+ * the same both ways). Returns 0, -EKEYREJECTED when the link's keys are not active (pdu as it was), -EINVAL or -EIO. */
+int s3_lte_pdcp_drb_protect(const struct s3_lte_as_sec *as, uint8_t bearer, uint8_t direction,
 			    uint32_t count, uint8_t *pdu, size_t size);
 
 /* DL RLC AM receiver of the DRB */
@@ -99,7 +98,7 @@ struct s3_lte_up_rlc_rx {
 
 /* Receive store (sockets hold only): AMD PDUs and segments 1..31 SNs ahead of VR(R) kept raw and delivered in SN
  * order; a record per piece (slot[], size 0 = free), bytes packed in pool[]. Pieces bringing nothing new are not
- * kept. Attached zeroed by the owner after s3_lte_up_start(); NULL: no store. max: most records in use.
+ * kept. Attached zeroed by the owner after s3_lte_up_start(); NULL: no store.
  * S3_LTE_UP_POOL_BYTES: a 1500-byte IP packet whose first piece comes last. */
 enum {
 	S3_LTE_UP_HELD = 16,		/* Piece records */
@@ -116,7 +115,6 @@ struct s3_lte_up_held {
 
 struct s3_lte_up_store {
 	struct s3_lte_up_held slot[S3_LTE_UP_HELD];
-	uint8_t max;
 	uint16_t used;		/* Pool bytes in use: pool[0..used - 1] */
 	uint8_t pool[S3_LTE_UP_POOL_BYTES];
 };
@@ -138,9 +136,6 @@ enum {
 enum s3_lte_up_state { S3_LTE_UP_IDLE = 0, S3_LTE_UP_QUERY = 1, S3_LTE_UP_ANSWERED = 2 };
 
 struct s3_lte_up_rx_result {
-	int16_t error;		/* 0, or the negative errno of the last failed SDU */
-	uint16_t delta;		/* after_msg4 of the first DNS answer */
-	uint16_t sport;
 	uint8_t src[4];
 	struct s3_lte_dns_reply dns;
 };
@@ -149,11 +144,9 @@ struct s3_lte_up_rx_result {
 struct s3_lte_up {
 	uint8_t state;		/* enum s3_lte_up_state */
 	uint8_t lcid, lcg, bearer;	/* LCID, LCG for the BSR, PDCP BEARER (drb_id - 1) */
-	bool cipher;		/* 128-EEA2 with K_UPenc (AS security active, EEA2) */
 	uint8_t ue_ip[4], dns_ip[4];
 	uint32_t ul_count, dl_count;	/* Next PDCP COUNT each way */
 	uint16_t dns_id, sport;
-	uint8_t ul_size;	/* PDCP PDU bytes in ul_pdu */
 	bool held;		/* Hold mode (s3_softsim_hold_first): s3_lte_up_watching, the open-SDU NACK */
 	/* Session: the fields above are query 0's. answered: bit k, query k's answer arrived; holes: NACKs of PDUs no
 	 * longer kept; heard: DRB PDUs received when the current query started. */
@@ -163,16 +156,16 @@ struct s3_lte_up {
 	struct s3_lte_up_store *store;	/* DL receive store, NULL none (above) */
 	uint16_t heard_pdus, heard_status;
 	uint8_t tried;		/* Owner's flag: a query was attempted */
-	int8_t error;		/* Owner's: why no query was built, 0 if none */
 	struct s3_lte_up_rlc_rx rx;
 	uint16_t status_pdus;
+	uint16_t acked_sn;	/* the cell's STATUS has confirmed every AMD PDU before it (VT(A)) */
 	struct s3_lte_up_rx_result reply;	/* First DNS answer to our ID */
 	/* The DRB's UL RLC AM transmitter (swapped into the SRB1 send loop) and the PDCP PDU it sends. */
 	struct s3_lte_srb1_tx tx;
 	struct s3_lte_rlc_retx retx;
-	/* 0 off; the query loop's end (after_msg4), poll resends queued, bytes requeued at the loop end. */
+	/* 0 off; the query loop's end (after_msg4), poll resends queued. */
 	uint8_t watch, polls;
-	uint16_t query_end, requeued;
+	uint16_t query_end;
 	uint8_t ul_pdu[S3_LTE_UP_UL_BYTES];	/* the one-shot query's PDCP PDU */
 	uint8_t sdu[S3_LTE_UP_SDU_BYTES];	/* DL reassembly, deciphered in place */
 };
@@ -194,11 +187,16 @@ int s3_lte_up_dns_next(struct s3_lte_up *up, const struct s3_lte_as_sec *as, uin
  * S3_LTE_RLC_MAX_RETX times. */
 void s3_lte_up_resend_start(struct s3_lte_up *up);
 
+/* 36.322 5.2.2.3: the first AMD PDU the cell has not confirmed again, with P = 1: a hole there is closed at once. -EALREADY: all confirmed, not all sent, or a resend is waiting. */
+int s3_lte_up_poll_again(struct s3_lte_up *up);
+/* The record can still resend whatever the cell has not confirmed once another packet is taken (it keeps two). */
+bool s3_lte_up_room(const struct s3_lte_up *up);
+
 /* Exchange the DRB transmitter with *tx (byte by byte: no stack copy). */
 void s3_lte_up_swap_tx(struct s3_lte_up *up, struct s3_lte_srb1_tx *tx);
 
 /* One DL-SCH MAC PDU: the DRB SDU goes through RLC, PDCP, IPv4/UDP and DNS. Returns 1 when it completed our
- * DNS answer, 0 otherwise (errors in up->reply.error), or the MAC demux errno. */
+ * DNS answer, 0 otherwise, or the MAC demux errno. */
 int s3_lte_up_rx_mac(struct s3_lte_up *up, const struct s3_lte_as_sec *as, const uint8_t *mac,
 		     size_t size, unsigned delta);
 
@@ -210,13 +208,14 @@ int s3_lte_up_rx_rlc(struct s3_lte_up *up, const struct s3_lte_as_sec *as, const
  * many as fit, ACK_SN the first SN not listed. 4 bytes with 1 NACK, 5 with 2, 7 with 3, 8 with 4. With a store,
  * SNs partly received are NACKed by their missing byte ranges while that fits. Returns its length, -ENOSPC or
  * -EINVAL. Does not clear status_needed: s3_lte_up_status_sent() does once it is on the air. */
-int s3_lte_up_status(const struct s3_lte_up *up, uint8_t *out, size_t capacity);
+int s3_lte_up_status(const struct s3_lte_up *up, uint8_t *out, size_t capacity, unsigned delta);
 void s3_lte_up_status_sent(struct s3_lte_up *up, const uint8_t *pdu, size_t size, unsigned delta);
 
 /* Getting the answer after the query (from s3_lte_up_watch): requeue un-ACKed HARQ blocks to RLC; NACK VR(R)
  * while expect is set (S3_LTE_UP_EXPECT_MS after the eNodeB's STATUS); poll (the last PDU, P = 1) if nothing
  * is heard; hold other uplink S3_LTE_UP_HOLD_MS after the loop, up to S3_LTE_UP_HOLD_MAX_MS while partial. */
 enum {
+	S3_LTE_UP_NACK_MS = 200,
 	S3_LTE_UP_EXPECT_MS = 110, S3_LTE_UP_OPEN_MS = 60, S3_LTE_UP_POLL_MS = 150, S3_LTE_UP_POLL_EVERY_MS = 100,
 	S3_LTE_UP_POLLS = 4, S3_LTE_UP_HOLD_MS = 300, S3_LTE_UP_HOLD_MAX_MS = 450,
 	S3_LTE_UP_HOLD_NACK_MS = 120, S3_LTE_UP_EXPECT_NACKS = 2,
@@ -224,8 +223,8 @@ enum {
 	S3_LTE_UP_POLL_COPY_MS = 40,
 };
 
-/* Start the watch at the query loop's end and requeue its open blocks. Returns the bytes requeued. */
-unsigned s3_lte_up_watch(struct s3_lte_up *up, unsigned query_end);
+/* Start the watch at the query loop's end and requeue its open blocks. */
+void s3_lte_up_watch(struct s3_lte_up *up, unsigned query_end);
 
 /* The watch is on and the answer has not come; in hold mode also while a DL burst is unfinished (a TCP peer's
  * bare ACK often comes before its data). */
@@ -250,8 +249,8 @@ enum { S3_LTE_UP_TA_MARGIN_MS = 80 };
 bool s3_lte_up_knock_held(const struct s3_lte_up *up, unsigned delta, unsigned hole_at, unsigned ta_deadline,
 			  unsigned send_ms);
 
-/* A STATUS NACK of VR(R) is due at delta without a poll (see above). */
-bool s3_lte_up_nack_due(const struct s3_lte_up *up, unsigned delta);
+/* A STATUS is due at delta: a poll asked for one not yet sent, or a NACK of VR(R) without a poll (see above). */
+bool s3_lte_up_status_due(const struct s3_lte_up *up, unsigned delta);
 
 /* Queue the poll resend when due at delta: 0, or -EALREADY (not due, heard, or used up). */
 int s3_lte_up_poll(struct s3_lte_up *up, unsigned delta);
@@ -276,10 +275,6 @@ int s3_lte_up_ip_next(struct s3_lte_up *up, const struct s3_lte_as_sec *as, uint
 
 /* Firmware only (s3_softsim_provision.c): the attach's user plane */
 
-/* s3_lte_up_start() from the last attach, random DNS ID, source port and IP ID, then the DNS query for
- * S3_LTE_UP_DNS_NAME. *pdu valid until the next attach. Returns its length or -errno. */
-int s3_softsim_udp_query(const uint8_t **pdu);
-
 /* Hold mode: packet 0 / k from the hold's source. The first call of a try starts the user plane and tells the
  * hold the address, then returns -EAGAIN (also while no packet waits). */
 int s3_softsim_hold_first(const uint8_t **pdu);
@@ -290,33 +285,15 @@ void s3_softsim_hold_set(const struct lte_ue_hold *hold);
 /* Hold mode: the link is still wanted (no hold, or no keep callback: true). */
 bool s3_softsim_hold_keep(void);
 
-/* s3_lte_up_swap_tx() on the session's DRB transmitter. */
-struct s3_lte_srb1_tx;
-void s3_softsim_udp_swap(struct s3_lte_srb1_tx *tx);
-
 /* s3_lte_up_rx_mac() with the session's K_UPenc; 0 when no query is out. */
 int s3_softsim_udp_rx_mac(const uint8_t *mac, size_t size, unsigned delta);
-
-/* A poll asked for a DRB STATUS not yet sent, or s3_lte_up_nack_due at delta. */
-bool s3_softsim_udp_status_due(unsigned delta);
-
-/* The DRB's STATUS PDU (s3_lte_up_status) once a query is out, else 0. */
-int s3_softsim_udp_status(uint8_t *out, size_t capacity);
-
-/* s3_lte_up_dns_next() on the session's user plane, two slots in turn. */
-int s3_softsim_udp_next(void);
 
 /* The session's user plane (rach_dl_listen reads and drives it). */
 struct s3_lte_up *s3_softsim_udp(void);
 
-/* That STATUS PDU went out: clears the poll. */
-void s3_softsim_udp_status_sent(const uint8_t *pdu, size_t size, unsigned delta);
-
 /* RLC retransmission of the query: at most S3_SOFTSIM_UDP_RESEND_LOOPS send loops per attempt. */
 enum { S3_SOFTSIM_UDP_RESEND_LOOPS = 4 };
-void s3_softsim_udp_resend_start(void);
 bool s3_softsim_udp_resend_due(void);
-void s3_softsim_udp_resend_done(void);
 /* Knock resume: the DRB transmitter's HARQ as s3_lte_srb1_knocked(), and two more resend loops. */
 void s3_softsim_udp_knocked(void);
 

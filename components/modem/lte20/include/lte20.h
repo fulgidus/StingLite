@@ -12,17 +12,16 @@
 #include <esp_sdr/dl_decode.h>
 #include <esp_sdr/msg3_real.h>
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-/* The 20 MHz cell, all read at run time: the downlink from the command, the PCI from its PSS/SSS, the uplink from
+/* The 20 MHz cell, all read at run time: the downlink from the caller, the PCI from its PSS/SSS, the uplink from
  * SIB1's band (lte20_ul_mhz), the rest from SIB2 (lte20_sib2). */
 struct lte20_carrier {
 	uint16_t dl_mhz, ul_mhz, pci;
 };
 extern struct lte20_carrier lte20_carrier;
 extern struct esp_sdr_sib2_rach lte20_sib2;
+/* The precoder (0-3) of the last DCI 2 that named one, and the PMI of our last CQI report: precoding information 5 means that one
+ * (36.212 table 5.3.3.1.5-4). */
+extern uint8_t lte20_pmi_seen, lte20_pmi_sent;
 #define LTE20_DL_MHZ (lte20_carrier.dl_mhz)
 #define LTE20_UL_MHZ (lte20_carrier.ul_mhz)
 #define LTE20_PCI (lte20_carrier.pci)
@@ -59,7 +58,7 @@ unsigned lte20_ul_mhz(unsigned band, unsigned dl_mhz);
  * other builds make theirs in lte20_rx_sync(). 0, -EINVAL, -ENOTSUP, -ENOMEM. */
 int lte20_cell_set(int pci, int ports, int phich_res, bool phich_ext, int nprb);
 
-/* One-time tables (FFT twiddles, bin map) and the work buffers: about 31 KB of heap. 0 or -ENOMEM. */
+/* One-time tables (FFT twiddles, bin map) and the work buffers: about 50 KB of heap, in blocks of 8 KB at most. 0 or -ENOMEM. */
 int lte20_init(void);
 
 /* What lte20_control() looks for. */
@@ -70,12 +69,10 @@ int lte20_init(void);
 
 struct lte20_dl_grant {
 	uint16_t rnti;
-	uint8_t cce, aggregation; /* first CCE (PUCCH n1 = n1PUCCH-AN + cce) and level 1, 2, 4, 8 */
 	uint8_t rb_start, nprb;   /* lowest PRB and the number of PRBs */
-	uint8_t mcs, rv, ndi, harq, tpc;
+	uint8_t mcs, rv, ndi, harq;
 	uint8_t modulation;       /* bits per symbol: 2, 4, 6 */
 	uint16_t tbs;             /* transport block bits, without the CRC; 0: MCS 29..31, the block's first DCI tells */
-	uint8_t format;           /* 1: DCI 1A; 2: DCI 2 with one transport block */
 	uint8_t precoding;        /* DCI 2 precoding information: 0 transmit diversity, 1..4 one layer (1, 1), (1, -1),
 				   * (1, j), (1, -j); DCI 1A: 0 */
 	bool unsupported;         /* DCI 2 with two transport blocks or a precoding from the UE's report */
@@ -83,11 +80,8 @@ struct lte20_dl_grant {
 };
 
 struct lte20_ul_grant {
-	uint16_t rnti;
-	uint8_t cce, aggregation;
-	uint16_t riv;
 	uint8_t rb_start, nprb;
-	uint8_t mcs, ndi, tpc, dmrs, cqi, hopping;
+	uint8_t mcs, ndi, dmrs, cqi, hopping;
 };
 
 struct lte20_control {
@@ -127,11 +121,13 @@ int lte20_pdsch(const struct esp_sdr_rx_span *span, int start, unsigned sf,
 struct lte20_cell {
 	uint64_t ref_cycle;   /* cycle count (sdr_cycles64) at the start of subframe ref_sf */
 	uint32_t ref_sf;
+	uint32_t steered_sf;  /* the last subframe that steered it */
 	int32_t rate_q16;     /* cycles per subframe on top of 240,000, Q16 (the eNB's clock against ours) */
 	uint16_t sfn0;
 	int16_t cal[2];       /* capture pipeline offsets in samples: control, subframe capture */
 	bool cal_known[2];
 	bool synced;
+	uint8_t nprb;         /* the MIB's width in blocks, 0: none read */
 	float cfo_hz;         /* downlink CFO (the sync's, then pulled by every locked capture) */
 };
 
@@ -144,17 +140,12 @@ int lte20_rx_sync(struct lte20_cell *cell);
 uint64_t lte20_rx_cycle(const struct lte20_cell *cell, uint32_t sf_abs);
 /* The first subframe at least lead_us ahead with sf_abs % period == phase. */
 uint32_t lte20_rx_next(const struct lte20_cell *cell, unsigned period, unsigned phase, uint32_t lead_us);
-/* Capture subframe sf_abs (>= 0.3 ms ahead for control, 0.9 ms for full, else -ETIME; sleeps if further) and
- * refine its start into *start. full: all three banks, else the capture bank. */
-int lte20_rx_capture(struct lte20_cell *cell, uint32_t sf_abs, bool full,
-		     struct esp_sdr_rx_span *span, int *start);
-/* Capture length in samples: above ESP_SDR_SAMPLES_MAX a subframe capture, else the capture bank (= DAC bank 0:
- * save/restore a staged frame's first words). LTE20_CTRL2_SAMPLES holds two control symbols. */
+/* Capture subframe sf_abs (>= 0.3 ms ahead for control, 0.9 ms for full, else -ETIME; sleeps if further) and refine its
+ * start into *start: once the offsets are known, whole subframes only steer the clock, control looks take it as it is. samples: LTE20_SF_CAPTURE (all three banks), LTE20_CTRL_SAMPLES or LTE20_CTRL2_SAMPLES (two control
+ * symbols): the capture bank (= DAC bank 0: save/restore a staged frame's first words). */
 #define LTE20_CTRL2_SAMPLES 6400U
-int lte20_rx_capture_n(struct lte20_cell *cell, uint32_t sf_abs, unsigned samples,
-		       struct esp_sdr_rx_span *span, int *start);
-/* A two-symbol capture is not refined; this steers the cell clock by it afterwards. */
-void lte20_rx_track(struct lte20_cell *cell, uint32_t sf_abs, const struct esp_sdr_rx_span *span, int start);
+int lte20_rx_capture(struct lte20_cell *cell, uint32_t sf_abs, unsigned samples,
+		     struct esp_sdr_rx_span *span, int *start);
 /* One TB for rnti from subframe sf_abs (subframe capture, control, PDSCH). Returns its length with *control
  * filled, -ENOMSG (no DCI 1A), -EBADMSG (CRC), or the errors above. A RAR is known ~12 ms after its subframe. */
 int lte20_rx_block(struct lte20_cell *cell, uint32_t sf_abs, uint16_t rnti, uint8_t *out, size_t cap,
@@ -177,14 +168,6 @@ int lte20_tune_all(struct lte20_lo_rest *rest);
  * tx_rest_hz: rest->ul_hz for PUSCH/PUCCH, rest->prach_hz for the PRACH. */
 float lte20_ul_cfo_hz(float dl_cfo_hz, int32_t dl_rest_hz, int32_t tx_rest_hz);
 
-/* ---- PRACH ---------------------------------------------------------------------------------- */
-
-/* Send the preamble (RAPID 10: the one in flash) so that its first sample leaves at target_cycle (calling CPU's
- * cycle counter): TX session on the PRACH LO, stage with the frequency shift for the cell's PRACH RB, fire, back to receive
- * on the downlink. gaps: the two bank seams in cycles (may be NULL). 0, -ENOENT (another RAPID) or the radio's
- * error. */
-int lte20_prach_send(const struct lte_prach_fixture *preamble, float cfo_hz, uint32_t target_cycle);
-
 /* ---- PUSCH and PUCCH on 100 PRB ---------------------------------------------------------------
  * The renderer works on the 50 PRB grid (FFT 1024). A frame is rendered near the centre of that grid and then
  * moved by whole resource blocks with the RB rotator (it keeps each symbol's phase at the end of its CP):
@@ -199,9 +182,5 @@ int lte20_pusch_map(unsigned rb_start, unsigned rb_count, unsigned *render_rb, i
  * counts for esp_sdr_tx_fire_frame(). ack true: format 1a ACK; false: NACK, which is also the format 1 SR. Takes the
  * render (4.7 ms) plus the rotation of both slots (0.7 ms). */
 int lte20_pucch_stage(uint16_t resource, unsigned subframe, bool ack, float cfo_hz, size_t counts[3]);
-
-#ifdef __cplusplus
-}
-#endif
 
 #endif /* LTE20_H_ */

@@ -10,14 +10,18 @@
 #include "tower_attach.h"
 
 enum {
-	TOWER_CONN_TBS = 51,	/* Every DL block (TBS 408) */
+	TOWER_CONN_TBS = 51,	/* A DL block until the attach is complete (TBS 408), */
+	TOWER_CONN_BIG = 153,	/* ... and after it (TBS 1224) */
 	TOWER_CONN_COPIES = 3,	/* Frames a DL block is on air (blind repeats, combined by the UE): tower_conn_copies */
 	TOWER_CONN_GRANT_LEAD = 1,	/* Frames from the UE's SR, or its block with more to send, to its grant */
 	TOWER_CONN_POLL = 20,	/* Frames without the UE's answer before the last PDU goes again (t-PollRetransmit) */
+	TOWER_CONN_POLL_DATA = 12,	/* ... once attached: a phone's STATUS is here within 9 to 11 */
 	TOWER_CONN_POLLS = 4,	/* ... so often, then the connection is given up (before ATTACH: auth, setup) */
 	TOWER_CONN_HOLD = 1000,	/* Attached: frames of silence tolerated before give-up, so a UE in a fade has time
 				 * to come back by random access (its C-RNTI Msg3) and keep the attach */
-	TOWER_CONN_SPREAD = 5,	/* ... and in that hold a resend goes only every so many polls, not every one */
+	TOWER_CONN_SPREAD = 5,	/* ... and in that hold, after so many resends, one goes only every so many polls */
+	TOWER_CONN_STUCK = 500,	/* Attached, the UE is heard, but it does not acknowledge the oldest packet: the release;
+				 * it comes back by itself */
 	TOWER_CONN_IDLE = 30000,	/* Frames without uplink data before the release: a new attach costs more */
 	TOWER_CONN_QUIET = 10,	/* Frames without an uplink block from which some subframes 1 listen for preambles */
 	TOWER_CONN_PROBE = 1000,	/* Frames without an uplink block before a poll asks whether the UE is there */
@@ -49,6 +53,8 @@ struct tower_conn {
 	uint8_t last_cause;	/* This connection's last Authentication Failure, 0 none: for the log */
 	int16_t ul_rc;		/* tower_attach_ul's result for the last uplink block of an attached link */
 	uint32_t dl_frame, ul_frame, heard;	/* The last block down, up with data of its own, up with any */
+	uint32_t moved;		/* The oldest packet that waits for its ACK became that in this frame: */
+	uint16_t oldest;	/* ... its first SN, 0xffff: none */
 };
 
 /* A new RRC connection (its Msg4 goes out): the last one is forgotten. link, net, subs and count stay. */
@@ -79,12 +85,14 @@ const char *tower_conn_refusal(const struct tower_conn *c);
 enum tower_conn_event tower_conn_ul(struct tower_conn *c, uint32_t frame, const uint8_t *mac, size_t size,
 				    const uint8_t rand16[16]);
 
-/* The downlink is free: the next block into mac[TOWER_CONN_TBS], or 0. Every block is a new transport block (the
+/* The downlink is free: the next block into mac[TOWER_CONN_BIG], or 0. Every block is a new transport block (the
  * caller toggles its NDI); a STATUS and data never share one. */
 int tower_conn_dl(struct tower_conn *c, uint32_t frame, uint8_t *mac);
 
 /* Frames this DL block is on air: one for the data bearer, where the RLC repairs a lost block (the UE's STATUS, or
- * the poll again after TOWER_CONN_POLL frames) and three copies of each would triple a ping's way down. */
+ * the poll again after TOWER_CONN_POLL_DATA frames) and three copies of each would triple a ping's way down. */
+/* The block asks for the phone's STATUS: a data PDU with the poll bit, behind the length of one or two bytes. */
+static inline bool tower_conn_polls(const uint8_t *mac) { return (mac[mac[1] & 0x80U ? 4 : 3] & 0xa0U) == 0xa0U; }
 static inline unsigned tower_conn_copies(const uint8_t *mac) { return (mac[0] & 0x1fU) == TOWER_DRB_LCID ? 1U : TOWER_CONN_COPIES; }
 
 /* The frame for an uplink grant wanted at frame at, the last one having been in frame last: on another UL HARQ process

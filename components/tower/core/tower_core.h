@@ -5,8 +5,8 @@
 /* Network-side EPS mobility management for the tower: a mini MME + HSS, the mirror of the UE's
  * s3_lte_nas.c. It parses the uplink Attach Request, runs the Milenage HSS (vector generation and
  * SQN resynchronisation), builds the downlink Authentication Request and verifies the uplink
- * Authentication Response. Pure: Milenage and aes_128_encrypt_block() come from the caller's
- * component; no key is logged and temporaries are wiped. */
+ * Authentication Response. Pure: Milenage comes from the caller's component, AES from
+ * lte_sec; no key is logged and temporaries are wiped. */
 
 #include <stdbool.h>
 #include <stddef.h>

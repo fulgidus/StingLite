@@ -96,6 +96,8 @@ struct esp_sdr_rrc_setup_sr {
 	bool cqi_subband;      /* cqi-FormatIndicatorPeriodic is subbandCQI */
 	uint16_t cqi_pmi_index;      /* I_CQI/PMI */
 	uint16_t ri_index;           /* I_RI */
+	uint8_t cqi_aperiodic;       /* cqi-ReportModeAperiodic + 1 (5: mode 3-1), 0 none */
+	uint16_t beta;               /* betaOffset-ACK, -RI, -CQI-Index, 4 bits each */
 	uint16_t t_poll_ms;          /* SRB1 t-PollRetransmit */
 };
 int esp_sdr_msg4_setup_request(const uint8_t *pdu, size_t size, const uint8_t *ccch,
@@ -239,9 +241,4 @@ int esp_sdr_dl_crnti_from_capture(const uint32_t *words, int count, int start, u
 				  struct esp_sdr_dl_assignment *info);
 /* A check after the DCI hit (NULL: none): true skips the PDSCH decode, returning -EALREADY with info filled. */
 void esp_sdr_dl_crnti_set_skip(bool (*skip)(const struct esp_sdr_dl_assignment *info));
-/* Fast path flags (0 at boot), read at the start of each decode. EXACT: bit-exact speed-ups (int16 FFT bins kept,
- * dummy positions from a list, TB CRC without the 2 KB table). */
-#define ESP_SDR_DL_CRNTI_EXACT 0x2U
-void esp_sdr_dl_crnti_set_fast(unsigned flags);
-unsigned esp_sdr_dl_crnti_get_fast(void);
 #endif

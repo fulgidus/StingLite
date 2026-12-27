@@ -17,3 +17,21 @@ private/
 *.iq
 *.iq8
 *.iq16
+
+# SIM files, own cell settings and recordings outside private/
+.env
+s3_imei.h
+profile.txt
+*cards.json
+*sim*.csv
+sdkconfig.cell*
+cells.txt
+sib1_*.txt
+kasme_*.txt
+*.hex
+*.bin
+*.wav
+*.npy
+*.cs16
+*.cap
+*.log.*

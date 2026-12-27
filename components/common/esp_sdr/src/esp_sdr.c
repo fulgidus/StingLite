@@ -168,7 +168,7 @@ int esp_sdr_bank_usage(uint32_t *usage)
 	    bank >= DUMP_BANKS) {
 		return -ENOMEM;
 	}
-	*usage = (BIT(bank) << DUMP_USAGE_S) | DUMP_USAGE_ALLOC;
+	*usage = BIT(bank) << DUMP_USAGE_S;
 	return 0;
 }
 

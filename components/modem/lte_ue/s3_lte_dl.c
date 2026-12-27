@@ -588,7 +588,7 @@ static bool read_phys(struct bit_reader *in, struct s3_lte_ded *d)
 		if (read_bits(in, 1)) skip_bits(in, 2U + 11U);
 		if (tdd) skip_bits(in, 1);
 	}
-	if (f & 0x080U) skip_bits(in, 12); /* pusch beta offsets */
+	if (f & 0x080U) d->beta = (uint16_t)read_bits(in, 12); /* pusch beta offsets */
 	if (f & 0x040U) { /* uplinkPowerControlDedicated */
 		const bool filter = read_bits(in, 1);
 		skip_bits(in, 14);
@@ -601,7 +601,7 @@ static bool read_phys(struct bit_reader *in, struct s3_lte_ded *d)
 	if (f & 0x010U) skip_tpc(in);
 	if (f & 0x008U) { /* cqi-ReportConfig */
 		const unsigned cqi = read_bits(in, 2);
-		if (cqi & 2U) skip_bits(in, 3); /* cqi-ReportModeAperiodic */
+		if (cqi & 2U) d->aperiodic = (uint8_t)(read_bits(in, 3) + 1U);
 		skip_bits(in, 3);		 /* nomPDSCH-RS-EPRE-Offset */
 		if ((cqi & 1U) && read_bits(in, 1)) {
 			const bool ri = read_bits(in, 1);

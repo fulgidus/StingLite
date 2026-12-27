@@ -6,29 +6,10 @@
 # ciphering, which tshark does not. Exit nonzero on any failure.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
-repo=$(cd "$here/../../../.." && pwd)
-ue=$repo/components/modem/lte_ue
-sec=$repo/components/common/lte_sec
-uicc=$repo/third_party/onomondo-uicc
-ss=$uicc/src/softsim
-out=$here/build
-mkdir -p "$out"
-
-sizes=$(sed -n 's/^target_compile_definitions(.* PUBLIC \(.*\) \(.*\))$/-D\1 -D\2/p' "$here/../CMakeLists.txt")	# As in the firmware
-flags="-O2 -g -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare -Wno-pointer-sign -fno-strict-aliasing \
- -DCONFIG_USE_SYSTEM_HEAP $sizes -DS3_LTE_NAS_APN=\"phone\" -I$here/.. -I$ue -I$sec/include -I$uicc/include -I$ss"
-srcs="$here/attach_test.c $here/../tower_attach.c $here/../tower_core.c $here/../tower_dl.c $sec/s3_lte_sec.c \
- $ue/s3_lte_attach.c $ue/s3_lte_dl.c $ue/s3_lte_nas.c $ue/s3_lte_up.c $ue/s3_softsim.c $uicc/utils/ss_profile.c \
- $ss/milenage/milenage.c $ss/milenage/milenage_usim.c $ss/crypto/aes-internal.c $ss/crypto/aes-internal-enc.c"
+. "$here/common.sh"
 # shellcheck disable=SC2086
-${CC:-cc} $flags $srcs -o "$out/attach_test"
-# shellcheck disable=SC2086
-${CC:-cc} $flags -fsanitize=address,undefined -fno-sanitize-recover=all $srcs -o "$out/attach_test_asan"
-
-rc=0
+run_test attach_test $sizes $phone
 cd "$out"
-echo; echo "=== attach_test (peer: the phone side) ==="; ./attach_test || rc=1
-if ./attach_test_asan > attach_asan.log 2>&1; then echo "ASan/UBSan clean"; else tail -20 attach_asan.log; rc=1; fi
 
 command -v tshark >/dev/null && command -v text2pcap >/dev/null || { echo "NOTE: no tshark, no independent decode"; exit $rc; }
 echo; echo "=== independent decode (tshark) ==="
@@ -77,7 +58,7 @@ decode p999 'Attach accept' 'Mobile Country Code (MCC): Private network (999)' '
 decode modem 'PDN type IPv4 only allowed (50)' 'Attach result: Combined EPS/IMSI attach' 'APN: test.phone' 'Procedure transaction identity: 7' 'Attach complete'
 decode second 'PDN IPv4: 10.45.0.3' 'M-TMSI: 3221225474' 'Attach complete'
 decode caps '= UEA1: Supported' 'algorithm UIA1: Supported' 'algorithm GEA1: Supported'
-decode reject 'Message Type: Attach reject' 'No Suitable Cells In tracking area (15)'
+decode reject 'Message Type: Attach reject' 'PLMN not allowed (11)'
 decode first 'Message Type: Service reject' 'Message Type: Tracking area update reject' \
 	'UE identity cannot be derived by the network (9)' 'Message Type: Detach accept' 'rrcConnectionRelease-r8' \
 	'releaseCause: other'

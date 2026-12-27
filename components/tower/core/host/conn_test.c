@@ -26,7 +26,7 @@ static struct tower_conn conn;
 static struct {
 	uint32_t frame;
 	/* Subframe 5 */
-	uint8_t block[TOWER_CONN_TBS];
+	uint8_t block[TOWER_CONN_BIG];
 	uint32_t from, until;		/* The block's PDSCH rides these frames */
 	uint8_t variant;		/* The NDI of the last block made */
 	int8_t ue_ndi;			/* The UE's HARQ process: the last NDI it saw, -1 none yet; that block decoded */
@@ -87,7 +87,7 @@ static void phone_send(const uint8_t *ip, size_t n)
 {
 	uint8_t *sdu = phone.sdu[phone.end % sdus];
 	memcpy(sdu + 2, ip, n);
-	s3_lte_pdcp_drb_protect(ue.s.as.eea ? ue.s.as.k_up_enc : NULL, 0, S3_LTE_NAS_DIR_UL, phone.count++, sdu, n + 2);
+	s3_lte_pdcp_drb_protect(&ue.s.as, 0, S3_LTE_NAS_DIR_UL, phone.count++, sdu, n + 2);
 	phone.size[phone.end++ % sdus] = (uint16_t)(n + 2);
 	if (phone.end - phone.first > sdus) { printf("  phone queue\n"); failures++; }
 }
@@ -251,7 +251,7 @@ static bool harq_full(uint32_t f, uint32_t since, unsigned max_tx)
 /* The downlink is free: the tower's next block, if it has one. */
 static void downlink(uint32_t f)
 {
-	uint8_t mac[TOWER_CONN_TBS];
+	uint8_t mac[TOWER_CONN_BIG];
 	if (!tower_conn_live(&conn) || tower_conn_dl(&conn, f, mac) <= 0) return;
 	const bool data = (mac[0] & 31U) == TOWER_DRB_LCID && (mac[3] & 0x80U);
 	phone.in_blocks[!data ? 3 : t.tx.size == 42 || t.tx.size == 58 ? 0 : t.tx.size == 86 ? 1 : 2]++;
@@ -442,9 +442,9 @@ static unsigned session(unsigned size)
 	const uint32_t frame = air.frame;
 	bool ok = run(1000, attached);
 	ok = ok && s3_lte_up_start(&ue.up, &ue.s.bearer, &ue.s.as) == 0;
-	if (ok) dns("tower.lab", 77);
-	ok = ok && run(1000, answered) && ue.up.reply.dns.a_count == 1 && !memcmp(ue.up.reply.dns.a[0], conn.net->ip, 4);
 	s3_lte_up_set_sink(sink, NULL);
+	if (ok) ue_ip(ip, make_dns(ip, "\5tower\3lab", 77));
+	ok = ok && run(1000, answered) && heard_dns(77, conn.net->ip);
 	const size_t n = make_ping(ip, conn.net->ue_ip, conn.net->ip, size);
 	if (ok) ue_ip(ip, n);
 	ok = ok && run(1000, pinged) && heard_size == n && heard[20] == 0 && !memcmp(heard + 24, ip + 24, n - 24);
@@ -868,8 +868,8 @@ int main(void)
 	      "wrong key: MAC failure, no second request, reject 9, release");
 	strcpy(wrong.imsi, "001010000000009");
 	start(&net_eea2, &wrong, -1);
-	check(run(1000, over) && conn.k == 0 && ue.cause == 15 && ue.rrc == S3_LTE_RRC_DL_CONNECTION_RELEASE,
-	      "another IMSI: no request, reject 15, release");
+	check(run(1000, over) && conn.k == 0 && ue.cause == 11 && ue.rrc == S3_LTE_RRC_DL_CONNECTION_RELEASE,
+	      "another IMSI: no request, reject 11, release");
 
 	printf("\n--- A long Attach Request\n");
 	static const struct { uint16_t size; uint8_t pieces; const char *order; } longs[] = {

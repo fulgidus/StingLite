@@ -12,7 +12,7 @@
 #endif
 
 #define PH      125             /* 40 MS/s output phases per symbol word (enb_pbch_live.c) */
-#define STEP    24              /* 48 * 512 / 1024: phase step per 40 MS/s output, nfft 512 */
+#define STEP    24              /* phase step per two 40 MS/s outputs */
 #define GSTEP   (4 * STEP)      /* per group of 4 */
 #define INV96   56              /* 96^-1 mod 125: entry of start phase p = 56 p mod 125 */
 
@@ -86,36 +86,34 @@ void enb_pie_mix_init(struct enb_pie_mix *m, const int16_t lut16[16])
 	for (int i = 0; i < 16; i++) m->lut16[i] = lut16[i];
 }
 
-/* 4 * ng outputs of symbol l from subframe sample j: dst (aligned) <- pairs, then the core, entry by entry. At nfft
- * 256 the phase steps by STEP / 2 (ng even): every 8 words sorted into the 4 even and the 4 odd outputs (zipped
- * twice), each half a run of its own at STEP, and zipped back. */
+/* 4 * ng outputs (ng even) of symbol l from subframe sample j: dst (aligned) <- pairs, then the core, entry by entry. The
+ * phase steps by STEP / 2 an output: every 8 words sorted into the 4 even and the 4 odd outputs (zipped twice), each half
+ * a run of its own at STEP, and zipped back. */
 static void mix_flat(const struct enb_pbch_live *s, int l, int j, int ng, const uint8_t *nib, int avail,
 		     const struct enb_pie_mix *m, int sat, uint32_t *dst)
 {
-	const int half = s->cfg.nfft == 256;
 	const struct enb_pie_expand_job zip = {.dst = dst, .nblk = (uint32_t)ng / 2};
 	expand_aligned(dst, nib, 4 * ng, avail, m->pair);
-	for (int i = 0; i < 2 * half; i++) enb_pie_zip_core(&zip);
-	for (int h = 0; h <= half; h++) {
+	enb_pie_zip_core(&zip);
+	enb_pie_zip_core(&zip);
+	for (int h = 0; h < 2; h++) {
 		/* lin_start() of enb_pbch_live.c */
-		const long q = (long)(STEP >> half) * (j + h) - (long)PH * (enb_live_body(s->l0 + l) / 2 >> half) -
-			       (long)PH * s->qb[l];
+		const long q = (long)STEP / 2 * (j + h) - (long)PH * (enb_live_body(s->l0 + l) / 4) - (long)PH * s->qb[l];
 		const uint32_t *x = s->symq[l] + q / PH;
 		uint32_t *d = dst + 4 * h;
 		int ph = (int)(q % PH), e = (INV96 * ph) % PH;
-		for (int left = ng >> half; left > 0; e = 0) {
+		for (int left = ng / 2; left > 0; e = 0) {
 			const int c = left < PH - e ? left : PH - e;
-			const struct enb_pie_mix_job job = {x, d, (uint32_t)c, enb_pie_coef[e][0], enb_pie_ctl + e,
-							    m->rnd, m->k, sat, 16 * half};
+			const struct enb_pie_mix_job job = {x, d, (uint32_t)c, enb_pie_coef[e][0], enb_pie_ctl + e, m->rnd, m->k, sat, 16};
 			enb_pie_mix_core(&job);
 			const int pos = ph + GSTEP * c;
 			x += pos / PH;
 			ph = pos % PH;
-			d += 4 * c << half;
+			d += 8 * c;
 			left -= c;
 		}
 	}
-	if (half) enb_pie_zip_core(&zip);
+	enb_pie_zip_core(&zip);
 }
 
 void enb_pbch_live_mix_pie(const struct enb_pbch_live *s, int off, int len, const uint8_t *nib,
@@ -123,7 +121,7 @@ void enb_pbch_live_mix_pie(const struct enb_pbch_live *s, int off, int len, cons
 {
 	const int end = off + len;
 	int cur = off;   /* [off, cur) done */
-	if (s->sfn >= 0 && s->cfg.fixed && s->cfg.nfft >= 256) {
+	if (s->sfn >= 0) {
 		for (int l = 0; l < s->nsym; l++) {
 			/* the flat stretch of symbol l (mix_core's segment g = 2 l + 1), clipped to the call */
 			int a = s->xf_j0[l] + ENB_PBCH_XF_N, b = s->xf_j0[l + 1];
@@ -141,9 +139,8 @@ void enb_pbch_live_mix_pie(const struct enb_pbch_live *s, int off, int len, cons
 				continue;
 			}
 			const int h = (int)((0U - (uintptr_t)(dst + (a - off))) >> 2 & 3U);
-			const int two = s->cfg.nfft == 256 ? 2 : 1;
-			if (b - a - h < 4 * two) continue;
-			const int pa = a + h, ng = (b - pa) / (4 * two) * two;
+			if (b - a - h < 8) continue;
+			const int pa = a + h, ng = (b - pa) / 8 * 2;
 			if (pa > cur) enb_pbch_live_mix(s, cur, pa - cur, nib + (cur - off), m->lut16, sat, dst + (cur - off));
 			mix_flat(s, l, pa, ng, nib + (pa - off), end - pa, m, sat, dst + (pa - off));
 			cur = pa + 4 * ng;

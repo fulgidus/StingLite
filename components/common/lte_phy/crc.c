@@ -1,8 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (C) 2013-2026 Software Radio Systems Limited
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-#include "srsran/phy/fec/crc.h"
-#include "srsran/phy/utils/bit.h"
+#include "srsran.h"
 
 static void gen_crc_table(srsran_crc_t* h)
 {

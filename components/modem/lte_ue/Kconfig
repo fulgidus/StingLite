@@ -1,20 +1,41 @@
 menu "LTE cell and board"
 
+    config LTE_CELL_20MHZ
+        bool "The cell is 20 MHz wide (no: 10 MHz)"
+        default n
+        help
+            A build signs in to cells of one width. 20 MHz also needs the project settings of
+            components/modem/lte_netif/sdkconfig.lte20 (apps/lte_sockets: LTE_CELL_20MHZ=1 in the environment
+            does it all).
+
     config LTE_CELL_DL_MHZ
-        int "10 MHz cell: downlink frequency (MHz)"
+        int "Cell: downlink frequency (MHz)"
+        default 0 if LTE_CELL_20MHZ
         default 2140
         help
-            The one cell of this build (10 MHz, FDD). The defaults are a made-up example cell; yours:
-            docs/getting-started.md, "Your cell".
+            10 MHz: the one cell of this build (FDD). The defaults are a made-up example cell; yours:
+            docs/getting-started.md, "Your cell". 20 MHz: the cell to sign in to, 0: the board looks for the
+            cells of LTE_CELL_JOIN_KHZ by itself.
+
+    config LTE_CELL_JOIN_KHZ
+        string "20 MHz cells the board may join when it finds them (downlink kHz, comma separated)"
+        depends on LTE_CELL_20MHZ
+        default ""
+        help
+            With no cell named the board looks for cells by itself; it signs in only to those listed here (cells
+            you may use). Empty: to none, it only prints the ones it finds.
 
     config LTE_CELL_UL_MHZ
         int "10 MHz cell: uplink frequency (MHz)"
         default 1950
 
     config LTE_CELL_PCI
-        int "10 MHz cell: cell number (PCI; -1: found on the chip)"
+        int "Cell number (PCI; -1: found on the chip)"
         range -1 503
         default -1
+        help
+            Pin the phone to this cell: another one on the frequency is never joined, however strong, neither at the
+            sign-in nor at a re-join or a new sync. The cell not heard: the phone does not transmit.
 
     config LTE_BOARD_XTAL_PPB
         int "Board: crystal correction (parts per billion, 0: auto)"

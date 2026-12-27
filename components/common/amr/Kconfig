@@ -1,0 +1,12 @@
+config AMR_NB
+    bool "Speech coder AMR-NB"
+    default n
+    help
+        For the 5G phone's test call: 4.75 to 12.2 kbit/s, 20 ms a frame.
+
+config AMR_HOT_IN_RAM
+    bool "Its busiest functions in RAM"
+    depends on AMR_NB
+    default n
+    help
+        About 5 KB of internal RAM for over half of the work. Meant for beside the radio, whose code pushes this one out of the flash cache.

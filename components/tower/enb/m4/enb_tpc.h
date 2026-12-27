@@ -10,6 +10,7 @@
 
 #define ENB_TPC_HOLD 1      /* the field for 0 dB */
 #define ENB_TPC_UP_MAX 6    /* dB a connection is asked up in all: what a wrong level can cost */
+#define ENB_TPC_FLOOR -3.0f /* below this nothing was sent (the phone missed its grant): no reason for more power */
 #define ENB_TPC_DOWN_MAX 40 /* ... and down: past a phone's range nothing happens */
 
 struct enb_tpc {
@@ -21,6 +22,7 @@ struct enb_tpc {
 
 static inline void enb_tpc_heard(struct enb_tpc *t, float level, bool loud)
 {
+	if (level < ENB_TPC_FLOOR && !loud) return;
 	t->level = level;
 	t->loud = loud;
 	t->fresh = true;

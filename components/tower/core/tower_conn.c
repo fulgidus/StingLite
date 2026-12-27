@@ -46,7 +46,7 @@ const char *tower_conn_refusal(const struct tower_conn *c)
 {
 	const uint8_t cause = c->link->cause;
 	switch (c->bad_m0 == 0x07 ? c->bad_m1 : c->bad_m0 >> 4 == 12 ? 0x4c : 0) {
-	case 0x41: return cause == 15 ? "Attach Request, its IMSI is not configured: reject 15" :
+	case 0x41: return cause == 11 ? "Attach Request, its IMSI is not configured: reject 11" :
 			  cause ? "Attach Request, no key fits or no readable identity: reject 9" :
 				  "Attach Request, too many challenges: release";
 	case 0x45: return "Detach Request, the UE leaves: release";
@@ -171,16 +171,22 @@ int tower_conn_dl(struct tower_conn *c, uint32_t frame, uint8_t *mac)
 {
 	struct s3_lte_rlc_am_rx *rx = srb1(c);
 	uint8_t nas[40], rrc[64], pdcp[80], amd[90];
-	const bool due = (int32_t)(frame - c->dl_frame) >= TOWER_CONN_POLL;
+	const bool data = c->link->state == TOWER_ATTACH_ACTIVE && c->link->tx.size;	/* a packet waits for its ACK */
+	const bool due = (int32_t)(frame - c->dl_frame) >= (data ? TOWER_CONN_POLL_DATA : TOWER_CONN_POLL);
 	int n = 0, rlc = 0;			/* The MAC PDU's size, or an RLC PDU in amd for it */
 	if (!tower_conn_live(c)) return 0;
 	if (c->phase == conn_link) {
 		const bool up = c->link->state == TOWER_ATTACH_ACTIVE;
 		const bool late = (int32_t)(frame - c->heard) >= TOWER_CONN_PROBE;
+		const uint16_t oldest = c->link->tx.size ? c->link->tx.first : 0xffff;
+		if (oldest != c->oldest || oldest == 0xffff || (int32_t)(frame - c->heard) > 2 * TOWER_CONN_SPREAD * TOWER_CONN_POLL)
+			c->moved = frame;
+		c->oldest = oldest;
 		/* An attach that does not go on, a UE that is silent for long or does not answer: the release. */
 		if ((int32_t)(frame - c->ul_frame) >= (up ? TOWER_CONN_IDLE : TOWER_CONN_PROBE) ||
+		    (int32_t)(frame - c->moved) >= TOWER_CONN_STUCK ||
 		    (late && due && c->probes == TOWER_CONN_POLLS)) tower_attach_release(c->link);
-		n = tower_attach_dl(c->link, mac, TOWER_CONN_TBS);
+		n = tower_attach_dl(c->link, mac, up ? TOWER_CONN_BIG : TOWER_CONN_TBS);
 		/* Nothing new: a PDU that waits for its ACK goes again, with a limit. With none a released link is over,
 		 * and an attached UE that is silent gets a probe: SRB1's last PDU number again with a poll, which a UE
 		 * that is there drops and answers with its STATUS (TS 36.322 5.2.3). */
@@ -188,10 +194,10 @@ int tower_conn_dl(struct tower_conn *c, uint32_t frame, uint8_t *mac)
 			/* Before ATTACH a few quick tries then give up; attached, hold through a multi-second fade
 			 * (the UE's random access returns in it, resetting heard) and spread the resends out. */
 			const bool give_up = up ? (int32_t)(frame - c->heard) >= TOWER_CONN_HOLD : c->polls >= TOWER_CONN_POLLS;
-			const bool send = !up || c->polls % TOWER_CONN_SPREAD == 0;
+			const bool send = !up || c->polls < TOWER_CONN_SPREAD || c->polls % TOWER_CONN_SPREAD == 0;
 			c->polls++;
 			if (give_up) n = -ETIMEDOUT;
-			else if (send && tower_attach_retry(c->link)) n = tower_attach_dl(c->link, mac, TOWER_CONN_TBS);
+			else if (send && tower_attach_retry(c->link)) n = tower_attach_dl(c->link, mac, up ? TOWER_CONN_BIG : TOWER_CONN_TBS);
 			else c->dl_frame = frame;	/* A poll time left out: the next one counts from here */
 		} else if (n == 0 && due && c->link->state == TOWER_ATTACH_RELEASED) {
 			n = -ECONNRESET;
@@ -216,7 +222,7 @@ int tower_conn_dl(struct tower_conn *c, uint32_t frame, uint8_t *mac)
 		rlc = rlc < 0 ? rlc : tower_rlc_amd(c->k - 1U, true, pdcp, (size_t)rlc, amd, sizeof(amd));
 	}
 	if (rlc) n = rlc < 0 ? rlc : tower_mac_dl_srb1(amd, (size_t)rlc, TOWER_CONN_TBS, mac);
-	if (n > 0 && (mac[3] & 0xa0U) == 0xa0U) c->dl_frame = frame;	/* t-PollRetransmit: a STATUS in between leaves it alone */
+	if (n > 0 && tower_conn_polls(mac)) c->dl_frame = frame;	/* t-PollRetransmit: a STATUS in between leaves it alone */
 	if (n < 0) c->phase = conn_over;
 	return n > 0 ? n : 0;
 }

@@ -4,15 +4,7 @@
  * vectors: the tower's default (also checked against the UE's acceptance gates in phy10_rach.c and for the
  * smallest SI transport block that holds it), and one with every parsed field far from zero (group A present,
  * root 837, n1PUCCH-AN 2047, ...) so a misaligned field cannot hide behind zeros. Plus rejection cases.
- * The parser stops after ul-CyclicPrefixLength and skips some fields, so `-x` prints both messages as hex for an
- * independent decode with Wireshark's LTE RRC dissector (it decodes every field to the end):
- *
- * Build and run: host/run.sh sib2
- * Independent decode (tshark):
- *   host/build/sib2.o2 -x | sed -n 's/^hex [a-z]* //p' | while read h; do echo "$h" | xxd -r -p | od -Ax -tx1 -v; \
- *   done > /tmp/sib2.txt && text2pcap -q -l 147 /tmp/sib2.txt /tmp/sib2.pcap && tshark -r /tmp/sib2.pcap -V \
- *   -o 'uat:user_dlts:"User 0 (DLT=147)","lte_rrc.bcch_dl_sch","0","","0",""'
- */
+ * host/run.sh sib2. */
 #include "enb_sib2.h"
 
 #include <stdio.h>
@@ -20,7 +12,6 @@
 
 #include <esp_sdr/dl_decode.h>
 
-#define SRSRAN_RA_NOF_TBS_IDX 34   /* as srsran/phy/phch/ra.h; tbs_tables.h needs only this */
 #include "tbs_tables.h"
 
 static int failures;
@@ -46,16 +37,9 @@ static struct esp_sdr_sib2_rach expected(const struct enb_sib2_info *in)
 	};
 }
 
-static void print_hex(const char *name, const uint8_t *msg, int bits)
-{
-	printf("hex %s ", name);
-	for (int i = 0; i < (bits + 7) / 8; i++) printf("%02x", msg[i]);
-	printf("\n");
-}
-
 /* Encode, parse with the UE's reader from a buffer of tb_bytes (what esp_sdr_si_from_capture returns: TBS / 8),
  * compare. Returns the bit length. */
-static int round_trip(const char *name, const struct enb_sib2_info *in, int tb_bytes, bool hex)
+static int round_trip(const char *name, const struct enb_sib2_info *in, int tb_bytes)
 {
 	uint8_t msg[96];
 	memset(msg, 0xa5, sizeof(msg));
@@ -65,7 +49,6 @@ static int round_trip(const char *name, const struct enb_sib2_info *in, int tb_b
 	if (bits <= 0) return bits;
 	for (int i = (bits + 7) / 8; i < tb_bytes; i++) CHECK(msg[i] == 0);   /* zero padded */
 	if (bits % 8) CHECK((msg[bits / 8] & (0xffU >> (bits % 8))) == 0);
-	if (hex) print_hex(name, msg, bits);
 
 	struct esp_sdr_sib2_rach got, want = expected(in);
 	memset(&got, 0x5a, sizeof(got));
@@ -96,13 +79,11 @@ static int round_trip(const char *name, const struct enb_sib2_info *in, int tb_b
 	return bits;
 }
 
-int main(int argc, char **argv)
+int main(void)
 {
-	const bool hex = argc > 1 && strcmp(argv[1], "-x") == 0;
-
 	/* 1. The tower's default. */
 	const struct enb_sib2_info def = ENB_SIB2_INFO_DEFAULT;
-	const int bits = round_trip("default", &def, ENB_SIB2_TBS / 8, hex);
+	const int bits = round_trip("default", &def, ENB_SIB2_TBS / 8);
 	CHECK(bits == 207);   /* ul-CarrierFreq absent: 16 bits less than the 223 with it present */
 
 	/* Smallest SI-RNTI DCI 1A transport block (I_TBS 0..26, N_PRB^1A 2 or 3) that holds it. */
@@ -190,7 +171,7 @@ int main(int argc, char **argv)
 	odd.additional_spectrum_emission = 32;
 	odd.time_alignment_sf = 10240;
 	odd.mbsfn_sf_mask = 0x2a;                          /* SF1, 3, 7: alternating bits */
-	CHECK(round_trip("odd", &odd, 96, hex) == 223 + 10 + 3);
+	CHECK(round_trip("odd", &odd, 96) == 223 + 10 + 3);
 
 	/* 3. Rejections. */
 	CHECK(enb_sib2_message(&def, msg, 25) == -1);       /* 207 bits do not fit 25 bytes */

@@ -1,0 +1,15 @@
+[mapping:amr_hot]
+archive: libamr.a
+entries:
+    if AMR_HOT_IN_RAM = y:
+        cor_h (noflash)
+        cor_h_x (noflash)
+        syn_filt (noflash)
+        pitch_fr (noflash)
+        residu (noflash)
+        pred_lt (noflash)
+        calc_cor (noflash)
+        convolve (noflash)
+        norm_l (noflash)
+    else:
+        * (default)

@@ -45,7 +45,6 @@ int s3_lte_udp_build(const uint8_t src[4], const uint8_t dst[4], uint16_t sport,
 		     uint16_t ip_id, size_t payload_size, uint8_t *out, size_t capacity)
 {
 	enum { headers = S3_LTE_IPV4_HEADER + S3_LTE_UDP_HEADER };
-	if (!src || !dst || !out || payload_size > 0xffffU - headers) return -EINVAL;
 	if (capacity < headers + payload_size) return -ENOSPC;
 	size_t total = headers + payload_size, udp_size = S3_LTE_UDP_HEADER + payload_size;
 
@@ -70,7 +69,6 @@ int s3_lte_udp_build(const uint8_t src[4], const uint8_t dst[4], uint16_t sport,
 
 int s3_lte_udp_parse(const uint8_t *ip, size_t size, struct s3_lte_udp *out)
 {
-	if (!ip || !out) return -EINVAL;
 	*out = (struct s3_lte_udp){0};
 	if (size < 1 || (ip[0] >> 4) != 4) return -EPROTONOSUPPORT;
 	size_t ihl = (size_t)(ip[0] & 0x0fU) * 4U;
@@ -101,7 +99,6 @@ int s3_lte_udp_parse(const uint8_t *ip, size_t size, struct s3_lte_udp *out)
 int s3_lte_dns_query(uint16_t id, const char *name, uint16_t qtype, uint8_t *out,
 		     size_t capacity)
 {
-	if (!name || !out) return -EINVAL;
 	size_t length = strlen(name);
 	/* Labels plus length octets and the root: length + 2 octets, at most 255. */
 	if (length == 0 || length > 253) return -EINVAL;
@@ -153,15 +150,12 @@ static int dns_skip_name(const uint8_t *msg, size_t size, size_t *at)
 
 int s3_lte_dns_parse(const uint8_t *msg, size_t size, struct s3_lte_dns_reply *out)
 {
-	if (!msg || !out) return -EINVAL;
 	*out = (struct s3_lte_dns_reply){0};
 	if (size < S3_LTE_DNS_HEADER || !(msg[2] & 0x80U)) return -EBADMSG;
 	out->id = get16(msg);
-	out->truncated = (msg[2] & 0x02U) != 0;
-	out->questions = get16(msg + 4);
 	out->answers = get16(msg + 6);
 	size_t at = S3_LTE_DNS_HEADER;
-	for (unsigned i = 0; i < out->questions; i++) {
+	for (unsigned i = get16(msg + 4); i > 0; i--) {
 		if (dns_skip_name(msg, size, &at) || at + 4 > size) return -EBADMSG;
 		at += 4;
 	}
@@ -182,14 +176,14 @@ int s3_lte_dns_parse(const uint8_t *msg, size_t size, struct s3_lte_dns_reply *o
 
 /* PDCP */
 
-int s3_lte_pdcp_drb_protect(const uint8_t *key, uint8_t bearer, uint8_t direction,
+int s3_lte_pdcp_drb_protect(const struct s3_lte_as_sec *as, uint8_t bearer, uint8_t direction,
 			    uint32_t count, uint8_t *pdu, size_t size)
 {
-	if (!pdu || size <= S3_LTE_PDCP_DRB_HEADER || bearer > 31) return -EINVAL;
+	if (as->state != S3_LTE_AS_SEC_ACTIVE) return -EKEYREJECTED;	/* never with wiped keys, nor in clear */
 	pdu[0] = (uint8_t)(0x80U | ((count >> 8) & 0x0fU));	/* D/C = data, R R R, SN */
 	pdu[1] = (uint8_t)count;
-	if (!key) return 0;
-	return s3_lte_eea2(key, count, bearer, direction, pdu + S3_LTE_PDCP_DRB_HEADER,
+	if (as->eea != S3_LTE_EEA2) return 0;
+	return s3_lte_eea2(as->k_up_enc, count, bearer, direction, pdu + S3_LTE_PDCP_DRB_HEADER,
 			   (size - S3_LTE_PDCP_DRB_HEADER) * 8U, pdu + S3_LTE_PDCP_DRB_HEADER);
 }
 
@@ -198,7 +192,6 @@ int s3_lte_pdcp_drb_protect(const uint8_t *key, uint8_t bearer, uint8_t directio
 int s3_lte_up_start(struct s3_lte_up *up, const struct s3_lte_bearer *bearer,
 		    const struct s3_lte_as_sec *as)
 {
-	if (!up || !bearer || !as) return -EINVAL;
 	memset(up, 0, sizeof(*up));
 	up->rx.sent_ack_sn = -1;
 	const uint8_t need = S3_LTE_BEARER_ACCEPTED | S3_LTE_BEARER_IPV4 | S3_LTE_BEARER_DNS;
@@ -213,131 +206,76 @@ int s3_lte_up_start(struct s3_lte_up *up, const struct s3_lte_bearer *bearer,
 	/* An LCID outside every LCG is reported under LCG 0. */
 	up->lcg = drb->lcg <= 3 ? drb->lcg : 0;
 	up->bearer = (uint8_t)(drb->drb_id - 1U);
-	up->cipher = as->eea == S3_LTE_EEA2;
 	memcpy(up->ue_ip, bearer->ipv4, 4);
 	memcpy(up->dns_ip, bearer->dns, 4);
 	return 0;
 }
 
-/* The PDCP PDU of a DNS query at the next UL COUNT. Returns its length or -errno. */
-static __attribute__((noinline, noclone)) /* keeps the measured code */ int up_build(struct s3_lte_up *up, const struct s3_lte_as_sec *as, uint8_t *pdu, const char *name,
-		    uint16_t id, uint16_t sport, uint16_t ip_id)
+/* The IP packet of a DNS query (S3_LTE_UP_UL_BYTES - 2 at most) into ip. Returns its length or -errno. */
+static int up_dns(struct s3_lte_up *up, const char *name, uint16_t id, uint16_t ip_id, uint8_t *ip)
 {
-	enum { ip_at = S3_LTE_PDCP_DRB_HEADER, dns_at = ip_at + S3_LTE_IPV4_HEADER + S3_LTE_UDP_HEADER };
-	int dns = s3_lte_dns_query(id, name, S3_LTE_DNS_TYPE_A, pdu + dns_at, S3_LTE_UP_UL_BYTES - dns_at);
-	if (dns < 0) return dns;
-	int ip = s3_lte_udp_build(up->ue_ip, up->dns_ip, sport, S3_LTE_DNS_PORT, ip_id, (size_t)dns,
-				  pdu + ip_at, S3_LTE_UP_UL_BYTES - ip_at);
-	if (ip < 0) return ip;
-	size_t size = ip_at + (size_t)ip;
-	int rc = s3_lte_pdcp_drb_protect(up->cipher ? as->k_up_enc : NULL, up->bearer,
-					 S3_LTE_NAS_DIR_UL, up->ul_count, pdu, size);
-	if (rc) return rc;
-	up->ul_count++;
-	return (int)size;
+	enum { dns_at = S3_LTE_IPV4_HEADER + S3_LTE_UDP_HEADER, capacity = S3_LTE_UP_UL_BYTES - S3_LTE_PDCP_DRB_HEADER };
+	const int dns = s3_lte_dns_query(id, name, S3_LTE_DNS_TYPE_A, ip + dns_at, capacity - dns_at);
+	return dns < 0 ? dns : s3_lte_udp_build(up->ue_ip, up->dns_ip, up->sport, S3_LTE_DNS_PORT, ip_id, (size_t)dns, ip, capacity);
 }
 
 int s3_lte_up_dns_query(struct s3_lte_up *up, const struct s3_lte_as_sec *as, const char *name,
 			uint16_t id, uint16_t sport, uint16_t ip_id)
 {
-	if (!up || !as || !name || !up->lcid) return -EINVAL;
-	int size = up_build(up, as, up->ul_pdu, name, id, sport, ip_id);
-	if (size < 0) return size;
-
-	up->ul_size = (uint8_t)size;
+	uint8_t *const ip = up->ul_pdu + S3_LTE_PDCP_DRB_HEADER;
 	up->dns_id = id;
 	up->sport = sport;
-	up->state = S3_LTE_UP_QUERY;
-	uint16_t sequence = up->tx.next_sequence;
-	up->tx = (struct s3_lte_srb1_tx){
-		.next_sequence = sequence, .logical_channel_group = up->lcg, .lcid = up->lcid,
-	};
-	return size;
-}
-
-/* Open HARQ data blocks go to RLC retransmission, counted as acknowledged so the resend loop closes on their ACK. */
-static void up_requeue(struct s3_lte_up *up)
-{
-	if (up->tx.retx != &up->retx) return;
-	up->requeued = (uint16_t)(up->requeued + s3_lte_srb1_requeue(&up->tx, 1U));
-}
-
-/* Query k starts: the resend record keeps query k - 1's PDUs and drops query k - 2's; else it restarts.
- * retx.start[] and base are uint8_t: two SDUs must fit 255 bytes. */
-_Static_assert(2 * S3_LTE_UP_UL_BYTES < 256, "two query SDUs exceed retx offsets");
-
-static void up_retx_next(struct s3_lte_up *up, const uint8_t *prev, unsigned prev_size)
-{
-	if (up->retx.enabled) s3_lte_rlc_retx_carry(&up->retx, up->tx.next_sequence, prev, prev_size);
-}
-
-static int up_ip_build(struct s3_lte_up *up, const struct s3_lte_as_sec *as, uint8_t *pdu, size_t capacity,
-		       const uint8_t *ip, size_t size);
-
-static __attribute__((noinline, noclone)) /* keeps the measured code */ int up_next_take(struct s3_lte_up *up, uint8_t *slot, int size, unsigned k)
-{
-	struct s3_lte_srb1_tx *tx = &up->tx;
-	if (up->retx.enabled) up_requeue(up);
-	up_retx_next(up, tx->pdcp, (unsigned)tx->length);
-	/* The new SDU on the same RLC entity: stale padding entries keep their NDI, others are cleared. */
-	for (unsigned i = 0; i < S3_LTE_FDD_UL_HARQ_PROCESSES; i++) {
-		struct s3_lte_srb1_tb *block = &tx->harq[i];
-		*block = block->stale ? (struct s3_lte_srb1_tb){.ndi = block->ndi, .stale = true} :
-					(struct s3_lte_srb1_tb){0};
-	}
-	tx->pdcp = slot;
-	tx->length = (size_t)size;
-	tx->submitted = tx->acknowledged = tx->confirmed = 0;
-	tx->report_buffer = true;
-	up->query = (uint8_t)k;
-	up->state = S3_LTE_UP_QUERY;
-	up->watch = up->polls = 0;
-	up->query_end = up->requeued = 0;
-	up->rx.expect = false;
-	up->rx.expect_n = 0;
-	up->heard_pdus = up->rx.pdus;
-	up->heard_status = up->status_pdus;
-	return size;
-}
-
-int s3_lte_up_ip_next(struct s3_lte_up *up, const struct s3_lte_as_sec *as, uint8_t *slot, size_t capacity,
-		      const uint8_t *ip, size_t size, unsigned k)
-{
-	if (!up || !as || !slot || !ip || up->state == S3_LTE_UP_IDLE || k != up->query + 1U ||
-	    k >= S3_LTE_UP_QUERIES_MAX) {
-		return -EINVAL;
-	}
-	if (up->tx.lcid != up->lcid) return -EINVAL;
-	if (up->tx.submitted < up->tx.length) return -EBUSY;
-	const int n = up_ip_build(up, as, slot, capacity, ip, size);
-	if (n < 0) return n;
-	return up_next_take(up, slot, n, k);
+	const int n = up_dns(up, name, id, ip_id, ip);
+	return n < 0 ? n : s3_lte_up_ip_first(up, as, up->ul_pdu, sizeof(up->ul_pdu), ip, (size_t)n);
 }
 
 int s3_lte_up_dns_next(struct s3_lte_up *up, const struct s3_lte_as_sec *as, uint8_t *slot)
 {
+	uint8_t *const ip = slot + S3_LTE_PDCP_DRB_HEADER;
 	const unsigned k = up->query + 1U;
-	if (up->state == S3_LTE_UP_IDLE || k >= S3_LTE_UP_QUERIES_MAX) return -EINVAL;
-	if (up->tx.submitted < up->tx.length) return -EBUSY;
-	const int n = up_build(up, as, slot, S3_LTE_UP_DNS_NAME, (uint16_t)(up->dns_id + k), up->sport,
-			       (uint16_t)(up->ul_count * 7919U));
-	return n < 0 ? n : up_next_take(up, slot, n, k);
+	const int n = up_dns(up, S3_LTE_UP_DNS_NAME, (uint16_t)(up->dns_id + k), (uint16_t)(up->ul_count * 7919U), ip);
+	return n < 0 ? n : s3_lte_up_ip_next(up, as, slot, S3_LTE_UP_UL_BYTES, ip, (size_t)n, k);
+}
+
+/* The resend record of packet k keeps packet k - 1's PDUs, drops packet k - 2's; start[] and base are uint8_t. */
+_Static_assert(2 * S3_LTE_UP_UL_BYTES < 256, "two query SDUs exceed retx offsets");
+
+static int up_ip_build(struct s3_lte_up *up, const struct s3_lte_as_sec *as, uint8_t *pdu, size_t capacity,
+		       const uint8_t *ip, size_t size);
+
+int s3_lte_up_ip_next(struct s3_lte_up *up, const struct s3_lte_as_sec *as, uint8_t *slot, size_t capacity,
+		      const uint8_t *ip, size_t size, unsigned k)
+{
+	struct s3_lte_srb1_tx *tx = &up->tx;
+	if (up->state == S3_LTE_UP_IDLE || k != up->query + 1U || k >= S3_LTE_UP_QUERIES_MAX || tx->lcid != up->lcid) return -EINVAL;
+	if (tx->submitted < tx->length) return -EBUSY;
+	const int n = up_ip_build(up, as, slot, capacity, ip, size);
+	if (n < 0) return n;
+	(void)s3_lte_srb1_requeue(tx, 1U);	/* open blocks go to RLC retransmission */
+	if (up->retx.enabled) s3_lte_rlc_retx_carry(&up->retx, tx->next_sequence, tx->pdcp, (unsigned)tx->length);
+	s3_lte_srb1_load(tx, slot, (size_t)n);
+	up->query = (uint8_t)k;
+	up->state = S3_LTE_UP_QUERY;
+	up->watch = up->polls = 0;
+	up->query_end = 0;
+	up->rx.expect = false;
+	up->rx.expect_n = 0;
+	up->heard_pdus = up->rx.pdus;
+	up->heard_status = up->status_pdus;
+	return n;
 }
 
 void s3_lte_up_resend_start(struct s3_lte_up *up)
 {
-	if (!up) return;
 	up->retx = (struct s3_lte_rlc_retx){.enabled = true, .first_sn = up->tx.next_sequence};
 	up->tx.retx = &up->retx;
 }
 
-unsigned s3_lte_up_watch(struct s3_lte_up *up, unsigned query_end)
+void s3_lte_up_watch(struct s3_lte_up *up, unsigned query_end)
 {
 	up->watch = 1;
 	up->query_end = (uint16_t)query_end;
-	if (!up->retx.enabled || up->tx.submitted < up->tx.length) return 0;
-	up_requeue(up);
-	return up->requeued;
+	if (up->tx.submitted >= up->tx.length) (void)s3_lte_srb1_requeue(&up->tx, 1U);
 }
 
 bool s3_lte_up_hold(const struct s3_lte_up *up, unsigned delta, unsigned next)
@@ -364,12 +302,20 @@ bool s3_lte_up_knock_held(const struct s3_lte_up *up, unsigned delta, unsigned h
 	return s3_lte_up_hole_hold(up, delta, hole_at) && (!ta_deadline || delta + margin < ta_deadline);
 }
 
-bool s3_lte_up_nack_due(const struct s3_lte_up *up, unsigned delta)
+/* A hole was named a moment ago (S3_LTE_UP_NACK_MS): not again yet. A cell counts the NACKs of a PDU, and after some (maxRetxThreshold)
+ * it gives the whole bearer up, both ways, while signalling goes on. */
+static bool up_told(const struct s3_lte_up_rlc_rx *rx, unsigned delta)
+{
+	return rx->nack_at && delta < rx->nack_at + (unsigned)S3_LTE_UP_NACK_MS;
+}
+
+bool s3_lte_up_status_due(const struct s3_lte_up *up, unsigned delta)
 {
 	const struct s3_lte_up_rlc_rx *rx = &up->rx;
-	return s3_lte_up_watching(up) &&
-	       (rx->partial || (rx->expect && delta >= rx->expect_at + (unsigned)S3_LTE_UP_EXPECT_MS) ||
-		(up->held && rx->sdu_open && delta >= rx->open_at + (unsigned)S3_LTE_UP_OPEN_MS));
+	return rx->status_needed ||
+	       (s3_lte_up_watching(up) && !up_told(rx, delta) &&
+		(rx->partial || (rx->expect && delta >= rx->expect_at + (unsigned)S3_LTE_UP_EXPECT_MS) ||
+		 (up->held && rx->sdu_open && delta >= rx->open_at + (unsigned)S3_LTE_UP_OPEN_MS)));
 }
 
 int s3_lte_up_poll(struct s3_lte_up *up, unsigned delta)
@@ -384,6 +330,22 @@ int s3_lte_up_poll(struct s3_lte_up *up, unsigned delta)
 	if (s3_lte_rlc_retx_queue(r, (r->first_sn + k) & 1023U, k, 0, r->start[k + 1] - r->start[k], true) <= 0) return -EALREADY;
 	up->polls++;
 	return 0;
+}
+
+int s3_lte_up_poll_again(struct s3_lte_up *up)
+{
+	struct s3_lte_rlc_retx *r = &up->retx;
+	if (!r->pdus || r->queued || up->tx.submitted < up->tx.length || up->acked_sn == up->tx.next_sequence) return -EALREADY;
+	const unsigned open = (up->acked_sn - r->first_sn) & 1023U, k = open < r->pdus ? open : r->pdus - 1U;
+	return s3_lte_rlc_retx_queue(r, (r->first_sn + k) & 1023U, k, 0, r->start[k + 1] - r->start[k], true) > 0 ? 0 : -EALREADY;
+}
+
+bool s3_lte_up_room(const struct s3_lte_up *up)
+{
+	const struct s3_lte_rlc_retx *r = &up->retx;
+	unsigned k = 0;
+	while (k < r->pdus && r->start[k] < r->base) k++;	/* the last packet's first PDU */
+	return ((up->acked_sn - r->first_sn - k) & 1023U) < S3_LTE_RLC_SN_MOD / 2U;
 }
 
 void s3_lte_up_swap_tx(struct s3_lte_up *up, struct s3_lte_srb1_tx *tx)
@@ -425,8 +387,7 @@ static int up_ip_build(struct s3_lte_up *up, const struct s3_lte_as_sec *as, uin
 	}
 	if (pdu + S3_LTE_PDCP_DRB_HEADER != ip) memmove(pdu + S3_LTE_PDCP_DRB_HEADER, ip, size);
 	size += S3_LTE_PDCP_DRB_HEADER;
-	int rc = s3_lte_pdcp_drb_protect(up->cipher ? as->k_up_enc : NULL, up->bearer, S3_LTE_NAS_DIR_UL,
-					 up->ul_count, pdu, size);
+	int rc = s3_lte_pdcp_drb_protect(as, up->bearer, S3_LTE_NAS_DIR_UL, up->ul_count, pdu, size);
 	if (rc) return rc;
 	up->ul_count++;
 	return (int)size;
@@ -435,11 +396,10 @@ static int up_ip_build(struct s3_lte_up *up, const struct s3_lte_as_sec *as, uin
 int s3_lte_up_ip_first(struct s3_lte_up *up, const struct s3_lte_as_sec *as, uint8_t *pdu, size_t capacity,
 		       const uint8_t *ip, size_t size)
 {
-	if (!up || !as || !pdu || !ip || !up->lcid) return -EINVAL;
+	if (!up->lcid) return -EINVAL;
 	const int n = up_ip_build(up, as, pdu, capacity, ip, size);
 	if (n < 0) return n;
 
-	up->ul_size = (uint8_t)n;
 	up->state = S3_LTE_UP_QUERY;
 	const uint16_t sequence = up->tx.next_sequence;
 	up->tx = (struct s3_lte_srb1_tx){
@@ -448,47 +408,23 @@ int s3_lte_up_ip_first(struct s3_lte_up *up, const struct s3_lte_as_sec *as, uin
 	return n;
 }
 
-/* A complete PDCP SDU in up->sdu (longer than the buffer: -EMSGSIZE). */
-static int up_deliver(struct s3_lte_up *up, const struct s3_lte_as_sec *as, size_t full_size,
-		      unsigned delta)
+/* A complete PDCP SDU in up->sdu. */
+static int up_deliver(struct s3_lte_up *up, const struct s3_lte_as_sec *as, size_t full_size)
 {
 	enum { ip_at = S3_LTE_PDCP_DRB_HEADER };
-	struct s3_lte_up_rx_result *r = &up->reply;
-	if (full_size > sizeof(up->sdu)) {
-		r->error = -EMSGSIZE;
-		return 0;
-	}
-	if (full_size <= ip_at || !(up->sdu[0] & 0x80U)) {
-		r->error = -EBADMSG;	/* Too short, or a PDCP control PDU (status report) */
-		return 0;
-	}
+	/* Longer than the buffer, too short, or a PDCP control PDU (status report) */
+	if (full_size > sizeof(up->sdu) || full_size <= ip_at || !(up->sdu[0] & 0x80U)) return 0;
 	unsigned sn = (up->sdu[0] & 0x0fU) << 8 | up->sdu[1];
 	uint32_t count = s3_lte_pdcp_count_estimate(up->dl_count, sn, S3_LTE_PDCP_DRB_SN_BITS);
-	if (up->cipher && s3_lte_eea2(as->k_up_enc, count, up->bearer, S3_LTE_NAS_DIR_DL,
-				      up->sdu + ip_at, (full_size - ip_at) * 8U, up->sdu + ip_at)) {
-		r->error = -EIO;
-		return 0;
-	}
+	if (s3_lte_pdcp_drb_protect(as, up->bearer, S3_LTE_NAS_DIR_DL, count, up->sdu, full_size)) return 0;
 	up->dl_count = count + 1U;
 	uint8_t *ip = up->sdu + ip_at;
 	size_t ip_size = full_size - ip_at;
 	if (up_sink) return up_sink_take(up, ip, ip_size);
 	struct s3_lte_udp udp;
-	int rc = s3_lte_udp_parse(ip, ip_size, &udp);
-	if (rc) {
-		r->error = (int16_t)rc;
-		return 0;
-	}
-	if (udp.sport != S3_LTE_DNS_PORT || udp.dport != up->sport ||
-	    memcmp(udp.dst, up->ue_ip, 4) != 0) {
-		return 0;
-	}
 	struct s3_lte_dns_reply dns;
-	rc = s3_lte_dns_parse(udp.payload, udp.size, &dns);
-	if (rc) {
-		r->error = (int16_t)rc;
-		return 0;
-	}
+	if (s3_lte_udp_parse(ip, ip_size, &udp) || udp.sport != S3_LTE_DNS_PORT || udp.dport != up->sport ||
+	    memcmp(udp.dst, up->ue_ip, 4) != 0 || s3_lte_dns_parse(udp.payload, udp.size, &dns)) return 0;
 	/* Query k's answer (DNS ID of query 0 + k): bit k of answered. */
 	const unsigned k = (uint16_t)(dns.id - up->dns_id);
 	if (k > up->query) return 0;
@@ -496,10 +432,8 @@ static int up_deliver(struct s3_lte_up *up, const struct s3_lte_as_sec *as, size
 	up->answered |= 1UL << k;
 	if (k == up->query) up->state = S3_LTE_UP_ANSWERED;
 	if (k) return 1;	/* up->reply stays query 0's */
-	r->delta = (uint16_t)delta;
-	r->sport = udp.sport;
-	memcpy(r->src, udp.src, 4);
-	r->dns = dns;
+	memcpy(up->reply.src, udp.src, 4);
+	up->reply.dns = dns;
 	return 1;
 }
 
@@ -538,7 +472,7 @@ static int up_rx_in_order(struct s3_lte_up *up, const struct s3_lte_as_sec *as, 
 			rx->sdu_size = (uint16_t)(rx->sdu_size + length);
 			if (ends) {
 				rx->sdu_open = false;
-				if (up_deliver(up, as, rx->sdu_size, delta) == 1) answered = 1;
+				if (up_deliver(up, as, rx->sdu_size) == 1) answered = 1;
 			}
 		}
 		data += length;
@@ -622,7 +556,6 @@ static void up_keep(struct s3_lte_up *up, const struct s3_lte_rlc_amd *amd, cons
 				      .end = (uint16_t)end, .lsf = amd->lsf};
 	memcpy(s->pool + s->used, pdu, size);
 	s->used = (uint16_t)(s->used + size);
-	if (++records > s->max) s->max = (uint8_t)records;
 }
 
 /* Deliver held pieces VR(R) has reached, in order; free pieces behind. Returns 1 when one completed our answer. */
@@ -651,15 +584,11 @@ static int up_drain(struct s3_lte_up *up, const struct s3_lte_as_sec *as, unsign
 int s3_lte_up_rx_rlc(struct s3_lte_up *up, const struct s3_lte_as_sec *as, const uint8_t *pdu,
 		     size_t size, unsigned delta)
 {
-	if (!up || !as || !pdu) return -EINVAL;
 	if (!s3_lte_rlc_is_data(pdu, size)) {
 		struct s3_lte_rlc_status status;
 		up->status_pdus++;
-		int rc = s3_lte_rlc_status_parse(pdu, size, &status);
-		if (rc) {
-			up->reply.error = (int16_t)rc;
-			return 0;
-		}
+		if (s3_lte_rlc_status_parse(pdu, size, &status)) return 0;
+		up->acked_sn = status.nacks ? status.nack_sn[0] : status.ack_sn;
 		struct s3_lte_up_rlc_rx *rx = &up->rx;
 		if (up->watch && !rx->expect && rx->expect_n < S3_LTE_UP_EXPECT_NACKS && rx->pdus == up->heard_pdus &&
 		    !status.nacks &&
@@ -685,11 +614,7 @@ int s3_lte_up_rx_rlc(struct s3_lte_up *up, const struct s3_lte_as_sec *as, const
 		return 0;
 	}
 	struct s3_lte_rlc_amd amd;
-	int rc = s3_lte_rlc_amd_parse(pdu, size, &amd);
-	if (rc) {
-		up->reply.error = (int16_t)rc;
-		return 0;
-	}
+	if (s3_lte_rlc_amd_parse(pdu, size, &amd)) return 0;
 	struct s3_lte_up_rlc_rx *rx = &up->rx;
 	rx->pdus++;
 	rx->expect = false;
@@ -729,13 +654,14 @@ static bool up_nack(const struct s3_lte_up *up, struct s3_lte_rlc_status *st, un
 	return true;
 }
 
-int s3_lte_up_status(const struct s3_lte_up *up, uint8_t *out, size_t capacity)
+int s3_lte_up_status(const struct s3_lte_up *up, uint8_t *out, size_t capacity, unsigned delta)
 {
-	if (!up || !out) return -EINVAL;
 	const struct s3_lte_up_rlc_rx *rx = &up->rx;
 	struct s3_lte_rlc_status status = {0};
 	unsigned span = ((rx->high - rx->vr_r) & 1023U) + 1U, m = 0, n, first, end;
-	if (span == 1U && !rx->partial && !rx->expect && !(up->held && rx->sdu_open)) span = 0;
+	/* An early NACK of a PDU perhaps never sent: not in the answer to a poll, a cell may drop such a STATUS whole. */
+	if (span == 1U && !rx->partial && (rx->status_needed || (!rx->expect && !(up->held && rx->sdu_open)))) span = 0;
+	if (up_told(rx, delta)) span = 0;	/* ACK_SN = VR(R) alone */
 	uint16_t miss[S3_LTE_RLC_MAX_NACKS + 1];
 	for (unsigned i = 0; i < span && m <= S3_LTE_RLC_MAX_NACKS; i++) {
 		const unsigned sn = (rx->vr_r + i) & 1023U;
@@ -767,12 +693,12 @@ int s3_lte_up_status(const struct s3_lte_up *up, uint8_t *out, size_t capacity)
 void s3_lte_up_status_sent(struct s3_lte_up *up, const uint8_t *pdu, size_t size, unsigned delta)
 {
 	struct s3_lte_rlc_status status;
-	if (!up || !pdu || s3_lte_rlc_status_parse(pdu, size, &status)) return;
+	if (s3_lte_rlc_status_parse(pdu, size, &status)) return;
 	struct s3_lte_up_rlc_rx *rx = &up->rx;
 	rx->status_needed = false;
 	rx->sent_ack_sn = (int16_t)status.ack_sn;
 	if (!status.nacks) return;
-	rx->nack_at = (uint16_t)delta;
+	rx->nack_at = rx->open_at = (uint16_t)delta;
 	if (rx->expect) {
 		rx->expect = false;
 		rx->expect_n++;
@@ -782,7 +708,6 @@ void s3_lte_up_status_sent(struct s3_lte_up *up, const uint8_t *pdu, size_t size
 int s3_lte_up_rx_mac(struct s3_lte_up *up, const struct s3_lte_as_sec *as, const uint8_t *mac,
 		     size_t size, unsigned delta)
 {
-	if (!up || !as || !mac) return -EINVAL;
 	if (up->state == S3_LTE_UP_IDLE || !up->lcid) return 0;
 	struct s3_lte_dl_mac demux;
 	int sdus = s3_lte_dl_mac_demux(mac, size, &demux);

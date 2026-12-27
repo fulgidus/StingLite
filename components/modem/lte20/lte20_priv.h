@@ -39,18 +39,11 @@ extern int l20_nprb;
  * capture); *cfo_hz (may be NULL): their fractional CFO. Returns nominal when no CP peak was found (*locked false). */
 int lte20_refine(const struct esp_sdr_rx_span *span, int nominal, int radius, bool *locked,
 		 float *cfo_hz);
-/* The same by the cyclic prefixes of symbols 0 and 1, for a capture of two symbols (LTE20_CTRL2_SAMPLES). */
-int lte20_refine_short(const struct esp_sdr_rx_span *span, int nominal, int radius, bool *locked,
-		       float *cfo_hz);
-
-/* The downlink CFO (Hz) lte20_control() and lte20_pdsch() take out per symbol; set by lte20_rx_capture(). */
-void lte20_set_cfo(float hz);
 
 /* Work memory (lte20_init): FFT buffers (int16 re/im, 16-byte aligned), twiddles, and the bin of used subcarrier
  * i (0..1199, lowest first) after the FFT. */
 struct l20_mem {
 	int16_t *fft[L20_BUFS];
-	int16_t *w;
 	uint16_t *bin;
 	int8_t *soft;      /* PDCCH soft bits, 87 CCEs of 72 */
 	uint8_t *scramble; /* PDCCH scrambling bits, packed */
@@ -82,10 +75,8 @@ static inline int l20_symbol_end(int l)
 
 /* The 2048 FFT-window samples of symbol l into buf (shift: l20_shift()). False when the capture lacks it. */
 bool l20_resample(const struct esp_sdr_rx_span *span, int start, int l, int shift, int16_t *buf);
-/* The FFT on the other core; one at a time. */
+/* The FFT, or any job, on the other core; one at a time. */
 void l20_fft_start(int16_t *buf);
-void l20_fft_wait(void);
-/* Any job on the other core; one at a time, not with an FFT in flight. */
 void l20_job_start(void (*fn)(void *), void *arg);
 void l20_job_wait(void);
 /* A run of symbols: each resampled here while the previous one's FFT runs on the other core. l20_stream_next()
@@ -157,7 +148,7 @@ struct l20_control_state {
 	bool erased2; /* CFI 3 from a two-symbol capture: symbol 2's REGs read as erasures (soft bits 0) */
 	cf rot[3]; /* turns symbols 0..2 back by the CFO (against symbol 0) */
 };
-extern float l20_cfo_hz;
+extern float l20_cfo_hz; /* the downlink CFO (Hz) taken out per symbol; set by lte20_rx_capture() */
 /* The phase the CFO adds from symbol 0 to symbol l, radians. */
 static inline float l20_cfo_turn(int l)
 {

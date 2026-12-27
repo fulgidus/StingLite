@@ -12,6 +12,9 @@
 #include "tower_core.h"
 #include "s3_lte_dl.h"
 #include "s3_lte_sec.h"
+#ifdef TOWER_HOST
+#include "tower_host.h"
+#endif
 
 /* What the tower gives out; must outlive the link. */
 struct tower_net {
@@ -40,10 +43,15 @@ enum tower_attach_state {
 
 enum {
 	TOWER_DRB_LCID = 3, TOWER_EBI = 5,
+#ifdef TOWER_HOST	/* Internet through the PC (tower_host.h): whole packets of its MTU, which the phone is told */
+	TOWER_SDU_BYTES = TOWER_HOST_MTU + 2,
+	TOWER_QUEUE_BYTES = TOWER_HOST_MTU + 2 + 448,
+#else
 	TOWER_SDU_BYTES = 256,	/* PDCP PDU, each way (ping -s up to 226) */
+	TOWER_QUEUE_BYTES = 448,	/* IP packets that wait for the downlink: five pings, which come together at a burst's end */
+#endif
 	TOWER_TX_PDUS = 16,	/* AMD PDUs of one SDU */
 	TOWER_UL_BYTES = 173,	/* The largest uplink block granted (TBS 1384) */
-	TOWER_QUEUE_BYTES = 448,	/* IP packets that wait for the downlink: five pings, which come together at a burst's end */
 	TOWER_REFUSAL_BYTES = 160,	/* ... and no refusal joins when more than this would wait: three RSTs */
 };
 
@@ -100,7 +108,7 @@ void tower_attach_init(struct tower_link *t, const struct tower_net *net, uint16
 
 /* The NAS message of the RRCConnectionSetupComplete; failed: challenges the UE answered with a MAC failure so far.
  * Returns the index in subs[count] to authenticate, with *ksi: the IMSI's; for a GUTI the card it names
- * (another network's: the first), after a failure the next one, at most two. Else -ECONNREFUSED, state CLOSING, and tower_attach_dl() has the answer: Attach Reject 15 to another IMSI, 9
+ * (another network's: the first), after a failure the next one, at most two. Else -ECONNREFUSED, state CLOSING, and tower_attach_dl() has the answer: Attach Reject 11 to another IMSI, 9
  * when no subscriber is left, a reject 9 to TAU and Service Request, its accept to a detach. */
 int tower_attach_initial(struct tower_link *t, const struct tower_sub *subs, unsigned count, unsigned failed,
 			 const uint8_t *nas, size_t size, uint8_t *ksi);
@@ -126,5 +134,8 @@ int tower_attach_dl(struct tower_link *t, uint8_t *mac, size_t size);
 
 /* t-PollRetransmit ran out: send the last AMD PDU again with a poll. False: nothing waits for an ACK. */
 bool tower_attach_retry(struct tower_link *t);
+
+/* An IPv4 packet of card who's phone becomes its answer in place (ping, DNS, a refusal). Returns its size, 0 for none. The 5G cell uses it too. */
+size_t tower_answer_ip(const struct tower_net *net, unsigned who, uint8_t *ip, size_t size, size_t capacity);
 
 #endif

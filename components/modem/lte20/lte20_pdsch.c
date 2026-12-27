@@ -1,6 +1,5 @@
 /* SPDX-FileCopyrightText: Copyright (C) 2013-2026 Software Radio Systems Limited */
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
-/* Written for this project except rm_isdummy, which follows srsRAN 4G's srsran_rm_turbo_rx (rm_turbo.c). */
 /* One transport block (one code block, QPSK/16QAM/64QAM) from a 20 MHz subframe capture, DCI 1A or DCI 2 (TM4):
  * CRS channel and residual CFO, soft demap and rate dematch per data symbol, turbo decode and CRC24A. */
 #include <errno.h>
@@ -10,12 +9,11 @@
 
 #include "sdr_os.h"
 
-#include "srsran/phy/common/sequence.h"
-#include "srsran/phy/fec/cbsegm.h"
-#include "srsran/phy/fec/crc.h"
-#include "srsran/phy/fec/turbo/turbodecoder.h"
+#include "srsran.h"
 
 #include "lte_phy_internal.h"
+#include "rm_dematch.h"
+#include "turbo.h"
 #include "lte20_grid.h"
 #include "lte20_priv.h"
 
@@ -29,33 +27,6 @@ static bool has_crs(int l)
 static bool centre_reserved(unsigned sf, int l)
 {
 	return (sf == 0U || sf == 5U) && ((l >= 5 && l <= 6) || (sf == 0U && l >= 7 && l <= 10));
-}
-
-/* Rate dematching of the turbo code (one code block, no filler), as dl_rar.c */
-#define NCOLS_RM 32
-static const uint8_t RMPERM[32] = {0, 16, 8,  24, 4, 20, 12, 28, 2, 18, 10, 26, 6, 22, 14, 30,
-				   1, 17, 9,  25, 5, 21, 13, 29, 3, 19, 11, 27, 7, 23, 15, 31};
-
-/* Is position jp of the circular buffer a dummy (mirrors srsran_rm_turbo_rx)? */
-static int rm_isdummy(int jp, int K_p, int nrows, int ndummy)
-{
-	int d_i, d_j;
-
-	if (jp < K_p || !(jp % 2)) {
-		if (jp >= K_p) {
-			d_i = ((jp - K_p) / 2) / nrows;
-			d_j = ((jp - K_p) / 2) % nrows;
-		} else {
-			d_i = jp / nrows;
-			d_j = jp % nrows;
-		}
-		return (d_j * NCOLS_RM + RMPERM[d_i] >= ndummy) ? 0 : 1;
-	} else {
-		int jpp = (jp - K_p - 1) / 2;
-		int kidx = (RMPERM[jpp / nrows] + NCOLS_RM * (jpp % nrows) + 1) % K_p;
-
-		return (kidx - ndummy < 0) ? 1 : 0;
-	}
 }
 
 struct dematch {
@@ -188,23 +159,7 @@ static void harq_after(const struct lte20_dl_grant *g, const int16_t *wb, int nc
 	held.ndi = g->ndi;
 }
 
-static int turbo(srsran_tdec_t *decoder, int16_t *llr, int K, uint8_t *out)
-{
-	srsran_crc_t crc;
-
-	if (srsran_tdec_init(decoder, (uint32_t)K) || srsran_tdec_new_cb(decoder, (uint32_t)K)) return -ENOMEM;
-	srsran_crc_init(&crc, 0x1864CFB, 24);
-	for (int iteration = 0; iteration < 5; iteration++) {
-		srsran_tdec_iteration(decoder, llr, out);
-		int zero = 0;
-
-		for (int i = 0; i < K / 8; i++) zero += out[i] == 0;
-		if (zero < K / 8 && srsran_crc_checksum_byte(&crc, out, K) == 0) return 0;
-	}
-	return -EBADMSG;
-}
-
-static struct pusch_workspace turbo_workspace(void **heap, int K)
+static struct pusch_workspace turbo_workspace(void **heap)
 {
 	struct pusch_workspace w = {0};
 
@@ -214,13 +169,11 @@ static struct pusch_workspace turbo_workspace(void **heap, int K)
 	 * from the heap, PSRAM on boards that have it. */
 	const size_t bytes = 128U * 1024U;
 
-	(void)K;
 	*heap = l20_alloc(bytes);
 	w.data = *heap;
 	w.capacity = *heap ? (uint32_t)bytes : 0U;
 	return w;
 #else
-	(void)K;
 	size_t words = 0;
 	uint32_t *bank = esp_sdr_tx_loop_buf(2, &words);
 
@@ -533,39 +486,21 @@ int lte20_pdsch(const struct esp_sdr_rx_span *span, int start, unsigned sf,
 	if (harq_match(grant, d.Ncb)) snr = harq_mix(d.wb, d.Ncb, snr);
 	{
 		void *heap;
-		struct pusch_workspace saved = pusch_arena_exchange(turbo_workspace(&heap, K));
-		int16_t *in = pusch_arena_alloc(sizeof(int16_t) * (uint32_t)(outlen + 16));
-		srsran_tdec_t *tdec = pusch_arena_alloc(sizeof(*tdec));
+		struct pusch_workspace saved = pusch_arena_exchange(turbo_workspace(&heap));
+		int8_t *in = pusch_arena_alloc((uint32_t)outlen);
 		uint8_t *bytes = pusch_arena_alloc((uint32_t)(K / 8 + 16));
 
-		if (in == NULL || tdec == NULL || bytes == NULL) {
+		if (in == NULL || bytes == NULL) {
 			ret = -ENOMEM;
 		} else {
-			for (int i = 0; i < outlen / 3; i++) {
-				const int d_i = (i + d.ndummy) / NCOLS_RM, d_j = (i + d.ndummy) % NCOLS_RM;
-
-				for (int j = 0; j < 3; j++) {
-					int kidx;
-
-					if (j != 2) {
-						kidx = d.K_p * j + (j + 1) * (RMPERM[d_j] * d.nrows + d_i);
-					} else {
-						int kk = (i + d.ndummy - 1) % d.K_p;
-
-						if (kk < 0) kk += d.K_p;
-						kidx = (kk / NCOLS_RM + d.nrows * RMPERM[kk % NCOLS_RM]) % d.K_p;
-						kidx = 2 * kidx + d.K_p + 1;
-					}
-					in[i * 3 + j] = d.wb[kidx];
-				}
-			}
-			memset(in + outlen, 0, sizeof(int16_t) * 16U);
-			memset(tdec, 0, sizeof(*tdec));
-			ret = turbo(tdec, in, K, bytes);
-			harq_after(grant, d.wb, d.Ncb, ret == 0, snr);
-			if (ret == 0) {
+			rm_collect(in, d.wb, outlen / 3, d.nrows, d.ndummy, 0); /* places never written are 0 */
+			ret = lte_turbo_arena(in, K, 5, bytes);
+			harq_after(grant, d.wb, d.Ncb, ret == 1, snr);
+			if (ret == 1) {
 				memcpy(out, bytes, (size_t)grant->tbs / 8U);
 				ret = grant->tbs / 8;
+			} else if (ret == 0) {
+				ret = -EBADMSG;
 			}
 		}
 		(void)pusch_arena_exchange(saved);

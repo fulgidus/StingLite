@@ -35,12 +35,12 @@ int main(void)
 	CHECK(run(&t, 0.0f, 30, 0) == (float)ENB_TPC_UP_MAX && t.net == ENB_TPC_UP_MAX);   /* a wrong level costs this much */
 	t = (struct enb_tpc){0};
 	CHECK(run(&t, 15.0f, 8, 3) == 12.0f && t.net == -3);     /* a loud capture: down, whatever the level */
-	t = (struct enb_tpc){0};   /* grants that bring nothing (-9 dB read) cost ENB_TPC_UP_MAX, and a good level takes it back */
+	t = (struct enb_tpc){0};   /* grants that bring nothing (-9 dB read): no more power for them */
 	for (int i = 0; i < 20; i++) {
 		enb_tpc_heard(&t, -9.0f, false);
-		CHECK(enb_tpc_next(&t, 10.0f, 20.0f) == ENB_TPC_HOLD + (i < ENB_TPC_UP_MAX));
+		CHECK(enb_tpc_next(&t, 10.0f, 20.0f) == ENB_TPC_HOLD);
 	}
-	CHECK(run(&t, 16.0f + (float)ENB_TPC_UP_MAX, 30, 0) == 20.0f && t.net == 4);
+	CHECK(run(&t, 6.0f, 30, 0) == 10.0f && t.net == 4);      /* a phone that is heard, but weak, still gets it */
 	t = (struct enb_tpc){0};
 	CHECK(run(&t, 100.0f, 60, 0) == 100.0f - (float)ENB_TPC_DOWN_MAX);
 	printf(fails ? "FAIL\n" : "PASS\n");

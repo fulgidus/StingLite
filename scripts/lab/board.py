@@ -114,29 +114,22 @@ def wait_for(device, markers, *, lines=True, timeout=5):
     raise TimeoutError("The S3 did not acknowledge the SoftSIM transfer.")
 
 
-def sim_load(path):
-    """Load a SoftSIM hex profile over Port (no reset). Raises ValueError when it is not one or the board refuses."""
+def sim_load(path, device):
+    """Load a SoftSIM hex profile over an open Port (no reset). Raises ValueError when it is not one or the board
+    refuses. Returns the profile."""
     profile = Path(path).read_bytes()[:515].rstrip(b"\r\n")
     if len(profile) > 512 or len(profile) % 2 or not re.fullmatch(rb"[0-9a-fA-F]+", profile):
         raise ValueError("Expected a decrypted SoftSIM profile in hex format.")
-    with Port(timeout=0.2, write_timeout=3) as device:
-        device.reset_input_buffer()
-        device.write(INTERRUPT + b"\r")   # cancel an interrupted upload first
-        wait_for(device, (PROMPT.encode(),), lines=False)
-        device.reset_input_buffer()
-        try:
-            device.write(f"softsim load {len(profile)}\r".encode("ascii"))
-            wait_for(device, (b"SoftSIM ready",))
-            device.write(profile + b"\n")
-            result = wait_for(device, (b"SoftSIM profile loaded", b"SoftSIM profile rejected"))
-        except (OSError, KeyboardInterrupt):
-            try:
-                device.write(INTERRUPT)
-            except OSError:
-                pass
-            raise
-    if result != b"SoftSIM profile loaded":
+    device.reset_input_buffer()
+    device.write(INTERRUPT + b"\r")   # cancel an interrupted upload first
+    wait_for(device, (PROMPT.encode(),), lines=False)
+    device.reset_input_buffer()
+    device.write(f"softsim load {len(profile)}\r".encode("ascii"))
+    wait_for(device, (b"SoftSIM ready",))
+    device.write(profile + b"\n")
+    if wait_for(device, (b"SoftSIM profile loaded", b"SoftSIM profile rejected")) != b"SoftSIM profile loaded":
         raise ValueError("The S3 rejected the SoftSIM profile.")
+    return profile
 
 
 def cmd(commands, timeout=30.0):
@@ -168,7 +161,8 @@ def main(argv):
         return 0
     if len(argv) == 2 and argv[0] == 'sim':
         try:
-            sim_load(argv[1])
+            with Port(timeout=0.2, write_timeout=3) as device:
+                sim_load(argv[1], device)
         except (OSError, ValueError) as error:
             print(error, file=sys.stderr)
             return 1

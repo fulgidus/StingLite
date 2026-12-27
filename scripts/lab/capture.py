@@ -8,21 +8,11 @@ import re, sys, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import board as BOARD  # noqa: E402
-from board import strip_ansi, wait_for  # noqa: E402
+from board import strip_ansi  # noqa: E402
 
-profile = Path(sys.argv[1]).read_bytes().rstrip(b'\r\n')
 deadline_s = float(sys.argv[3])
-assert re.fullmatch(rb'[0-9a-fA-F]+', profile) and len(profile) % 2 == 0 and len(profile) <= 512
 with BOARD.Port(timeout=0.2, write_timeout=3) as dev, open(sys.argv[2], 'w') as log:
-    dev.reset_input_buffer()
-    dev.write(BOARD.INTERRUPT + b'\r')
-    wait_for(dev, (BOARD.PROMPT.encode(),), lines=False)
-    dev.reset_input_buffer()
-    dev.write(f'softsim load {len(profile)}\r'.encode())
-    wait_for(dev, (b'SoftSIM ready',))
-    dev.write(profile + b'\n')
-    if wait_for(dev, (b'SoftSIM profile loaded', b'SoftSIM profile rejected')) != b'SoftSIM profile loaded':
-        sys.exit('SIM rejected')
+    profile = BOARD.sim_load(sys.argv[1], dev)
     t0 = time.monotonic()
     log.write(f'# SIM loaded {time.strftime("%F %T")}\n')
     buf, done_at, low = b'', None, profile.lower()

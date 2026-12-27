@@ -127,6 +127,9 @@ static int check_ctrl(const struct enb_cell *cell, int sf, const struct enb_dl1a
 	int eq = 0, after = 0;
 	struct enb_beacon c = enb_beacon_ctx(cell, sf, si, gf);
 	c.more = more;
+	struct st_ctrl *own = &g_ctrl[sf == 5 ? d->g.ndi : 2];   /* on the S3 enb_stream_sf5_live allocates these */
+	if (!own->data) own->data = test_malloc((size_t)ENB_CTRL_LEN(ENB_SI_CFI));
+	*(sf == 5 ? g_sf5_data : g_sf2)->run = (struct st_run){0, (uint16_t)len, own->data};
 	if (enb_stream_ctrl(sf, &d->g, work) != 0) return 1;
 	memset(tail, 0, sizeof(tail));
 	if (rest) runs_dense(rest, tail);
@@ -177,7 +180,7 @@ static int run_mode(const char *name, unsigned mask)
 		const struct st_sf *k0 = g_sf[0], *k5 = g_sf[5];
 		g_sf[0] = g_own[0];
 		g_sf[5] = g_own[5];
-		if (g_ctrl) c5.more = NULL;   /* in the gain only */
+		if (g_ctrl[0].data) c5.more = NULL;   /* in the gain only */
 		int b0 = check_runs(&cell, 0, enb_beacon_provider, &c0, ST_Q_PEAK / p0, ST_PIECES);
 		int b5 = check_runs(&cell, 5, enb_beacon_provider, &c5, ST_Q_PEAK / p5, ST_PIECES);
 		printf("runs vs fresh build: sf0 %d differ, sf5 %d differ", b0, b5);
@@ -196,7 +199,7 @@ static int run_mode(const char *name, unsigned mask)
 				fails += bf != 0;
 			}
 		printf("\n");
-		if (g_ctrl)
+		if (g_ctrl[0].data)
 			fails += check_ctrl(&cell, 5, &dci5, test_dci5, g_sf5_data, g_own[5], &si) +
 				 check_ctrl(&cell, 2, &dci2, test_dci2, g_sf2, NULL, NULL);
 	}

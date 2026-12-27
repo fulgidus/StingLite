@@ -12,7 +12,6 @@ h = signal.remez(UP * TAPS, [0, 9.2, 30.8, fs / 2], [1, 0], weight=[1, 3], fs=fs
 w, H = signal.freqz(h / UP, worN=1 << 16, fs=fs)
 pb = 20 * np.log10(np.abs(H[w <= 9.0]))
 sb = 20 * np.log10(np.abs(H[w >= 31.0]).max())
-# phase p: taps h[(TAPS-1-t)*UP + ... ]: y(n + p/UP) = sum_t x[n-3+t] * h[(3 - t) * UP + p + UP*... ]
 tab = np.zeros((UP, TAPS))
 c = (UP * TAPS - 1) / 2.0  # centre of the prototype
 for p in range(UP):
@@ -35,31 +34,24 @@ print(f" * 40 -> 30.72 MS/s polyphase low-pass: {UP} phases x {TAPS} taps, Q14. 
       f"{pb.min():.2f}..{pb.max():.2f} dB, images (>= 31 MHz) {sb:.1f} dB.")
 print(" * Phase p, tap t multiplies input sample n - 3 + t for the output at input position n + p / 96. */")
 # The same filter for the vector kernel (lte20_pie.S): 24 groups of 4 outputs. Group g starts at phase 20 g mod 96
-# (every symbol starts at a multiple of 4); its 4 outputs take 12 consecutive inputs; entry [g][i] holds, for
-# input i, the tap for each of the 4 outputs (twice: I and Q lanes), 0 where an output does not use it.
+# (every symbol starts at a multiple of 4); its 4 outputs take 12 consecutive inputs. Printed: a row per output, its tap for each
+# input, 0 where it does not use it; the macro turns that into the kernel's order, each tap twice (I and Q lanes).
 GROUPS, INPUTS = 24, 12
-print(f"/* [group][input][lane]: see scripts/gen_resamp.py. One more entry: the kernel loads past the last. */")
+args = [[f"{o}{i}" for i in range(INPUTS)] for o in "abcd"]
+print("/* The kernel's order is [group][input][lane]; written here: a row per output. One more group: the kernel loads past the last. */")
+print("#define LANES(a, b, c, d) {a, a, b, b, c, c, d, d}")
+print("#define GROUP(" + ", \\\n\t      ".join(", ".join(row) for row in args) + ") { \\")
+print(" \\\n".join("\t" + ", ".join(f"LANES({', '.join(row[i] for row in args)})" for i in range(k, k + 3)) + "," for k in range(0, INPUTS, 3)) + " \\\n}")
 print(f"static const int16_t l20_resamp_groups[{GROUPS} + 1][{INPUTS}][8] __attribute__((aligned(16))) = {{")
 adv = []
 for g in range(GROUPS):
-    ph = (20 * g) % UP
-    print("\t{")
-    offs = []
-    for k in range(4):
-        v = ph + 29 * k
-        offs.append((v // UP + k, v % UP))
-    v = ph + 29 * 4
-    assert v % UP == (20 * (g + 1)) % UP
-    adv.append(v // UP + 4)
-    for i in range(INPUTS):
-        lanes = []
-        for o, p in offs:
-            c = int(q[p][i - o]) if 0 <= i - o < TAPS else 0
-            lanes += [c, c]
-        print("\t\t{" + ", ".join(str(v) for v in lanes) + "},")
+    ph = 20 * g % UP
+    offs = [((ph + 29 * k) // UP + k, (ph + 29 * k) % UP) for k in range(4)]
+    adv.append((ph + 29 * 4) // UP + 4)
     assert all(o + TAPS <= INPUTS for o, _ in offs)
-    print("\t},")
-print("\t{{0}},\n};")
+    rows = [", ".join(str(q[p][i - o]) if 0 <= i - o < TAPS else "0" for i in range(INPUTS)) for o, p in offs]
+    print("\tGROUP(" + ",\n\t      ".join(rows) + "),")
+print("};")
 print("/* Input samples from one group to the next, as the kernel's step: 4 * advance - 48 bytes. */")
 print(f"static const int32_t l20_resamp_step[{GROUPS}] = {{" + ", ".join(str(4 * a - 48) for a in adv) + "};")
 assert sum(adv) == 125

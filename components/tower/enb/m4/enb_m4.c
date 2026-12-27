@@ -36,10 +36,6 @@
 			       * peak among the other 28 is an image or a neighbour's preamble, and then nobody is answered */
 #define M4_FIND_MIN  10.0f
 #define M4_THRESHOLD 40.0f    /* the noise-only metric reaches ~30 (late windows); a modem's preambles are 1e3..1e5 */
-#ifndef M4_PRACH_LOG
-#define M4_PRACH_LOG 0        /* lab (TOWER_DEFS, any value but 0): each uplink block's MAC subheaders, the detect task's
-			       * time per kind of capture, who has the cores; only prints, the answers are the same */
-#endif
 #define M4_TC_RNTI   0x0100U  /* every RAR entry's: one stored Msg4 DCI */
 #define M4_MSG3_RB   4        /* Msg3 on PRBs 4..6, MCS 0 (TBS 56) */
 #define M4_MSG3_NPRB 3
@@ -69,13 +65,14 @@
 ENB_PUSCH_SMOOTH_ASSERT(M4_SETUP_NPRB);   /* the uplink grant size must be a valid SC-FDMA DFT (not 7) */
 ENB_PUSCH_SMOOTH_ASSERT(M4_MSG3_NPRB);    /* likewise the Msg3's */
 
-/* The subframe-5 overlay carries the Msg4 and every SRB / DRB block of the connection (tower_conn.h) at one DCI --
- * I_TBS 4 = TBS 408 (51 bytes) on the 6 centre PRBs, QPSK (a single size for all; the 8-byte Msg4 just pads). A block
- * stays tower_conn_copies frames (blind repeats, chase-combined on the C-RNTI process; the RLC STATUS is the real ACK).
- * Its DCI is built with it (enb_stream_ctrl) and toggles the NDI, so it is new data; the frames between carry none. */
+/* The subframe-5 overlay carries the Msg4 and every SRB / DRB block of the connection (tower_conn.h), QPSK around the
+ * carrier: I_TBS 4 on 6 PRBs = TBS 408 (51 bytes; the 8-byte Msg4 just pads), once attached I_TBS 6 on 12 PRBs = 1224.
+ * A block stays tower_conn_copies frames (blind repeats, chase-combined on the C-RNTI process; the RLC STATUS is the
+ * real ACK). Its DCI is built with it (enb_stream_ctrl) and toggles the NDI, so it is new data; the frames between
+ * carry none. */
 #define M4_DCCH_IMCS   4
 #define M4_DCCH_TBS    408
-_Static_assert(M4_DCCH_TBS / 8 == TOWER_CONN_TBS, "one block size");
+_Static_assert(M4_DCCH_TBS / 8 == TOWER_CONN_TBS && ENB_DL1A_TBS_MAX / 8 == TOWER_CONN_BIG, "block sizes");
 #ifndef M4_MSG3_THIRD
 #define M4_MSG3_THIRD 0       /* 1 (lab, the S3 phone): also capture a Msg3's third transmission; costs the next subframe 5 */
 #endif
@@ -87,10 +84,6 @@ static struct {
 	sdr_atomic_t busy;        /* the detection task owns det.y */
 	uint32_t now;             /* the subframe after the latest burst (gap) */
 	uint32_t frame, captures, skipped, late, front_max, peak;
-#if M4_PRACH_LOG
-	uint32_t work_us[4], work_n[4], work_max[4];   /* the detect task's time per capture kind (core 0) */
-	uint32_t gap_us[3];       /* a block's capture, latest after its subframe's start: back, downlink on, front end done */
-#endif
 	sdr_atomic_t msg3_frame;  /* capture subframe 6 of this frame (a Msg3 is due), or -1 */
 	sdr_atomic_t late_frame;  /* ... subframe 2 of this frame: the Msg3 again, 16 ms on (the S3 phone sends only that), or -1 */
 	bool third;               /* the capture in det.y is that one */
@@ -105,7 +98,9 @@ static struct {
 	} ue[TOWER_PHONES];
 	uint32_t srs;
 	float best;
-	struct enb_phich phich;   /* ACK for every Msg3 (its decode ends after the PHICH subframe) */
+	struct enb_phich phich[2];   /* ACK for every Msg3 and every granted block (their decode ends after the PHICH subframe), also
+				      * a lost one: only its next grant asks for it again, by the old NDI, so a phone that takes
+				      * the ACK for "delivered" loses it. Without it the UE sends each four times more. */
 	struct enb_dl1a_grant msg4_g;
 	struct enb_rrc_setup rrc;
 	struct enb_pbch_live *msg4;   /* subframe 5's Msg4 PDSCH overlay, or NULL */
@@ -123,7 +118,8 @@ static struct {
 	uint32_t frame_us;                /* esp_timer's time when the frame of now began (gap) */
 	uint8_t ul_ndi;                   /* its last NDI, a bit for each UL HARQ process a subframe 6 can have (frame mod 4) */
 	uint32_t last_grant_frame;        /* the previous grant's frame: the next one takes a different UL HARQ process */
-	uint32_t blocks;                  /* connection blocks sent */
+	bool stranger;                    /* the connection is of a device without one of our cards */
+	uint32_t blocks;                  /* connection blocks made */
 } g;
 /* The connection's tower_link (3.5 KB) in RTC slow memory, not the internal heap or .bss: the internal RAM is the
  * subframe-5 overlay's, and the link is a slow control structure. */
@@ -137,7 +133,7 @@ static SDR_SEM_DEFINE(g_found, 0, 1);
 
 static struct enb_dl1a *g_rar, *g_msg4;   /* stored RAR; a block's DCI, for the cell's gain; freed in enb_m4_init */
 
-static int phich_more(const void *ctx, int l, float *grid) { (void)ctx; return enb_phich_symbol(&g.phich, l, grid); }
+static int phich_more(const void *ctx, int l, float *grid) { (void)ctx; return enb_phich_symbol(&g.phich[0], l, grid) | enb_phich_symbol(&g.phich[1], l, grid); }
 static int rar_more(const void *ctx, int l, float *grid) { return enb_dl1a_symbol(g_rar, l, grid) | phich_more(ctx, l, grid); }
 static int msg4_dci(const void *ctx, int l, float *grid) { (void)ctx; return l < ENB_SI_CFI && enb_dl1a_symbol(g_msg4, l, grid); }
 /* The subframe-5 overlay DCI + PDSCH at I_TBS 4 (TBS 408, 51 bytes), so one DCI format serves both the Msg4 and the
@@ -154,30 +150,66 @@ static int prepare_overlay(struct enb_dl1a *s, uint32_t pci, const struct enb_rr
 	return enb_dl1a_prepare(s, pci, ENB_PHICH_RES, ENB_PHICH_EXT, ENB_MSG4_SF, pdu, M4_DCCH_TBS, &gg);
 }
 
-/* Lay a 51-byte MAC PDU of the connection into the subframe-5 overlay as a new transport block, on air for the next
- * tower_conn_copies subframes 5 (and this frame's, when it is not staged yet). Called from the detect task after a
- * decode (det.c/det.y free), like send_msg4, with the overlay off. */
-static void send_dcch(const uint8_t mac[M4_DCCH_TBS / 8])
+/* Blocks of the connection, coded, that wait for their subframe 5. Core 0 makes them (pump); the radio core lays one into
+ * the overlay after each subframe 5, for the next. Two, so that an uplink block's decode (11 ms) leaves no frame empty. */
+static struct block {
+	uint8_t bits[ENB_DL1A_E_MAX / 8];
+	struct enb_dl1a_grant g;
+	uint8_t copies;
+	bool polls;
+} g_block[2];
+static sdr_atomic_t g_made, g_laid;   /* so many, of all so far */
+
+/* Core 0: code a MAC PDU of the connection (n bytes, one of the two sizes) as a new transport block. In the detect task,
+ * with det.c/det.y free. */
+static void make_block(const uint8_t *mac, int n)
 {
-	const uint32_t c0 = sdr_cycles32();
+	const uint32_t c0 = sdr_cycles32(), made = (uint32_t)sdr_atomic_get(&g_made);
 	struct enb_dl1a *m = (struct enb_dl1a *)g.det.c;
+	struct block *b = &g_block[made % 2U];
 	*m = (struct enb_dl1a){.pci = g.msg3_cfg.pci, .sf = ENB_MSG4_SF, .g = g.msg4_g};
 	m->g.ndi = !g.dl_ndi;   /* new data */
-	if (enb_dl1a_pdsch(m, mac, M4_DCCH_TBS, m + 1) != 0 || enb_live_set(g.msg4, enb_dl1a_band, m, g.det.y) != 0 ||
-	    enb_stream_ctrl(5, &m->g, g.det.y) != 0)
-		return;
+	if (n == TOWER_CONN_BIG) m->g.itbs = 6, m->g.nprb = 12, m->g.rb_start = 19;
+	if (enb_dl1a_pdsch(m, mac, 8 * n, g.det.y) != 0) return;
+	memset(b->bits, 0, sizeof(b->bits));
+	for (int i = 0; i < m->pdsch_e; i++) b->bits[i / 8] |= (uint8_t)(m->pdsch[i] << i % 8);
+	if (enb_stream_ctrl(5, &m->g, g.det.y) != 0) return;
+	b->g = m->g;
+	b->copies = (uint8_t)tower_conn_copies(mac);
+	b->polls = tower_conn_polls(mac);
 	g.dl_ndi = m->g.ndi;
-	g.msg4_until = g.now / 10U + 1U + tower_conn_copies(mac);
-	enb_stream_sf5_live_until(g.msg4_until);   /* the block and its DCI ride only these frames */
-	g.blocks++;
-	sdr_console_printf("dl: block %lu, LCID %u, NDI %u, until frame %lu, RLC %02x%02x, %lu us\n", (unsigned long)g.blocks,
-			   mac[0] & 0x1fU, g.dl_ndi, (unsigned long)g.msg4_until, mac[3], mac[4],
-			   (unsigned long)((sdr_cycles32() - c0) / SDR_CYCLES_PER_US));
+	sdr_atomic_set(&g_made, (sdr_atomic_val_t)(made + 1U));
+	const uint8_t *rlc = mac + (mac[1] & 0x80U ? 4 : 3);
+	sdr_console_printf("dl: block %lu, LCID %u, NDI %u, RLC %02x%02x, %lu us, at %lu\n",
+			   (unsigned long)++g.blocks, mac[0] & 0x1fU, g.dl_ndi, rlc[0], rlc[1],
+			   (unsigned long)((sdr_cycles32() - c0) / SDR_CYCLES_PER_US), (unsigned long)g.now);
+}
+
+/* Radio core, in the gap after subframe 5, whose overlay is staged: the oldest block into it, for the next subframe 5
+ * (and the ones after it, for its copies). TX bank 0 is the gap's: the scratch. */
+static void lay_block(uint32_t frame)
+{
+	const uint32_t laid = (uint32_t)sdr_atomic_get(&g_laid);
+	const struct block *b = &g_block[laid % 2U];
+	/* Within four frames after a grant a quarter of the blocks got lost (one Android phone; why is not known): these twice. */
+	const uint32_t copies = b->copies + (b->copies == 1U && frame + 1U - g.last_grant_frame <= 4U &&
+						(uint32_t)sdr_atomic_get(&g.setup_frame) != frame + 2U);
+	g.msg4_until = frame + 1U + copies;   /* first: core 0 may be choosing a grant's frame just now */
+	size_t words;
+	struct { struct enb_dl1a m; uint8_t idft[ENB_LIVE_WORK]; } *w = (void *)esp_sdr_tx_loop_buf(0, &words);
+	_Static_assert(sizeof(*w) <= ENB_ST_BANK0 * sizeof(uint32_t), "scratch");
+	w->m = (struct enb_dl1a){.pci = g.msg3_cfg.pci, .sf = ENB_MSG4_SF, .g = b->g, .pdsch_e = ENB_DL1A_E_MAX};
+	for (int i = 0; i < ENB_DL1A_E_MAX; i++) w->m.pdsch[i] = b->bits[i / 8] >> i % 8 & 1U;
+	(void)enb_live_set(g.msg4, enb_dl1a_band, &w->m, w->idft);
+	enb_stream_sf5_live_until(g.msg4_until, b->g.ndi);
+	g.grant_wanted |= b->polls;   /* the UE's STATUS needs a grant, right after the copies (schedule_grant) */
+	sdr_atomic_set(&g_laid, (sdr_atomic_val_t)(laid + 1U));
 }
 
 int enb_m4_setup(struct enb_cell *cell)
 {
-	/* Every preamble answered: RAPID i, TC-RNTI M4_TC_RNTI, TA 0 (the UE is next to us); Msg3 on 3 PRBs, MCS 0,
+	/* Every preamble answered in one RAR that is built once: RAPID i, all with TC-RNTI M4_TC_RNTI (two phones at once
+	 * collide), TA 0 (the UE is next to us; the measured delay is only printed); Msg3 on 3 PRBs, MCS 0,
 	 * TPC +8 dB (36.213 table 6.2-1). RA-RNTI of a subframe-1 preamble. Subframe 0 carries the PHICH ACK of
 	 * a subframe-6 Msg3 in every frame, subframe 5 the DCI of a Msg4 (its PDSCH: enb_stream_sf5_live). */
 	struct enb_rar_entry e[M4_PREAMBLES];
@@ -207,7 +239,8 @@ int enb_m4_setup(struct enb_cell *cell)
 	if (!g_rar || !g_msg4 || enb_rrc_sr(sib2.n1_pucch_an, 0, 10, M4_SR_SF, &g.rrc) != 0 ||
 	    enb_rar_prepare(g_rar, pci, ENB_PHICH_RES, ENB_PHICH_EXT, 0, enb_ra_rnti(1), e, M4_PREAMBLES,
 			    ENB_RAR_RB_START, ENB_RAR_NPRB, ENB_RAR_CCE, 0) != 0 ||
-	    enb_phich_prepare(&g.phich, pci, ENB_PHICH_RES, 0, M4_MSG3_RB, 1) != 0 ||
+	    enb_phich_prepare(&g.phich[0], pci, ENB_PHICH_RES, 0, M4_MSG3_RB, 1) != 0 ||
+	    enb_phich_prepare(&g.phich[1], pci, ENB_PHICH_RES, 0, M4_SETUP_RB, 1) != 0 ||
 	    prepare_overlay(g_msg4, pci, &g.rrc) != 0)
 		return -1;
 	g.msg4_g = g_msg4->g;
@@ -229,7 +262,7 @@ int enb_m4_set_sub(const struct tower_sub *sub)
 	return 0;
 }
 
-enum { M4_PRACH, M4_MSG3, M4_SR, M4_SETUP };
+enum { M4_PRACH, M4_MSG3, M4_SR, M4_SETUP, M4_NEXT };   /* NEXT: no capture, a block has been staged: the next one */
 
 /* A DCI 0 grant is out and its subframe 6 not yet over. */
 static bool grant_due(uint32_t cur)
@@ -239,29 +272,32 @@ static bool grant_due(uint32_t cur)
 }
 
 /* Core 0: schedule a DCI 0 uplink grant (subframe 2 of a near frame) for a connected UE that has signalled it has
- * uplink data (an SR, a BSR, or a C-RNTI RACH). Only one grant is outstanding at a time, and none while a block's
- * frames are ahead: its DCI has the control region (enb_stream_ctrl), so the grant waits for the next wake after
- * them (pump). In the detect task, with det.y free. */
-static void schedule_grant(void)
+ * uplink data (an SR, a BSR, or a C-RNTI RACH) or owes a STATUS. Only one grant is outstanding at a time, and none in a
+ * block's frame: the stager has no time for both. In the detect task; work: ENB_CTRL_WORK bytes, det.y or det.c.
+ * Not in a frame before earliest: its block would come while the detect task still decodes, and be lost. */
+static void schedule_grant(void *work, uint32_t earliest)
 {
 	const uint32_t t = g.frame_us, f = g.now / 10U, in = (uint32_t)esp_timer_get_time() - t;   /* in this order: gap() */
 	if (grant_due(f)) return;
-	g.grant_wanted = (int32_t)(f - g.msg4_until) < 0;
-	if (g.grant_wanted) return;
 	/* Subframe 2 of the next frame, when its control region is built before that frame's subframe 0 is over (a grant
 	 * set later never airs), else of the one after. Its UL HARQ process (2 * frame + 6 mod 8) gets the NDI its last
 	 * decoded block did not have: new data, or the same block again when the last grant brought none (a phone that
 	 * missed that grant takes this one for new data too). A frame later the region is built again when that process
 	 * has the other NDI. */
 	uint32_t grant = f + in / 10000U, out;
+	if ((int32_t)(g.msg4_until - TOWER_CONN_GRANT_LEAD - grant) > 0) grant = g.msg4_until - TOWER_CONN_GRANT_LEAD;
+	if (earliest && (int32_t)(earliest - TOWER_CONN_GRANT_LEAD - grant) > 0) grant = earliest - TOWER_CONN_GRANT_LEAD;
+	/* A block down that waits goes first: it is laid after the next subframe 5 and rides the frame after that. */
+	if (sdr_atomic_get(&g_made) != sdr_atomic_get(&g_laid)) grant += in % 10000U < 5500U ? 1U : 2U;
 	g.grant0.ndi = -1;
 	g.grant0.tpc = (uint8_t)enb_tpc_next(&g.ue[0].tpc, M4_BLOCK_LO, M4_BLOCK_HI);
 	do {
 		grant = tower_conn_grant_frame(grant + TOWER_CONN_GRANT_LEAD, g.last_grant_frame);
 		const int ndi = ~g.ul_ndi >> (grant & 3U) & 1;
-		if (ndi != g.grant0.ndi && (g.grant0.ndi = ndi, enb_stream_ctrl(2, &g.grant0, g.det.y)) != 0) return;
+		if (ndi != g.grant0.ndi && (g.grant0.ndi = ndi, enb_stream_ctrl(2, &g.grant0, work)) != 0) return;
 		out = (uint32_t)esp_timer_get_time() - t;
-	} while (out + 300U >= (grant - f) * 10000U + 1000U);
+	} while (out + 300U >= (grant - f) * 10000U + 1000U || (int32_t)(g.msg4_until - grant) > 0);
+	g.grant_wanted = false;
 	g.last_grant_frame = grant;
 	enb_stream_sf2_frame(grant);
 	sdr_atomic_set(&g.setup_frame, (sdr_atomic_val_t)grant);
@@ -284,6 +320,19 @@ static unsigned gap(void *user, uint32_t sf, uint32_t next, uint64_t t_sf)
 	const int msg3 = sf % 10U == 6U && !setup && (uint32_t)sdr_atomic_get(&g.msg3_frame) == frame;
 	const int late = sf % 10U == 1U && (uint32_t)sdr_atomic_get(&g.late_frame) == frame;
 	const int sf6 = setup || msg3, whole = sf6 || late;
+	if (sf % 10U == 6U && !sf6 && tower_conn_live(&g.conn)) {   /* no capture: the next frame's block, then core 0 makes one */
+		const bool lay = sdr_atomic_get(&g_made) != sdr_atomic_get(&g_laid) && enb_stream_sf5_free() &&
+				 (uint32_t)sdr_atomic_get(&g.setup_frame) != frame + 1U && (uint32_t)sdr_atomic_get(&g.msg3_frame) != frame + 1U;
+		if (lay) {
+			lay_block(frame);
+			enb_stream_gap_release();
+		}
+		if ((lay || g.grant_wanted) && sdr_atomic_cas(&g.busy, 0, 1)) {
+			g.kind = M4_NEXT;
+			sdr_sem_give(&g_found);
+		}
+		return lay;
+	}
 	const uint64_t t = late ? t_sf + sdr_us_to_cycles(1000U) : t_sf;   /* the captured subframe's first sample */
 	/* No subframe-1 capture before a subframe 5 with the Msg4 overlay (staging it takes the whole gap), nor in the
 	 * grant frame (the extra subframe-2 burst needs the gap to stage, or it is missed and the grant never airs): the
@@ -293,7 +342,7 @@ static unsigned gap(void *user, uint32_t sf, uint32_t next, uint64_t t_sf)
 	/* A connected UE sends SRs, not preambles, until it goes quiet: tower_conn_preamble. */
 	const int kind = setup ? M4_SETUP : msg3 || late ? M4_MSG3 :
 			 (int32_t)((uint32_t)sdr_atomic_get(&g.sr_until) - frame) > 0 || !tower_conn_preamble(&g.conn, frame) ? M4_SR : M4_PRACH;
-	if (sdr_atomic_get(&g.busy)) {
+	if (!sdr_atomic_cas(&g.busy, 0, 1)) {
 		g.skipped++;
 		return 0;
 	}
@@ -303,15 +352,12 @@ static unsigned gap(void *user, uint32_t sf, uint32_t next, uint64_t t_sf)
 	const int rc = esp_sdr_rx_capture_at(ESP_SDR_RATE_16MSPS, whole ? ESP_SDR_SAMPLES_MAX : M4_WORDS, &burst,
 					     late ? t - sdr_us_to_cycles(M4_LATE_LEAD_US) : t_sf + sdr_us_to_cycles(M4_LEAD_US),
 					     2000, &t0);
-#if M4_PRACH_LOG
-	const uint32_t g0 = (uint32_t)((sdr_cycles64() - t_sf) / SDR_CYCLES_PER_US);
-#endif
 	(void)esp_sdr_tx_loop_begin_on(ESP_SDR_RATE_40MSPS, g.dl_mhz);
-#if M4_PRACH_LOG
-	const uint32_t g1 = (uint32_t)((sdr_cycles64() - t_sf) / SDR_CYCLES_PER_US);
-#endif
 	enb_stream_gap_release();   /* the next burst's banks 1 and 2 meanwhile: the turns are done */
-	if (rc != 0) return 1U;
+	if (rc != 0) {
+		sdr_atomic_set(&g.busy, 0);
+		return 1U;
+	}
 	const uint32_t c0 = sdr_cycles32();
 	/* Subframe 1's start in capture words (negative: the capture starts after it). */
 	const double sf_start = -((double)(int64_t)(t0 - t) / (double)SDR_CYCLES_PER_US + M4_TRIG_US) * 16.0;
@@ -341,16 +387,11 @@ static unsigned gap(void *user, uint32_t sf, uint32_t next, uint64_t t_sf)
 			      : enb_pusch_front(pc, burst.words, (int)burst.count, sf_start, (struct enb_pusch_iq *)g.det.y)) == 0) {
 		g.frame = frame;
 		g.peak = pk;
-#if M4_PRACH_LOG
-		if (kind == M4_SETUP) {
-			const uint32_t v[3] = {g0, g1, (uint32_t)((sdr_cycles64() - t_sf) / SDR_CYCLES_PER_US)};
-			for (int i = 0; i < 3; i++) if (v[i] > g.gap_us[i]) g.gap_us[i] = v[i];
-		}
-#endif
 		g.kind = kind;
 		g.third = late;
-		sdr_atomic_set(&g.busy, 1);
 		sdr_sem_give(&g_found);
+	} else {
+		sdr_atomic_set(&g.busy, 0);
 	}
 	const uint32_t us = (sdr_cycles32() - c0) / SDR_CYCLES_PER_US;
 	if (us > g.front_max) g.front_max = us;
@@ -366,19 +407,21 @@ static void send_msg4(const uint8_t identity[6])
 	if (!g.msg4 || (int32_t)(g.frame - g.msg4_until) < 0) return;
 	const uint32_t c0 = sdr_cycles32();
 	struct enb_dl1a *m = (struct enb_dl1a *)g.det.c;
-	_Static_assert(sizeof(*m) + ENB_DL1A_WORK <= sizeof(float) * 2 * ENB_PRACH_NFFT, "Msg4 in det.c");
+	_Static_assert(sizeof(*m) <= sizeof(float) * 2 * ENB_PRACH_NFFT && ENB_DL1A_WORK <= sizeof(float) * 2 * ENB_PRACH_NFFT,
+		       "Msg4 in det.c, its coding in det.y");
 	_Static_assert(ENB_CTRL_WORK <= sizeof(float) * 2 * ENB_PRACH_NFFT, "the control region's work in det.y");
 	*m = (struct enb_dl1a){.pci = g.msg3_cfg.pci, .sf = ENB_MSG4_SF, .g = g.msg4_g};
 	enb_stream_sf2_frame(UINT32_MAX);    /* a grant of the last connection is void: the control region is the Msg4's */
 	sdr_atomic_set(&g.setup_frame, -1);
 	g.grant_wanted = false;
-	if (enb_msg4_pdsch(m, identity, &g.rrc, m + 1) != 0 || enb_live_set(g.msg4, enb_dl1a_band, m, g.det.y) != 0 ||
+	if (enb_msg4_pdsch(m, identity, &g.rrc, g.det.y) != 0 || enb_live_set(g.msg4, enb_dl1a_band, m, g.det.y) != 0 ||
 	    enb_stream_ctrl(5, &m->g, g.det.y) != 0)
 		return;
 	g.dl_ndi = 0;                        /* a new connection: Msg4 is the NDI-0 anchor; the first block toggles to 1 */
 	g.ul_ndi = 0;                        /* ... and its uplink starts anew (36.321 5.9) */
 	g.msg4_until = g.frame + g.cr_frames;
-	enb_stream_sf5_live_until(g.msg4_until);
+	enb_stream_sf5_live_until(g.msg4_until, 0);
+	sdr_atomic_set(&g_laid, sdr_atomic_get(&g_made));   /* the last connection's blocks are void, too */
 	tower_conn_start(&g.conn);           /* ... and the last one is forgotten */
 	sdr_atomic_set(&g.sr_until, (sdr_atomic_val_t)(g.msg4_until + M4_SR_HOLD));
 	/* No identity in the log (a phone's temporary or random one): the count tells the attempts apart. */
@@ -388,62 +431,41 @@ static void send_msg4(const uint8_t identity[6])
 			   (unsigned long)((sdr_cycles32() - c0) / SDR_CYCLES_PER_US), (unsigned long)g.now);
 }
 
-/* A decoded uplink block of the connected UE: through the connection (subscriber choice, authentication, attach,
+/* Returns whether det.c/det.y are still the detect task's.
+ * A decoded uplink block of the connected UE: through the connection (subscriber choice, authentication, attach,
  * user plane), and another grant when its BSR says more is waiting. Neither the block nor its NAS is logged. */
-#if M4_PRACH_LOG
-/* Lab: an uplink block's MAC subheaders and, per SDU, its two RLC header bytes (no payload): "lcid:size hh hh". */
-static void ul_log(const uint8_t *p, int len, int rc)
-{
-	static const uint8_t ce[6] = {1, 2, 1, 1, 3, 0};   /* LCID 26..31: PHR, C-RNTI, BSRs, padding */
-	char line[120];
-	uint8_t lcid[8];
-	int size[8], n = 0, i = 0, o = 0;
-	for (bool e = true; e && i < len && n < 8; n++) {
-		e = p[i] & 0x20U;
-		lcid[n] = p[i++] & 0x1fU;
-		size[n] = lcid[n] >= 26U ? ce[lcid[n] - 26U] : -1;
-		if (e && lcid[n] < 26U && i + 1 < len) {
-			size[n] = p[i] & 0x7f;
-			if (p[i++] & 0x80U && i < len) size[n] = size[n] << 8 | p[i++];
-		}
-	}
-	for (int k = 0; k < n && i < len && o < (int)sizeof(line) - 24; i += size[k++]) {
-		if (size[k] < 0) size[k] = len - i;
-		o += snprintf(line + o, sizeof(line) - (size_t)o, " %u:%d", lcid[k], size[k]);
-		if (size[k] >= 1 && (lcid[k] < 26U || size[k] == 1))   /* RLC header, or the one-byte BSR / PHR */
-			o += snprintf(line + o, sizeof(line) - (size_t)o, " %02x%02x", p[i],
-				      lcid[k] < 26U && size[k] > 1 && i + 1 < len ? p[i + 1] : 0);
-	}
-	line[o] = 0;
-	sdr_console_printf("ul:%s, rc %d, link state %u\n", line, rc, g_link.state);
-}
-#else
-#define ul_log(p, len, rc) ((void)0)
-#endif
 
-/* The connection's next block, when subframe 5 is free and no uplink block is due (the grant's frame has no room for
- * the overlay, and the UE's block may change what is next). Called before the detect task gives det.c/det.y back. */
+/* The connection's grant and next blocks. Called before the detect task gives det.c/det.y back. */
 static void pump(void)
 {
-	uint8_t mac[TOWER_CONN_TBS];
+	uint8_t mac[TOWER_CONN_BIG];
 	const uint32_t cur = g.now / 10U;
-	if (g.grant_wanted && tower_conn_live(&g.conn)) schedule_grant();
-	if (!g.msg4 || !tower_conn_live(&g.conn) || (int32_t)(cur - g.msg4_until) < 0 || grant_due(cur) ||
-	    (int32_t)((uint32_t)sdr_atomic_get(&g.msg3_frame) - cur) >= 0) return;   /* a Msg3 is due: its Msg4 needs the overlay */
-	if (tower_conn_dl(&g.conn, cur, mac) > 0) {
-		send_dcch(mac);
-		/* A data block with the RLC poll bit: the UE's STATUS needs a grant, and the UE may not ask for one (no new
-		 * regular BSR, so no SR, while its reported buffer stands: retxBSR-Timer, 2.56 s by default). Grant it
-		 * unasked, right after the block's copies. */
-		if ((mac[3] & 0xa0U) == 0xa0U) schedule_grant();
-	} else if (!tower_conn_live(&g.conn)) {
+	const bool live = tower_conn_live(&g.conn);
+	if (g.grant_wanted && live) schedule_grant(g.det.y, 0);
+	while (g.msg4 && tower_conn_live(&g.conn)) {
+		/* The control region of a block of another size than the last is built in the buffer of one before it. */
+		const uint32_t made = (uint32_t)sdr_atomic_get(&g_made), waiting = made - (uint32_t)sdr_atomic_get(&g_laid);
+		const bool same = (g_block[(made + 1U) % 2U].g.nprb == 12) == (g_link.state == TOWER_ATTACH_ACTIVE);
+		if (same ? waiting == 2U : waiting || !enb_stream_sf5_free()) return;
+		/* An uplink block's capture is due in less than 7 ms: it needs det.y. Or a Msg3's: its Msg4 needs the overlay. */
+		const uint32_t us = cur * 10000U + (uint32_t)esp_timer_get_time() - g.frame_us, at = (uint32_t)sdr_atomic_get(&g.setup_frame);
+		if ((grant_due(cur) && (int32_t)(at * 10000U - 1000U - us) < 0) || (int32_t)((uint32_t)sdr_atomic_get(&g.msg3_frame) - cur) >= 0) return;
+		const int n = tower_conn_dl(&g.conn, cur, mac);
+		if (n <= 0) break;
+		make_block(mac, n);
+	}
+	if (live && !tower_conn_live(&g.conn)) {
 		sdr_console_printf("conn: over, link state %u cause %u, detect stack free %u B\n", g_link.state, g_link.cause,
 				   (unsigned)(uxTaskGetStackHighWaterMark(NULL) * sizeof(StackType_t)));
 		tower_attach_init(&g_link, &g_net, 1, 0, 1, 0);   /* its keys do not stay in RTC memory */
+		if (g.stranger) {
+			sdr_console_printf("cell_tower: STOPPED: a device without one of our cards was here. Silent until the next start by hand.\n");
+			enb_stream_stop();
+		}
 	}
 }
 
-static void uplink(const uint8_t *pdu, int len)
+static bool uplink(const uint8_t *pdu, int len)
 {
 	static const char *const what[] = {
 		[TOWER_CONN_CHALLENGE] = "auth: subscriber matched, STATUS then Authentication Request",
@@ -455,49 +477,29 @@ static void uplink(const uint8_t *pdu, int len)
 	};
 	static uint32_t count[sizeof(what) / sizeof(what[0])];
 	uint8_t rand16[16];
+	const uint32_t frame = g.frame;
 	sdr_random_fill(rand16, sizeof(rand16));
+	sdr_atomic_set(&g.busy, 0);   /* a packet for the PC takes 10 ms on the console: the next capture may come meanwhile */
 	const enum tower_conn_event ev = tower_conn_ul(&g.conn, g.now / 10U, pdu, (size_t)len, rand16);
-	if (g.conn.more) {
+	const bool ours = sdr_atomic_cas(&g.busy, 0, 1);
+	g.stranger |= ev == TOWER_CONN_RES_BAD || (ev == TOWER_CONN_REFUSED && g_link.cause && g.conn.bad_m1 == 0x41);   /* an attach */
+	if (!ours) g.grant_wanted |= g.conn.more;   /* at the next turn (pump) */
+	else if (g.conn.more) {
 		pump();   /* the downlink's turn first: in a burst of the UE's, grant after grant, its answers would wait */
-		schedule_grant();
+		schedule_grant(g.det.y, 0);
 	}
-	ul_log(pdu, len, g.conn.ul_rc);
 	if (ev == TOWER_CONN_BADMSG)   /* say why we hang up: the outer header and inner type, no identity */
 		sdr_console_printf("auth: unexpected NAS, header 0x%02x inner 0x%02x 0x%02x, %u bytes -- release (%lu), frame %lu\n",
 				   g.conn.bad_hdr, g.conn.bad_m0, g.conn.bad_m1, g.conn.bad_len, (unsigned long)++count[ev],
-				   (unsigned long)g.frame);
+				   (unsigned long)frame);
 	else if (ev == TOWER_CONN_REFUSED)
 		sdr_console_printf("auth: %s (%lu), header 0x%02x, %u bytes, last failure cause %u, k %u, failed %u, frame %lu\n",
 				   tower_conn_refusal(&g.conn), (unsigned long)++count[ev], g.conn.bad_hdr, g.conn.bad_len,
-				   g.conn.last_cause, g.conn.k, g.conn.failed, (unsigned long)g.frame);
+				   g.conn.last_cause, g.conn.k, g.conn.failed, (unsigned long)frame);
 	else if (ev)
-		sdr_console_printf("%s (%lu), frame %lu\n", what[ev], (unsigned long)++count[ev], (unsigned long)g.frame);
+		sdr_console_printf("%s (%lu), frame %lu\n", what[ev], (unsigned long)++count[ev], (unsigned long)frame);
+	return ours;
 }
-
-#if M4_PRACH_LOG && configGENERATE_RUN_TIME_STATS   /* lab, with the build's sdkconfig: who has the cores */
-static void cpu_report(void)
-{
-	static TaskStatus_t st[20];
-	static uint32_t was[48], was_total;
-	uint32_t total = 0;
-	sdr_console_printf("gap: capture back %lu us after the subframe's start, downlink on %lu, front end done %lu (latest)\n",
-			   (unsigned long)g.gap_us[0], (unsigned long)g.gap_us[1], (unsigned long)g.gap_us[2]);
-	memset(g.gap_us, 0, sizeof(g.gap_us));
-	const unsigned n = uxTaskGetSystemState(st, 20, &total);
-	const uint32_t dt = total - was_total;
-	was_total = total;
-	for (unsigned i = 0; i < n; i++) {
-		const unsigned id = st[i].xTaskNumber % 48U;
-		const uint32_t d = st[i].ulRunTimeCounter - was[id];
-		was[id] = st[i].ulRunTimeCounter;
-		if (dt >= 1000U && d / (dt / 1000U) >= 10U)
-			sdr_console_printf("cpu: %s %lu.%lu %% of %lu ms\n", st[i].pcTaskName, (unsigned long)(d / (dt / 1000U) / 10U),
-					   (unsigned long)(d / (dt / 1000U) % 10U), (unsigned long)(dt / 1000U));
-	}
-}
-#else
-#define cpu_report() ((void)0)
-#endif
 
 /* Core 0, at the PBCH builder's priority (round robin with it): a Msg3 decode and its Msg4 must be on air within the
  * UE's contention resolution timer. Correlate and report. */
@@ -527,35 +529,13 @@ static void detect_task(void *arg)
 				   (unsigned long)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
 				   (unsigned long)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
 	}
-#if M4_PRACH_LOG
-	uint32_t w0 = 0;
-	unsigned wk = 0;
-#endif
 	for (;;) {
-#if M4_PRACH_LOG   /* the work since the last capture, by its kind; a line every 500 SR captures */
-		if (w0) {
-			const uint32_t us = (sdr_cycles32() - w0) / SDR_CYCLES_PER_US;
-			g.work_us[wk] += us;
-			if (us > g.work_max[wk]) g.work_max[wk] = us;
-			if (++g.work_n[wk] % 500U == 0U && wk == M4_SR) cpu_report();
-			if (g.work_n[wk] % 500U == 0U && wk == M4_SR)
-				sdr_console_printf("cpu0: detect work us mean/max (n): prach %lu/%lu (%lu) msg3 %lu/%lu (%lu) sr %lu/%lu (%lu) "
-						   "setup %lu/%lu (%lu)\n",
-						   (unsigned long)(g.work_us[0] / (g.work_n[0] ? g.work_n[0] : 1U)), (unsigned long)g.work_max[0],
-						   (unsigned long)g.work_n[0],
-						   (unsigned long)(g.work_us[1] / (g.work_n[1] ? g.work_n[1] : 1U)), (unsigned long)g.work_max[1],
-						   (unsigned long)g.work_n[1],
-						   (unsigned long)(g.work_us[2] / (g.work_n[2] ? g.work_n[2] : 1U)), (unsigned long)g.work_max[2],
-						   (unsigned long)g.work_n[2],
-						   (unsigned long)(g.work_us[3] / (g.work_n[3] ? g.work_n[3] : 1U)), (unsigned long)g.work_max[3],
-						   (unsigned long)g.work_n[3]);
-		}
-#endif
 		sdr_sem_take(&g_found);
-#if M4_PRACH_LOG
-		w0 = sdr_cycles32() | 1U;
-		wk = (unsigned)g.kind & 3U;
-#endif
+		if (g.kind == M4_NEXT) {
+			pump();
+			sdr_atomic_set(&g.busy, 0);
+			continue;
+		}
 		struct enb_prach_det d[4];
 		if (g.kind == M4_SR) {   /* the UE's SR after its Msg4: the reference REs and the work in det.c */
 			struct lte_pucch1a_frame *ref = (struct lte_pucch1a_frame *)g.det.c;
@@ -566,7 +546,7 @@ static void detect_task(void *arg)
 						    ref + 1, &metric) == 1;
 			if (sr) {
 				sdr_atomic_set(&g.sr_until, (sdr_atomic_val_t)(g.frame + M4_SR_HOLD));
-				schedule_grant();   /* the connected UE has uplink data: give it a grant (subframe 2) */
+				schedule_grant(g.det.y, 0);   /* the connected UE has uplink data: give it a grant (subframe 2) */
 			}
 			pump();
 			sdr_atomic_set(&g.busy, 0);
@@ -578,11 +558,18 @@ static void detect_task(void *arg)
 		if (g.kind == M4_SETUP) {   /* the RRCConnectionSetupComplete answering a DCI 0 grant, in the big-TB decoder */
 			static uint8_t pdu[M4_SETUP_TBS / 8U];
 			struct enb_pusch_res r = {0};
+			sdr_atomic_set(&g.setup_frame, -1);
+			/* The UE has more to send, by its last block: the next grant now, for two frames on; after the decode it
+			 * would be three. Only when its control region is there already: building it (3 ms) and the decode
+			 * would not be over before that block comes. Not while a block down waits, nor at each fourth. */
+			if (tower_conn_live(&g.conn) && g.conn.more && g.grants % 4U && !g_link.tx.size && !g_link.waiting &&
+			    sdr_atomic_get(&g_made) == sdr_atomic_get(&g_laid) &&
+			    (int)(~g.ul_ndi >> ((g.frame + 2U) & 3U) & 1U) == g.grant0.ndi)
+				schedule_grant(g.det.c, g.frame + 2U);
 			const uint32_t c0 = sdr_cycles32();
 			const int len = enb_pusch_decode_iq(&g.ue[0].block, (struct enb_pusch_iq *)g.det.y, g.det.c,
 							    (int)(sizeof(float) * 2 * ENB_PRACH_NFFT), pdu, sizeof(pdu), &r);
 			const uint32_t us = (sdr_cycles32() - c0) / SDR_CYCLES_PER_US;
-			sdr_atomic_set(&g.setup_frame, -1);
 			if (len > 0) {   /* follow the UE: its time base and carrier walk, and its level */
 				g.setups++;
 				g.ul_ndi ^= (uint8_t)(1U << (g.frame & 3U));   /* this process has its block: new data next */
@@ -591,13 +578,15 @@ static void detect_task(void *arg)
 			}
 			/* The level also without a CRC: an empty capture reads -6 dB and less, a phone too weak 0 to 6 dB. */
 			enb_tpc_heard(&g.ue[0].tpc, r.snr_db, g.peak > M4_LOUD);
-			if (len > 0 && g.sub_loaded) uplink(pdu, len);
-			pump();   /* while det.c/det.y are still ours (send_dcch) */
-			sdr_atomic_set(&g.busy, 0);
+			const uint32_t frame = g.frame, peak = g.peak;
+			if (len <= 0 || !g.sub_loaded || uplink(pdu, len)) {
+				pump();   /* while det.c/det.y are still ours */
+				sdr_atomic_set(&g.busy, 0);
+			}
 			sdr_console_printf("setup: frame %lu C-RNTI 0x%04x %s %d bytes, SNR %.1f dB, TA %.2f us, CFO %.0f Hz, "
-					   "now told %.0f Hz, peak %lu, decode %lu us (%lu)\n", (unsigned long)g.frame, g.ue[0].block.rnti,
+					   "now told %.0f Hz, peak %lu, decode %lu us (%lu)\n", (unsigned long)frame, g.ue[0].block.rnti,
 					   len > 0 ? "CRC ok" : "no CRC", len > 0 ? len : 0, (double)r.snr_db, (double)r.ta_us,
-					   (double)r.cfo_hz, g.ue[0].block.cfo_hz, (unsigned long)g.peak, (unsigned long)us,
+					   (double)r.cfo_hz, g.ue[0].block.cfo_hz, (unsigned long)peak, (unsigned long)us,
 					   (unsigned long)g.setups);
 			continue;
 		}
@@ -620,7 +609,7 @@ static void detect_task(void *arg)
 				g.ue[0].sr.delay_us = r.ta_us;   /* the UE's timing and carrier, for its SRs and granted blocks */
 				g.ue[0].sr.cfo_hz = g.ue[0].block.cfo_hz = (g.third ? g.late_cfg : g.msg3_cfg).cfo_hz + (double)r.cfo_hz;
 				if (kind == TOWER_MSG3_REQUEST) send_msg4(pdu + 1);
-				else schedule_grant();
+				else schedule_grant(g.det.y, 0);
 			}
 			sdr_console_printf("msg3%s: frame %lu TC-RNTI 0x%04x %s, %s, SNR %.1f dB, TA %.2f us, CFO %.0f Hz, %lu us\n",
 					   g.third ? " (third)" : "", (unsigned long)g.frame, g.msg3_cfg.rnti, len > 0 ? "CRC ok" : "no CRC",

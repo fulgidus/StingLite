@@ -1,0 +1,11 @@
+menu "nr_phone"
+
+    config NR_PHONE_ALLOW_TX
+        bool "The radio may transmit"
+        default n
+        help
+            The phone sends on licensed frequencies. Say yes only in a shielded lab, with the board cabled to the
+            cell under test, or with a licence for the frequency. With no, no transmit code is in the image
+            (checked after the link).
+
+endmenu

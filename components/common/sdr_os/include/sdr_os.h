@@ -31,10 +31,6 @@
 
 #include "sdr_util.h"
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 /* Cycle counter */
 
 #define SDR_CYCLES_PER_US 240U
@@ -258,9 +254,5 @@ int sdr_console_getc(void);
 
 /* Registers the per-core tick hooks of sdr_cycles64(); creates nothing else. Call once, early. */
 void sdr_os_init(void);
-
-#ifdef __cplusplus
-}
-#endif
 
 #endif /* SDR_OS_H_ */

@@ -1,21 +1,10 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* The 10 MHz random access radio steps: system information, cell sync, PRACH occasion, preamble, RAR capture,
  * Msg3 encode. */
-#include <errno.h>
 #include <math.h>
-#include <stdio.h>
 #include <string.h>
 
-#include <esp_sdr/dl_decode.h>
-#include <esp_sdr/esp_sdr.h>
-#include <esp_sdr/esp_sdr_rx.h>
-#include <esp_sdr/esp_sdr_tx.h>
-#include <esp_sdr/msg3_real.h>
-
 #include "lte_ue_priv.h"
-#include "phy10_priv.h"
-#include "s3_lte_nas.h"
-#include "sdr_os.h"
 
 static bool rach_fast_sync(struct lte_ue *ue, int64_t *frame_cycle, int *step)
 {
@@ -124,31 +113,12 @@ int rach_send_preamble(struct lte_ue *ue, const struct rach_options *options,
 			      const struct lte_prach_fixture *preamble,
 			      uint32_t target)
 {
-	int ret;
-
-	/* PLL near the PRACH allocation; the opposite digital shift keeps the on-air allocation. */
-	const uint32_t lo_mhz = cell_prach_lo_mhz;
-	/* Translate the fixture to the PRACH frequency offset advertised in SIB2. */
-	float shift_hz = options->prach_cfo_hz + (options->prach_rb - cell_prach_fixture_rb) * lte_rb_hz;
-	shift_hz += (cell_ul_mhz - cell_prach_lo_mhz) * 1e6f;
-	/* The hole at each bank seam in samples (14 on air with ESP_SDR_SEAM_CYCLES). */
-	static const size_t bank_gap_samples[2] = {14, 14};
-	size_t counts[3];
-	ret = esp_sdr_tx_loop_begin_on(ESP_SDR_RATE_40MSPS, lo_mhz);
-	if (ret != 0) {
-		return ret;
-	}
-	ret = lte_stage_waveform(preamble->chunks, preamble->lengths, shift_hz,
-				     bank_gap_samples, counts);
-	if (ret == 0) {
-		target += (uint32_t)(rach_prach_offset_us * cycles_per_us);
-		ret = esp_sdr_tx_fire_frame(counts, target);
-	}
-	uint32_t settle = esp_sdr_retune_settle_us();
-	esp_sdr_fastlock_set_settle(MIN(settle, 125U));
-	int switched = esp_sdr_tx_loop_end_on((uint32_t)cell_dl_mhz);
-	esp_sdr_fastlock_set_settle(settle);
-	if (ret == 0) ret = switched;
+	/* PLL near the PRACH allocation; the opposite digital shift keeps the on-air allocation. The fixture goes to the PRACH
+	 * frequency offset of SIB2. */
+	const float shift_hz = options->prach_cfo_hz + (options->prach_rb - cell_prach_fixture_rb) * lte_rb_hz +
+			       (cell_ul_mhz - cell_prach_lo_mhz) * 1e6f;
+	const int ret = lte_fire_prach(preamble, shift_hz, target + (uint32_t)(rach_prach_offset_us * cycles_per_us),
+				       cell_prach_lo_mhz, cell_dl_mhz);
 	if (ret == 0) lte_note(ue, LTE_NOTE_PRACH);
 	if (ret != 0) {
 		lte_error(ue, "rar_catch: PRACH TX %d", ret);
@@ -186,16 +156,6 @@ int rach_capture_response(struct lte_ue *ue, const struct rach_options *options,
 	return 0;
 }
 
-int rach_encode_request(const struct esp_sdr_rar *rar, const struct rach_options *options,
-			       uint32_t rb, uint32_t length, uint32_t mcs, uint32_t slot, uint32_t rv)
-{
-	const struct esp_sdr_pusch_allocation grant = {
-		.rnti = rar->temp_crnti, .rb_start = rb, .rb_count = length, .mcs = mcs,
-		.slot = slot, .pci = (uint16_t)esp_sdr_dl_get_pci(), .bandwidth_prbs = 50, .rv = rv,
-	};
-	return msg3_real_encode_request(&grant, options->ccch);
-}
-
 int rach_apply_system_info(struct lte_ue *ue, struct rach_options *options)
 {
 	struct s3_lte_system_info info;
@@ -215,10 +175,8 @@ int rach_apply_system_info(struct lte_ue *ue, struct rach_options *options)
 	/* Any root sequence and unrestricted zone; PRACH configurations 0-15 (format 0). */
 	if (cfg->prach_index > 15 || cfg->high_speed || cfg->extended_ul_cp || cfg->prach_rb > 44 ||
 	    cfg->pusch_ref_nondefault || rach_msg3_retry >= cfg->max_msg3_tx) {
-		lte_print(ue, "rach: SIB2 not supported: PRACH config %u (0-15 only), high speed %u, extended UL CP %u, "
-			  "PRACH RB %u, PUSCH reference %u, group A %u, Msg3 tries %u",
-			  cfg->prach_index, cfg->high_speed, cfg->extended_ul_cp, cfg->prach_rb,
-			  cfg->pusch_ref_nondefault, cfg->group_a_preambles, cfg->max_msg3_tx);
+		lte_print(ue, "rach: SIB2 not supported: PRACH config %u, high speed %u, ext. CP %u, RB %u, PUSCH ref %u, tries %u",
+			  cfg->prach_index, cfg->high_speed, cfg->extended_ul_cp, cfg->prach_rb, cfg->pusch_ref_nondefault, cfg->max_msg3_tx);
 		return -ENOTSUP;
 	}
 	options->rapid = MIN(options->rapid, (long)cfg->group_a_preambles - 1);

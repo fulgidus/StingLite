@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Load a SoftSIM profile into an ESP32-S3 running apps/lte_sockets or apps/mhz20, then show the board's output.
+"""Load a SoftSIM profile into an ESP32-S3 running apps/lte_sockets, then show the board's output.
 
 Usage: python3 scripts/load_sim.py --port /dev/ttyACM0 profile.txt
 
-After loading, the board's console is shown until Ctrl-C, and lines you type are sent to the board (for the
-mhz20 console). The board forgets the SIM at every reset: run this again after each reset or flash.
+After loading, the board's console is shown until Ctrl-C, and lines you type are sent to the board (for its
+lab console). The board forgets the SIM at every reset: run this again after each reset or flash.
 Linux and macOS. The profile itself is never printed.
 
 The port is opened without touching the DTR/RTS lines: on the S3's USB serial port, the usual way of opening

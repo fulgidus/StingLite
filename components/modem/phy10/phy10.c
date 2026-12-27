@@ -1,20 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /* phy10 receive side: capture timing, tune, Msg4 capture, UL control capture and its DCI 0 / PHICH decode; the
  * PRACH preamble is phy10_prach.c's. */
-#include <errno.h>
 #include <math.h>
-#include <stdarg.h>
 #include <string.h>
 
-#include <esp_sdr/dl_decode.h>
-#include <esp_sdr/esp_sdr.h>
-#include <esp_sdr/esp_sdr_rx.h>
-#include <esp_sdr/esp_sdr_tx.h>
-#include <esp_sdr/msg3_real.h>
-
 #include "lte_ue_priv.h"
-#include "phy10_priv.h"
-#include "sdr_os.h"
 
 /* Receive trigger bias in cycles: 7.5 us trigger latency + 1.25 us into the CP; 15.6 cycles = one sample. */
 enum { rx_bias_cycles = 2100 };
@@ -58,6 +48,16 @@ int rach_receive_msg4(const struct rar_capture *rar, unsigned delta, size_t word
 	return ret;
 }
 
+int rach_capture_at(uint64_t expected, unsigned lead_us, size_t words, uint32_t max_us, struct esp_sdr_rx_burst *burst, int *start)
+{
+	const uint64_t at = expected - lead_us * cycles_per_us;
+	uint64_t observed;
+	if (sdr_cycles64() >= at) return -ETIME;
+	const int ret = esp_sdr_rx_capture_at(ESP_SDR_RATE_16MSPS, words, burst, at, max_us, &observed);
+	if (ret == 0) *start = rach_fft_start(expected, observed);
+	return ret;
+}
+
 /* exact_only: skip the soft candidates (their deadline has passed; nearly all grants decode exact). */
 bool rach_read_ul_grant_until(struct lte_ue *ue, const struct esp_sdr_rar *rar, unsigned msg4_subframe,
 				     const struct ul_grant_capture *capture, struct ul_grant_decode *result,
@@ -83,17 +83,13 @@ bool rach_capture_ul_at(uint64_t msg4_cycle, unsigned delta, bool short_capture,
 	unsigned words = short_capture ? ul_grant_short_words : ul_grant_words;
 	if (sdr_cycles64() >= at) return false;
 	rach_sleep_to(at);
-	if (sdr_cycles64() >= at) return false;
-
 	struct esp_sdr_rx_burst burst;
-	uint64_t observed;
-	int ret = esp_sdr_rx_capture_at(ESP_SDR_RATE_16MSPS, words, &burst,
-					at, 10000, &observed);
-	if (ret != 0 || burst.count != words) return false;
+	int start;
+	if (rach_capture_at(expected, short_capture ? ul_grant_short_lead_us : ul_grant_lead_us, words, 10000, &burst, &start) != 0 ||
+	    burst.count != words) return false;
 
 	*capture = (struct ul_grant_capture){
-		.words = burst.words, .count = words, .delta = delta,
-		.start = rach_fft_start(expected, observed),
+		.words = burst.words, .count = words, .delta = delta, .start = start,
 	};
 	return true;
 }

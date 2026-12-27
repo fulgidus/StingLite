@@ -242,17 +242,18 @@ static ALWAYS_INLINE uint32_t staged_arm_at(uint32_t arm_at, uint32_t bank, uint
 
 /* The staged frame: bank i triggers at T_i = target_cycle + 20 us (+ the banks before and their seams) and is
  * armed 20 us before (the DAC starts at the arming write), so the first sample goes out at target_cycle. Each
- * coarse spin ends 2 us early, then interrupts are masked. target_cycle must be more than 2 us ahead. */
+ * coarse spin ends 10 us early, then interrupts are masked: one that still runs then (the RTOS tick: 4.7 us) must be over before the
+ * arming. target_cycle must be more than 10 us ahead. -ETIME after the frame: a bank was late all the same. */
 __attribute__((noinline, section(".iram1.sdr_fire")))
 static int fire_frame_exact(const size_t counts[3], uint32_t target_cycle)
 {
 	const uint32_t rate_hz = esp_sdr_tx_rate_hz(dac_rate);
 	const uint32_t cps = rate_hz != 0U ? sdr_cycles_per_sec() / rate_hz : 0U;
-	const uint32_t guard = sdr_us_to_cycles(20), pre = sdr_us_to_cycles(2);
+	const uint32_t guard = sdr_us_to_cycles(20), pre = sdr_us_to_cycles(10);
 	const uint32_t timeout = sdr_us_to_cycles(DUMP_TIMEOUT_US);
 	const uint32_t rate = dac_rate == ESP_SDR_RATE_80MSPS ? DAC_CTRL_80MSPS : 0U;
 	uint32_t ctrl[3], bank[3], fired[3], t = target_cycle + guard;
-	bool done = true;
+	bool done = true, late = false;
 
 	for (size_t i = 0; i < 3U; i++) {
 		if (counts[i] < ESP_SDR_SAMPLES_MIN || counts[i] > ESP_SDR_SAMPLES_MAX || cps == 0U) return -EINVAL;
@@ -266,6 +267,8 @@ static int fire_frame_exact(const size_t counts[3], uint32_t target_cycle)
 		while ((int32_t)(t - guard - pre - sdr_cycles32()) > 0) {
 		}
 		key = sdr_irq_mask();
+		/* An empty bank behind a short one always is late. */
+		if ((int32_t)(t - guard - sdr_cycles32()) <= 0 && (i == 0U || counts[i - 1U] * cps > guard + pre)) late = true;
 		if (i == 0U) {
 			(void)staged_arm_at(t - guard, bank[0], ctrl[0]);
 		} else {
@@ -281,7 +284,7 @@ static int fire_frame_exact(const size_t counts[3], uint32_t target_cycle)
 	do {
 		done = (REG_READ(DAC_TRIG_REG) & DUMP_CTRL_DONE) != 0U;
 	} while (!done && (int32_t)(sdr_cycles32() - fired[2] - timeout) < 0);
-	return done ? 0 : -ETIMEDOUT;
+	return !done ? -ETIMEDOUT : late ? -ETIME : 0;
 }
 
 /* The one fire call of the LTE code (in flash, not timed). */

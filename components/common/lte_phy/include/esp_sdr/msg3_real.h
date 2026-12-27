@@ -12,10 +12,6 @@
 #include <stdint.h>
 #include <esp_sdr/esp_sdr.h>
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 /* Allocate the PHY's working blocks once (27 KB arena, Msg3 stream state); call before the first radio command.
  * 0, or -ENOMEM. */
 int lte_phy_mem_init(void);
@@ -24,17 +20,20 @@ struct esp_sdr_pusch_allocation {
 	uint16_t rnti;
 	uint16_t tbs_bytes; /* Inherited transport-block size for DCI MCS 29–31, or zero. */
 	uint32_t rb_start, rb_count, mcs, slot, pci, bandwidth_prbs, rv;
-	/* Periodic CQI/PMI on this PUSCH (36.212 5.2.2.6.4, 5.2.2.7). cqi_len: payload size O (1..11, 0 none);
-	 * cqi_bits right-aligned, o_0 in bit O-1 (CQI 7 + PMI 1 at O = 6: (7 << 2) | 1). beta_cqi_index: 2..15
-	 * (36.213 table 8.6.3-3). The data is rate-matched around the CQI. */
-	uint8_t cqi_len, beta_cqi_index;
-	uint16_t cqi_bits;
+	/* CQI/PMI on this PUSCH (36.212 5.2.2.6.4, 5.2.2.7). cqi_len: payload size O (1..56, 0 none; > 11 with CRC8
+	 * and the convolutional code); cqi_bits right-aligned, o_0 in bit O-1 (CQI 7 + PMI 1 at O = 6: (7 << 2) | 1).
+	 * beta_cqi_index: 2..15 (36.213 table 8.6.3-3). The data is rate-matched around the CQI. MCS 29 with
+	 * cqi_len: CQI (and RI) only, no transport block (36.213 8.6.2). ri_len 1: the 1-bit RI ri_bit, beta
+	 * betaOffset-RI-Index beta_ri_index (36.213 table 8.6.3-2). */
+	uint8_t cqi_len, beta_cqi_index, ri_len, ri_bit, beta_ri_index;
+	uint64_t cqi_bits;
 	/* DCI 0 "cyclic shift for DMRS" field (0..7; 0 for Msg3). DMRS uses n_DMRS^(2) (36.211 table 5.5.2.1.1-1);
 	 * PHICH uses the raw field (36.213 table 9.1.2-2). */
 	uint8_t n_dmrs;
-	/* One HARQ-ACK bit (ACK) on this PUSCH (36.212 5.2.2.6, 5.2.2.8), beta 15.875, puncturing the data next to the
+	/* One HARQ-ACK bit on this PUSCH (36.212 5.2.2.6, 5.2.2.8), beta 15.875, puncturing the data next to the
 	 * DMRS. 0 or 1; not with cqi_len. */
 	uint8_t ack_len;
+	bool nack; /* the bit says NACK */
 };
 
 int esp_sdr_pusch_block_size(const struct esp_sdr_pusch_allocation *grant);
@@ -64,11 +63,6 @@ int msg3_real_stage_finish_steps(void);
 /* After a bounded RX capture of this many words into bank 0, CPU1 renders the rest of bank 0 while CPU0
  * decodes. msg3_real_stage_save_rx() returns -EAGAIN until CPU0 rendered symbols 0-2. */
 void msg3_real_stage_capture_done(size_t words);
-/* Render transform: writes one symbol at 15.36 MS/s (int16, 6 fractional bits, CP first, one extra endpoint)
- * and returns CP + 1024. */
-struct lte_ul_symbol;
-typedef int (*msg3_transform_kernel_fn)(const struct lte_ul_symbol *allocation, int symbol,
-					float cfo_step, unsigned native_start, int16_t *out);
 /* Reposition a finished PUSCH waveform after restoring any saved RX prefix. */
 int msg3_real_stage_shift_rb(int delta_rb);
 /* 20 MHz cell: move slots 0 and 1 of a PUCCH frame by their own RB counts (+-49). 0, -EBUSY, -EINVAL, -ENOSPC. */
@@ -105,11 +99,6 @@ int esp_sdr_pucch1a_prb(const struct esp_sdr_pucch1a_config *config, unsigned pr
 int esp_sdr_pucch1a_stage(const struct esp_sdr_pucch1a_config *config, bool ack,
 			  float cfo_hz, size_t counts[3]);
 
-/* esp_sdr_pucch1a_stage() for one bit on up to 4 resources of one PRB pair (config->resource ignored); one gain
- * puts the largest sample at the single-resource peak, so nothing clips. */
-int esp_sdr_pucch1a_stage_sum(const struct esp_sdr_pucch1a_config *config, const uint16_t *resources,
-			      unsigned count, bool ack, float cfo_hz, size_t counts[3]);
-
 /* ---- PRACH: a preamble in flash and its staging into the three TX banks (prach_stage.c): both cells' PRACH. ---- */
 
 /* A PRACH preamble in flash: three chunks, one per TX bank. */
@@ -123,9 +112,5 @@ struct lte_prach_fixture {
  * words left out after banks 0 and 1. 0, -EINVAL or -ENOSPC. */
 int lte_stage_waveform(const uint32_t *const chunks[3], const size_t counts[3], float offset_hz,
 		       const size_t skips[2], size_t output_counts[3]);
-
-#ifdef __cplusplus
-}
-#endif
 
 #endif /* ESP_SDR_MSG3_REAL_H_ */

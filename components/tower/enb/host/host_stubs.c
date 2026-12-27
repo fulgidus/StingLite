@@ -3,8 +3,8 @@
  *  - sdr_os: heap, console, cycle counter;
  *  - the PHY worker (never started here: every decode runs on the one thread, a path the board also takes);
  *  - the radio driver's bank getters (no banks on the PC);
- *  - esp-dsp's two S3 assembly FFT kernels that dft_pruned.c calls, in C with the same data layout: the real
- *    dft_pruned.c (its digit/bit reversals and scalings) is compiled unchanged around them. */
+ *  - the vector kernels of lte_phy (fft_sc16.S, pie_rotate.S), in C, bit for bit. */
+#include "pie_kernels.h"
 #include <errno.h>
 #include <math.h>
 #include <stdarg.h>
@@ -68,97 +68,83 @@ uint32_t *esp_sdr_rx_burst_words(void)
 	return NULL;
 }
 
-/* ---- esp-dsp FFT kernels ----------------------------------------------------------------------------------- */
-
-/* Natural-order forward DFT X[k] = sum x[n] e^(-j 2 pi n k / N), double precision, N a power of two. */
-static void dft_forward_pow2(double *re, double *im, int n)
-{
-	for (int i = 1, j = 0; i < n; i++) {
-		int bit = n >> 1;
-		for (; j & bit; bit >>= 1) j ^= bit;
-		j ^= bit;
-		if (i < j) {
-			double t = re[i]; re[i] = re[j]; re[j] = t;
-			t = im[i]; im[i] = im[j]; im[j] = t;
-		}
-	}
-	for (int len = 2; len <= n; len <<= 1) {
-		const double ang = -2.0 * M_PI / len;
-		for (int i = 0; i < n; i += len) {
-			for (int k = 0; k < len / 2; k++) {
-				const double wr = cos(ang * k), wi = sin(ang * k);
-				const int a = i + k, b = a + len / 2;
-				const double tr = re[b] * wr - im[b] * wi, ti = re[b] * wi + im[b] * wr;
-				re[b] = re[a] - tr; im[b] = im[a] - ti;
-				re[a] += tr; im[a] += ti;
-			}
-		}
-	}
-}
-
-/* Base-4 digit reversal of i over log4(n) digits. */
-static int digit_rev4(int i, int n)
-{
-	int r = 0;
-	for (int m = n; m > 1; m >>= 2) {
-		r = (r << 2) | (i & 3);
-		i >>= 2;
-	}
-	return r;
-}
-
-/* dsps_fft4r_fc32_aes3_: in-place radix-4 forward FFT of N interleaved complex floats, unnormalised, natural
- * order in, base-4 digit-reversed order out (dft_pruned.c's bitrev4_1024 restores natural order). The twiddle
- * table is not needed here. */
-int dsps_fft4r_fc32_aes3_(float *data, int N, float *table, int table_size)
-{
-	(void)table;
-	(void)table_size;
-	double *re = malloc(sizeof(double) * (size_t)N), *im = malloc(sizeof(double) * (size_t)N);
-	if (!re || !im) abort();
-	for (int i = 0; i < N; i++) { re[i] = data[2 * i]; im[i] = data[2 * i + 1]; }
-	dft_forward_pow2(re, im, N);
-	for (int k = 0; k < N; k++) {
-		const int at = digit_rev4(k, N);
-		data[2 * at] = (float)re[k];
-		data[2 * at + 1] = (float)im[k];
-	}
-	free(re);
-	free(im);
-	return 0;
-}
+/* ---- the vector kernels of lte_phy, in C ---- */
 
 static inline int16_t sat16(int32_t v)
 {
 	return (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
 }
 
-/* dsps_fft2r_sc16_aes3_: esp-dsp's in-place radix-2 sc16 forward FFT as the S3 kernel computes it: natural
- * order in, bit-reversed order out, twiddles w[] = (cos, sin)(2 pi i / N) in bit-reversed order (w16_1024.h),
- * one twiddle per butterfly group. Each stage halves: a * 0x7fff >> 16 and (m * conj(w)) >> 16 (Q15 twiddle,
- * arithmetic shift as the vector unit's SAR = 16), then saturating add/sub. Output = DFT / N. */
-int dsps_fft2r_sc16_aes3_(int16_t *data, int N, int16_t *w)
+/* fft_sc16.S in C, bit for bit: natural order in, bit-reversed out; every stage halves and rounds down, 1 more before the last. */
+void fft_sc16(int16_t *x, int n, const int16_t *w)
 {
-	int ie = 1;
-	for (int n2 = N / 2; n2 > 0; n2 >>= 1) {
-		int ia = 0;
-		for (int j = 0; j < ie; j++) {
-			const int32_t c = w[2 * j], s = w[2 * j + 1];
-			for (int i = 0; i < n2; i++, ia++) {
-				const int m = ia + n2;
-				const int32_t mr = data[2 * m], mi = data[2 * m + 1];
-				const int32_t tr = (c * mr + s * mi) >> 16;
-				const int32_t ti = (c * mi - s * mr) >> 16;
-				const int32_t ar = ((int32_t)data[2 * ia] * 0x7fff) >> 16;
-				const int32_t ai = ((int32_t)data[2 * ia + 1] * 0x7fff) >> 16;
-				data[2 * m] = sat16(ar - tr);
-				data[2 * m + 1] = sat16(ai - ti);
-				data[2 * ia] = sat16(ar + tr);
-				data[2 * ia + 1] = sat16(ai + ti);
-			}
-			ia += n2;
+	w += n == 1024 ? 0 : 1024;
+	for (int h = n / 2; h; h /= 2) {
+		for (int k = 0; k < n; k++) {
+			if (k & h) continue;
+			int16_t *a = x + 2 * k, *b = a + 2 * h;
+			const int t = k & (h - 1), more = h == 1;
+			const int16_t *u = h < 512 ? w + 2 * t : t % 2 ? w + t - 1 : w + 512 + t;	/* the first stage's odd ones, and the next stage's */
+			const int ar = a[0] + more, ai = a[1] + more, br = b[0] + more, bi = b[1] + more;
+			const int16_t dr = (int16_t)(ar - br), di = (int16_t)(ai - bi);
+			a[0] = (int16_t)((ar + br) >> 1), a[1] = (int16_t)((ai + bi) >> 1);
+			b[0] = (int16_t)((dr * u[0] + di * u[1]) >> 15), b[1] = (int16_t)((di * u[0] - dr * u[1]) >> 15);
 		}
-		ie <<= 1;
+		w += h < 512 ? 2 * h : 512;
 	}
-	return 0;
+}
+
+/* pie_rotate.S */
+void pie_rotate_core(const struct pie_rotate_job *j)
+{
+	for (uint32_t t = 0; t < 16 * j->nblk + 4 * j->tail; t++) {
+		const int cr = (int16_t)j->coarse[t / 16], ci = (int16_t)(j->coarse[t / 16] >> 16), fr = j->fine[2 * (t % 16)], fi = j->fine[2 * (t % 16) + 1];
+		const int pr = (cr * fr - ci * fi) >> 15, pi = (cr * fi + ci * fr) >> 15, a = j->x[2 * t], b = j->x[2 * t + 1];
+		j->x[2 * t] = sat16((a * pr - b * pi) >> j->sar), j->x[2 * t + 1] = sat16((a * pi + b * pr) >> j->sar);
+	}
+}
+
+void fft_halves(int16_t *x, int vectors)
+{
+	for (int i = 0, h = 8 * vectors; i < h; i++) {
+		const int a = x[i], b = x[i + h];
+		x[i] = (int16_t)((a + b) >> 1), x[i + h] = (int16_t)(a - b);
+	}
+}
+
+void fft_peak(const int16_t *x, int pairs, int16_t ends[16])
+{
+	for (int i = 0; i < 16; i++) ends[i] = x[i % 8];
+	for (int i = 0; i < 16 * pairs; i++) {
+		if (x[i] > ends[i % 8]) ends[i % 8] = x[i];
+		if (x[i] < ends[8 + i % 8]) ends[8 + i % 8] = x[i];
+	}
+}
+
+void fft_scale(int16_t *x, int vectors, int factor, int sar)
+{
+	for (int i = 0; i < 8 * vectors; i++) x[i] = (int16_t)(x[i] * factor >> sar);
+}
+
+void fft_product(int16_t *x, const int16_t *y, int vectors, int sar)
+{
+	for (int i = 0; i < 8 * vectors; i += 2) {
+		const int64_t a = x[i], b = x[i + 1], c = y[i], s = y[i + 1];
+		x[i] = (int16_t)((a * c + b * s) >> sar), x[i + 1] = (int16_t)((b * c - a * s) >> sar);
+	}
+}
+
+void fft_order(int16_t *x, int n, int bits)
+{
+	uint32_t *v = (uint32_t *)x;
+	for (int i = 0; i < n; i++) {
+		int r = 0;
+		for (int k = 0; k < bits; k++) r |= (i >> k & 1) << (bits - 1 - k);
+		if (r > i) { const uint32_t t = v[i]; v[i] = v[r], v[r] = t; }
+	}
+}
+
+void fft1024_tones(const int16_t *x, int16_t *out, int rows, const uint16_t rev5[32])
+{
+	for (int k = 0; k < 32 * rows; k++) memcpy(out + 2 * k, x + 2 * (rev5[k & 31] | rev5[k >> 5] >> 5), 4);
 }

@@ -39,7 +39,12 @@ static ALWAYS_INLINE int con_hw_getc(void)
 #endif
 
 #define CON_PACKET  64U     /* USB full-speed bulk packet = the FIFO size */
+#ifdef SDR_CONSOLE_GONE_US     /* an app that cannot wait for the host: gives up sooner and says how many writes were cut */
+#define CON_GONE_US SDR_CONSOLE_GONE_US
+static unsigned con_lost;
+#else
 #define CON_GONE_US 500000U /* FIFO full this long: the host is gone */
+#endif
 #define CON_LINE    160U    /* stack buffer of sdr_console_vprintf() */
 
 static SDR_MUTEX_DEFINE(con_mutex);
@@ -114,11 +119,22 @@ IRAM_ATTR int sdr_console_write(const char *buf, size_t len)
 		con_pkt = 0U;
 		con_last_full = false;
 	}
+#ifdef SDR_CONSOLE_GONE_US
+	if (con_lost && !con_gone) {
+		char line[40];
+		const int n = snprintf(line, sizeof(line), "\r\nconsole: %u lines lost\r\n", con_lost);
+		for (int i = 0; i < n; i++) con_put((uint8_t)line[i]);
+		if (!con_dropped) con_lost = 0;
+	}
+#endif
 	for (size_t i = 0; i < len; i++) {
 		if (buf[i] == '\n') con_put('\r');
 		con_put((uint8_t)buf[i]);
 	}
 	const bool dropped = con_dropped;
+#ifdef SDR_CONSOLE_GONE_US
+	con_lost += dropped;
+#endif
 	con_dropped = false;
 	con_unlock(locked);
 	return dropped ? -1 : 0;

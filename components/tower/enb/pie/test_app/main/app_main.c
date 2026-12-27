@@ -21,7 +21,6 @@
 
 #include "enb_frame.h"
 #include "enb_pie.h"
-#include "pie_core_check.h"
 
 #define SF_OUT 40000   /* ENB_SF_OUT */
 
@@ -148,7 +147,7 @@ static int test_mix(void)
 		for (int pi = 0; pi < 2; pi++)
 			for (int si = 0; si < 4; si++) {
 				struct enb_pbch_live s;
-				if (enb_pbch_live_init(&s, NULL, &cell_mib, (uint32_t)pcis[pi], 6000.0f) != 0 ||
+				if (enb_pbch_live_init(&s, &cell_mib, (uint32_t)pcis[pi], 6000.0f) != 0 ||
 				    enb_pbch_live_set_sfn(&s, sfns[si]) != 0) {
 					printf("mix: pbch init failed\n");
 					return 1;
@@ -166,19 +165,9 @@ static int test_mix(void)
 				}
 				enb_pbch_live_free(&s);
 			}
-	/* the interpolation core alone, pairs by scalar C: tells the core from the EE.LDXQ.32 gather */
-	{
-		struct enb_pbch_live s;
-		enb_pbch_live_init(&s, NULL, &cell_mib, ENB_PCI, 6000.0f);
-		enb_pbch_live_set_sfn(&s, 813);
-		const int cb = pie_core_check(&s, &mixes[0], nibs + ENB_PBCH_LIVE_J0, a, b);
-		printf("mix core alone (scalar pairs, no LDXQ): %d mismatching words %s\n", cb, cb ? "FAIL" : "OK");
-		bad += cb != 0;
-		enb_pbch_live_free(&s);
-	}
 	/* timing: the live span, firmware LUT, sat 511 */
 	struct enb_pbch_live s;
-	enb_pbch_live_init(&s, NULL, &cell_mib, ENB_PCI, 6000.0f);
+	enb_pbch_live_init(&s, &cell_mib, ENB_PCI, 6000.0f);
 	enb_pbch_live_set_sfn(&s, 37);
 	memcpy(nib, nibs + ENB_PBCH_LIVE_J0, (size_t)span);
 	uint32_t tc = UINT32_MAX, tp = UINT32_MAX, te = UINT32_MAX, tm = UINT32_MAX;
@@ -257,7 +246,7 @@ static int test_dual(void)
 {
 	const int span = ENB_PBCH_LIVE_J1 - ENB_PBCH_LIVE_J0;
 	uint32_t *ref = ialloc(4 * (size_t)span);
-	if (!ref || enb_pbch_live_init(&dual_s, NULL, &cell_mib, ENB_PCI, 6000.0f) != 0 || enb_pbch_live_set_sfn(&dual_s, 813)) {
+	if (!ref || enb_pbch_live_init(&dual_s, &cell_mib, ENB_PCI, 6000.0f) != 0 || enb_pbch_live_set_sfn(&dual_s, 813)) {
 		printf("dual: no memory\n");
 		return 1;
 	}

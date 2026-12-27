@@ -2,8 +2,7 @@
 #include <errno.h>
 #include <math.h>
 #include <esp_sdr/msg3_real.h>
-#include "srsran/phy/common/sequence.h"
-#include "srsran/phy/common/zc_sequence.h"
+#include "srsran.h"
 #include "lte_phy_internal.h"
 
 static unsigned gold_byte(srsran_sequence_state_t *sequence)

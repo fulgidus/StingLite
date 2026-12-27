@@ -68,7 +68,7 @@ void scan_selftest(void);
 /* Non-zero: the scan prints each burst (power, PSS per root), each SSS verdict and each MIB try (`diag`). */
 extern int scan_diag;
 /* Memory and the PHY worker. mem: SCAN_FLOATS of the caller's, aligned to 8 bytes, or NULL (the heap). 0 or -errno. */
-#define SCAN_FLOATS (2 * CS_PSS_FLOATS + 4 * 1024)
+#define SCAN_FLOATS (CS_PSS_FLOATS + 4 * 1024 + CS_PSS_REFS)
 int scan_init(float *mem);
 /* pss_init()'s w (CS_PSS_FLOATS) and 4 * 1024 floats: free between scans. */
 extern float *scan_work[2];
@@ -78,6 +78,16 @@ int scan_tune(int32_t khz);
 int scan_capture(enum esp_sdr_rate rate, uint64_t at, uint32_t period_ms, int32_t ppb, struct esp_sdr_rx_burst *b, uint64_t *t0);
 /* The 5G NR cells of a band (0: every band in reach) or at khz (0: the band): SSB, PCI, MIB; printed. */
 void nr_scan(int band, int32_t khz, bool xtal_known);
+/* What the last one found. */
+struct nr_found {
+	int32_t khz;		/* the SSB's centre */
+	int band, u;		/* u: its subcarriers / 15 kHz */
+	struct nr_cell c;
+	uint64_t t_pss;		/* cycle count at c.at */
+	int32_t ppb;		/* the cell's milliseconds are this much longer than the board's */
+	float hz;		/* the cell's frequency less what the radio was asked for */
+};
+const struct nr_found *nr_scan_found(int *n);
 /* The band of a downlink frequency (the common one when bands overlap), 0 if none. */
 int scan_band(int32_t khz);
 

@@ -207,3 +207,99 @@ void esp_sdr_rx_span_copy(const struct esp_sdr_rx_span *span, size_t from, size_
 		from = 0;
 	}
 }
+
+IRAM_ATTR __attribute__((noinline)) static int ring_locked(const uint32_t ctrl[2], const uint32_t per[2], const uint32_t *at, unsigned int changes,
+							   uint32_t slack, uint64_t at_cycle, esp_sdr_rx_ring_fn_t fn, void *user,
+							   struct esp_sdr_rx_ring *ring)
+{
+	uint32_t saved, w0, start, back = 0, seen, n = 0;
+
+	(void)esp_sdr_rx_gain_refresh();
+	/* The engine starts at word 0; were it elsewhere, the search for the first word below would run into old ones: -EIO. */
+	mark(span_bank[0], RING_WORDS - 256U, 320);
+	while (sdr_cycles64() < at_cycle) {
+	}
+	saved = DUMP_USAGE_READ();
+	REG_WRITE(DUMP_CTRL_REG, 0);
+	REG_WRITE(DUMP_CONFIG_REG, DUMP_CONFIG_IQ);
+	REG_WRITE(DUMP_CTRL_REG, ctrl[0]);
+	select_bank(saved, 0);
+	ring->t0 = sdr_cycles64();
+	REG_WRITE(DUMP_CTRL_REG, ctrl[0] | DUMP_CTRL_RUN);
+	start = sdr_cycles32();
+	w0 = seen = write_index();
+	ring->late = 0;
+	for (unsigned int k = 0; k < changes; k++) {
+		do {
+			const uint32_t w = write_index();
+
+			n += (w - seen) & RING_MASK;
+			seen = w;
+			if (sdr_cycles32() - start > (at[k] + 16U * RING_WORDS) * per[1]) break;
+		} while (n < at[k]);
+		if (k + 1U < changes) {
+			select_bank(saved, (k + 1U) % 2U);
+			if (k == 0U && ctrl[1] != ctrl[0]) {
+				REG_WRITE(DUMP_CTRL_REG, ctrl[1] | DUMP_CTRL_RUN);
+				ring->turn = n + ((write_index() - seen) & RING_MASK);
+			}
+		} else {
+			REG_WRITE(DUMP_CTRL_REG, 0);
+			esp_sdr_dump_disarm(saved);
+		}
+		ring->late = MAX(ring->late, n - at[k]);
+		if (n < at[k] || (k + 1U < changes && n - at[k] > slack)) {
+			REG_WRITE(DUMP_CTRL_REG, 0);
+			esp_sdr_dump_disarm(saved);
+			return n < at[k] ? -ETIMEDOUT : -EIO;
+		}
+		if (k == 0U) {	/* the first written word: at or before w0 */
+			while (back < 256U && span_bank[0][(w0 - back - 1U) & RING_MASK] != SENTINEL) back++;
+			ring->first = (w0 - back) & RING_MASK;
+			ring->bank[0] = span_bank[0];
+			ring->bank[1] = span_bank[1];
+		}
+		if (fn(user, k, k + 1U < changes ? start + at[0] * per[0] + (at[k + 1U] - at[0] - 32U) * per[1] : 0U) && k + 1U < changes) {
+			REG_WRITE(DUMP_CTRL_REG, 0);
+			esp_sdr_dump_disarm(saved);
+			break;
+		}
+	}
+	return back < 256U ? 0 : -EIO;
+}
+
+static uint32_t ring_bits(enum esp_sdr_rate rate)
+{
+	return DUMP_CTRL_CIRCULAR | (rate == ESP_SDR_RATE_40MSPS ? DUMP_CTRL_40MSPS : rate == ESP_SDR_RATE_16MSPS ? DUMP_CTRL_16MSPS : 0U);
+}
+
+int esp_sdr_rx_capture_ring_at(enum esp_sdr_rate rate, enum esp_sdr_rate then, const uint32_t *at, unsigned int changes, uint32_t slack,
+			       uint64_t at_cycle, uint32_t max_wait_us, esp_sdr_rx_ring_fn_t fn, void *user,
+			       struct esp_sdr_rx_ring *ring)
+{
+	const uint64_t now = sdr_cycles64();
+	const uint32_t hz = esp_sdr_rx_rate_hz(rate), hz2 = esp_sdr_rx_rate_hz(then);
+	unsigned int key;
+	int ret;
+
+	if (hz == 0U || hz2 == 0U || changes == 0U || at[changes - 1U] > RING_WORDS - 16U + (rate == then ? 0U : at[0]) ||
+	    (at_cycle > now && at_cycle - now > (uint64_t)max_wait_us * (sdr_cycles_per_sec() / 1000000U))) {
+		return -EINVAL;
+	}
+	sdr_mutex_lock(&esp_sdr_lock);
+	if (!esp_sdr_ready) {
+		sdr_mutex_unlock(&esp_sdr_lock);
+		return -EAGAIN;
+	}
+	key = sdr_irq_mask();
+	ret = ring_locked((const uint32_t[]){ring_bits(rate), ring_bits(then)}, (const uint32_t[]){sdr_cycles_per_sec() / hz, sdr_cycles_per_sec() / hz2}, at,
+			  changes, slack, at_cycle, fn, user, ring);
+	sdr_irq_restore(key);
+	sdr_mutex_unlock(&esp_sdr_lock);
+	return ret;
+}
+
+uint32_t *esp_sdr_rx_ring_bank(unsigned int k)
+{
+	return span_bank[k];
+}

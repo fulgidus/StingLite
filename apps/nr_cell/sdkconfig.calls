@@ -1,0 +1,4 @@
+# Used when NR_CELL_CALLS=1 is in the environment at configure time, together with NR_CELL_LAB=1 (CMakeLists.txt).
+CONFIG_NR_CELL_CALLS=y
+# room for a second data bearer
+CONFIG_NR_RX_BYTES=2400

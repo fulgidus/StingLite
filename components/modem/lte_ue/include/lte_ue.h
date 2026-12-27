@@ -26,7 +26,7 @@ typedef enum {
 	LTE_UE_ERR_RADIO_FAILED,	/* radio or internal fault: try again; if it repeats, restart the board */
 	LTE_UE_ERR_NO_SIM,		/* no SIM loaded: call lte_ue_load_sim */
 	LTE_UE_ERR_NO_TOWER,		/* no tower found on this frequency: check the frequency and the antenna */
-	LTE_UE_ERR_TOWER_NOT_SUPPORTED,	/* this tower type is not supported: use the lab tower */
+	LTE_UE_ERR_TOWER_NOT_SUPPORTED,	/* this tower type is not supported (the log names a wrong cell width) */
 	LTE_UE_ERR_NO_SYSTEM_INFO,	/* tower found, but its settings could not be read: try again */
 	LTE_UE_ERR_NO_ACCESS_RESPONSE,	/* the tower did not answer the access request: try again */
 	LTE_UE_ERR_ACCESS_LOST,		/* access not confirmed by the tower: try again */
@@ -72,17 +72,14 @@ struct lte_ue_config {
 	int32_t xtal_ppb;			/* crystal correction in parts per billion */
 	int8_t tx_gain;				/* transmit gain step 0..17 (17 = the S3 maximum) while signed in, default 17 */
 	bool allow_tx;				/* default false: the sign-in refuses to transmit until you set it */
-	lte_ue_trace_fn trace;			/* optional, NULL for none (nothing is written) */
+	lte_ue_trace_fn trace;			/* optional, NULL: to the console */
 	void *trace_arg;			/* given back to trace */
 };
 
 /* A crystal setting of 0 is auto: the value apps/cell_scan measured and stored on the board (components/common/board_xtal);
  * lte_ue_board_xtal_ppb() gives it, or fallback when none is stored. */
-#if CONFIG_LTE_BOARD_XTAL_PPB == 0 || (defined(CONFIG_MHZ20_XTAL_PPB) && CONFIG_MHZ20_XTAL_PPB == 0)
-#define LTE_UE_XTAL_AUTO 1
-int32_t lte_ue_board_xtal_ppb(int32_t fallback);
-#endif
 #if CONFIG_LTE_BOARD_XTAL_PPB == 0
+int32_t lte_ue_board_xtal_ppb(int32_t fallback);
 #define LTE_UE_XTAL_PPB lte_ue_board_xtal_ppb(0)
 #else
 #define LTE_UE_XTAL_PPB CONFIG_LTE_BOARD_XTAL_PPB
@@ -95,11 +92,18 @@ struct lte_ue_sim {
 	uint8_t opc[16];	/* operator key OPc */
 };
 
-/* A tower. Uplink frequency from the band (band 1: downlink - 190 MHz). */
+/* The cell width this build is for (menuconfig LTE_CELL_20MHZ): the only bandwidth_mhz it signs in to. */
+#if CONFIG_LTE_CELL_20MHZ
+#define LTE_UE_CELL_MHZ 20
+#else
+#define LTE_UE_CELL_MHZ 10
+#endif
+
+/* A tower. 10 MHz: the one of menuconfig. 20 MHz: any one named; its uplink from the band in SIB1. */
 struct lte_ue_tower {
-	uint32_t dl_khz;	/* downlink frequency in kHz, e.g. 2140000 */
+	uint32_t dl_khz;	/* downlink frequency in kHz, e.g. 2140000; 20 MHz build: 0 finds one of LTE_CELL_JOIN_KHZ */
 	uint16_t pci;		/* cell number (physical cell id) 0..503: only that cell; above: found on the chip */
-	uint8_t bandwidth_mhz;	/* channel width in MHz, e.g. 10 */
+	uint8_t bandwidth_mhz;	/* channel width in MHz: LTE_UE_CELL_MHZ */
 };
 
 /* What the library is doing and how the last attempt ended. */
@@ -107,13 +111,11 @@ struct lte_ue_status {
 	uint8_t state;			/* enum lte_ue_state */
 	lte_ue_err_t last_error;	/* the last sign-in's result, LTE_UE_OK if none yet */
 	lte_ue_stage_t stage;		/* how far the last sign-in got */
-	int16_t sub_code;		/* detail number for developers: an errno, a network cause or a message kind */
-	uint16_t attempt;		/* number of the last attempt since boot */
 };
 
-/* Start the library (the radio must already be up); the handle goes to *ue, radio at rest (TX gain 0).
- * The first call reserves PHY memory and fills tables; later calls replace the settings.
- * Errors: INVALID_ARGUMENT, RADIO_BUSY, RADIO_FAILED (no memory). */
+/* Start the library on its task's core (1); the handle goes to *ue, radio at rest (TX gain 0). The first call brings
+ * the radio up, reserves PHY memory and starts the PHY worker on core 0; later calls replace the settings.
+ * Errors: INVALID_ARGUMENT, RADIO_BUSY, RADIO_FAILED. */
 lte_ue_err_t lte_ue_start(const struct lte_ue_config *config, lte_ue_t **ue);
 
 /* Load (copy) the SIM; NULL clears it. Errors: INVALID_ARGUMENT (IMSI not 6 to 15 digits), RADIO_BUSY. */

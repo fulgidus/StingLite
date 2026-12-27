@@ -1,13 +1,10 @@
 // SPDX-FileCopyrightText: Copyright (C) 2013-2026 Software Radio Systems Limited
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-#include "srsran/phy/common/zc_sequence.h"
-#include "srsran/phy/common/phy_common.h"
-#include "srsran/phy/utils/debug.h"
-#include "srsran/phy/utils/primes.h"
-#include "srsran/phy/utils/vector.h"
 #include <assert.h>
 #include <complex.h>
+#include <math.h>
+#include "srsran.h"
 
 #define NOF_ZC_SEQ 30
 

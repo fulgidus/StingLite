@@ -37,6 +37,8 @@ int build_sf(int sf, int si, int q4, const struct enb_dl1a *dl);
 void store(int sf, enb_grid_fn fn, void *ctx, float mult, uint8_t nib[ENB_SF_OUT]);
 void store_lut(float peak, int16_t lut[16]);
 void unstore(const uint8_t nib[ENB_SF_OUT], float peak);
+/* The first len samples of that subframe with the overlay, as they go to the DAC, into iq[]. */
+void overlay(const struct enb_pbch_live *lv, const uint8_t *nib, const int16_t lut[16], int len);
 
 /* ---- the air and the phone's capture: 16 MS/s, 10-bit ADC (peak 400), noise, carrier offset ---- */
 extern double snr_db, cfo_hz, cfo_err_hz;	/* cfo_hz: applied and told to the decoder, cfo_err_hz: not told */
@@ -47,6 +49,8 @@ extern double rx_w0;				/* The subframe's first sample, in capture words */
 extern uint32_t *words;				/* RX_WORDS, rx_init()'s */
 int rx_init(void);				/* The decoder for ENB_PCI. 0 or -1 */
 void capture(int count);			/* iq -> words */
+double rs_kernel(double u);			/* Low pass at 40 MS/s: cutoff 6 MHz, Kaiser 8, +-48 inputs */
+double gauss(unsigned *state);			/* Standard deviation 1; the state any number but 0 */
 
 /* ---- the phone's Msg4 (rach_handle_msg4) ---- */
 extern uint8_t ccch[ESP_SDR_MSG3_CCCH_BYTES];	/* Its Msg3's CCCH SDU (RRCConnectionRequest) */

@@ -13,7 +13,7 @@ antenna and a PC are enough.
 | Weak cells: MIB over several frames | One frame today: cells below about -4 dB SNR show `no MIB (weak?)` | |
 | TDD cells | Found and named today (`TDD: not supported`); MIB/SIB1 need the TDD subframe layout | |
 | Extended cyclic prefix | Rare; detection is weak today and there are no details | |
-| 5G NR: SIB1 and the operator name | `nr` finds 5G cells and reads the MIB today (new, little tested). SIB1 needs decoders that are not written (PDCCH, LDPC). Only the scanner knows 5G: there is no 5G phone and no 5G test cell | |
+| 5G NR: SIB1 and the operator name | `nr` finds 5G cells and reads the MIB today (new, little tested). The 5G phone (`apps/nr_phone`) reads SIB1 already; the scanner does not use that code yet | |
 | More bands | Only what the S3 radio tunes to (1840-2690 MHz in parts); a board that reaches more, or a report of what yours reaches | good first issue (board report) |
 | Faster full scan | About 3000 points; the search per point could skip quiet points earlier | |
 | Re-measure the crystal while signed in | The connecting firmwares start from the stored value but do not store what they learn | |
@@ -22,8 +22,9 @@ antenna and a PC are enough.
 
 | Item | Status |
 |---|---|
-| 20 MHz: DNS answered every time | in progress; the phone always reports a data block as received (fixed HARQ-ACK), so the cell does not repeat a missed one |
-| 20 MHz: sockets (needs a smaller memory footprint first) | |
+| 20 MHz: sockets, with the same API | work: 10 of 10 runs of the example on a lab's cell |
+| 20 MHz: links that last | links still end now and then, then the phone signs in again; 90 % of name lookups answered over 10-minute runs |
+| 20 MHz: faster downloads | open; the phone cannot answer a data block in time, so what it misses comes again only later |
 | Longer links (no reconnect every minute) | built, being tested |
 | Faster uplink | |
 | 10 MHz: signing in without per-cell tables | built, being tested |
@@ -38,7 +39,24 @@ antenna and a PC are enough.
 | Timing corrections from the cell (the timing advance stays 0; a cabled phone holds 15 minutes without them) | next |
 | Several phones at a time | tried in the lab with two phones; one of them still loses requests, so it is not in this code |
 | Ping and DNS answered over the radio | works with one Android phone |
+| Internet through a PC (`scripts/lab/internet.py`) | works with one Android phone, about 6 kB/s down and 4 kB/s up |
 | Our own S3 phone on our own cell | works over a cable with a special build of the cell (smaller uplink grants, three copies of each block): one link of 12 minutes, 1449 of 1450 requests answered; not in the standard build yet |
+
+## 5G (`apps/nr_cell`, `apps/nr_phone`, lab only)
+
+| Item | Status |
+|---|---|
+| Cell: sign-in, encryption, internet through a PC, text messages, back from idle | done with one commercial 5G modem, over a cable |
+| Cell: really wider than 10 MHz | open; 20 and 30 MHz are only announced |
+| Cell: a call with a commercial phone | open; needs a call server (IMS), which nobody has written here |
+| Phone: sign in to a cell that is not ours | open; so far it signs in to our own cell only |
+| Phone: what other cells ask for (channel reports, second bandwidth part, 30 MHz) | open |
+| Phone: internet and text messages on boards | open; text messages work in the test on the PC |
+| Test call: S3 phone, S3 cell, PC | works over a cable, with a made-up voice ([how to](getting-started.md#the-5g-test-call)) |
+
+## 3G
+
+A cell's signal went out over a cable in a first short test. No phone has seen it. The code is not published yet.
 
 Reports help too: a [scan report](../.github/ISSUE_TEMPLATE/scan-report.yml) or a
 [board report](../.github/ISSUE_TEMPLATE/board-report.yml) tells which boards, antennas and bands work.

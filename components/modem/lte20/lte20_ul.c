@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* The send side of the 20 MHz cell: PUSCH and PUCCH placement on the 100 PRB uplink with the 50 PRB renderer of
- * lte_phy, then the PRACH and the uplink frequency rule. */
+ * lte_phy, then the uplink frequency rule. */
 #include <errno.h>
 
 #include "lte_ue_priv.h"
@@ -70,18 +70,13 @@ int lte20_pucch_stage(uint16_t resource, unsigned subframe, bool ack, float cfo_
 	int ret = esp_sdr_pucch1a_prb(&cell, prb);
 
 	if (ret == 0) ret = esp_sdr_pucch1a_prb(&render, rendered);
-	if (ret == 0) ret = esp_sdr_pucch1a_stage_sum(&render, &resource, 1, ack, cfo_hz, counts);
+	if (ret == 0) ret = esp_sdr_pucch1a_stage(&render, ack, cfo_hz, counts);
 	if (ret == 0) {
 		ret = msg3_real_bank_shift_slots((int)prb[0] - LTE20_RENDER_OFFSET - (int)rendered[0],
 						 (int)prb[1] - LTE20_RENDER_OFFSET - (int)rendered[1]);
 	}
 	return ret;
 }
-
-/* ---- The PRACH of the 20 MHz cell (its root and zone, format 0) and the uplink frequency rule.
- * The preamble is made on the chip like the 10 MHz ones (phy10_prach.c, at RB 7 of 50 PRB) and sent the same
- * way (lte_ue_access.c rach_send_preamble): three DAC banks, 14 samples left out at each seam, the LO near the
- * preamble. */
 
 static int tune(uint32_t mhz, int32_t *rest)
 {
@@ -104,27 +99,4 @@ float lte20_ul_cfo_hz(float dl_cfo_hz, int32_t dl_rest_hz, int32_t tx_rest_hz)
 {
 	/* dl_cfo = -(crystal error at the downlink) - dl_rest; the uplink needs -(crystal error there) - tx_rest. */
 	return (dl_cfo_hz + (float)dl_rest_hz) * ((float)LTE20_UL_MHZ / (float)LTE20_DL_MHZ) - (float)tx_rest_hz;
-}
-
-int lte20_prach_send(const struct lte_prach_fixture *preamble, float cfo_hz, uint32_t target_cycle)
-{
-	/* The hole the driver's seams leave at each bank seam, in samples: left out of the waveform. */
-	static const size_t bank_gap_samples[2] = {14, 14};
-	size_t counts[3];
-
-	float shift_hz = cfo_hz + ((float)LTE20_PRACH_RB - LTE20_PRACH_FIXTURE_RB) * lte_rb_hz +
-			 (LTE20_UL_MHZ - LTE20_PRACH_LO_MHZ) * 1e6f;
-	int ret = esp_sdr_tx_loop_begin_on(ESP_SDR_RATE_40MSPS, LTE20_PRACH_LO_MHZ);
-
-	if (ret != 0) return ret;
-	ret = lte_stage_waveform(preamble->chunks, preamble->lengths, shift_hz, bank_gap_samples, counts);
-	if (ret == 0) ret = esp_sdr_tx_fire_frame(counts, target_cycle);
-	/* Back to the downlink with a short settle: the RAR window opens 3 ms after the preamble. */
-	uint32_t settle = esp_sdr_retune_settle_us();
-
-	esp_sdr_fastlock_set_settle(MIN(settle, 125U));
-	int switched = esp_sdr_tx_loop_end_on(LTE20_DL_MHZ);
-
-	esp_sdr_fastlock_set_settle(settle);
-	return ret != 0 ? ret : switched;
 }

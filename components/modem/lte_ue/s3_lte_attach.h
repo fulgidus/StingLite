@@ -17,20 +17,9 @@ struct s3_lte_attach_request {
 	bool pdn_pco;
 };
 
-/* Initial EPS attach and IPv4 PDN request in RRCConnectionSetupComplete-r8. Returns the UL-DCCH PDU length or a
+/* The initial SRB1 PDU: EPS attach and IPv4 PDN request in RRCConnectionSetupComplete-r8. Returns its length or a
  * negative errno. */
-int s3_lte_attach_setup_complete(const struct s3_lte_attach_request *request,
-				uint8_t *out, size_t capacity);
-
-int s3_lte_attach_srb1(const struct s3_lte_attach_request *request,
-		      uint8_t *out, size_t capacity);
-
-struct s3_lte_srb1_segment {
-	const uint8_t *pdcp_pdu;
-	size_t pdcp_size;
-	size_t offset;
-	uint16_t sequence_number;
-};
+int s3_lte_attach_srb1(const struct s3_lte_attach_request *request, uint8_t *out, size_t capacity);
 
 enum { S3_LTE_FDD_UL_HARQ_PROCESSES = 8 };
 
@@ -44,7 +33,7 @@ struct s3_lte_srb1_tb {
 	/* A guessed copy with no credit: re-offered by a new block like a flushed one. */
 	uint8_t owed : 1;
 	uint8_t stale : 1;	/* s3_lte_srb1_drop_padding: a dropped padding block's NDI, nothing stored */
-	uint8_t phr : 7;	/* a control block carrying tx->phr (PH index + 1), 0 none */
+	uint8_t bsr_only : 1;	/* a control block with the short BSR alone (tx->bsr_only) */
 };
 
 enum { S3_LTE_SRB1_CONTROL_BYTES = 8 };
@@ -102,8 +91,9 @@ struct s3_lte_srb1_tx {
 	uint8_t control[S3_LTE_SRB1_CONTROL_BYTES];
 	/* Nothing to send: a padding-only block (no BSR: 0 could stop grants, more would fake data). */
 	bool pad;
-	/* PH index + 1 of one PHR (36.321 6.1.3.6) to send, 0 none: the next new block is PHR + short BSR + padding. */
-	uint8_t phr;
+	/* The next new block is the short BSR alone: srsENB adds 256 bytes per DRB block without a BSR, so its grants never
+	 * stop by themselves. */
+	bool bsr_only;
 	struct s3_lte_srb1_tb harq[S3_LTE_FDD_UL_HARQ_PROCESSES];
 	/* DRB session only. control_last: the control PDU goes after the last data block (the tail STATUS);
 	 * tail_again: it goes first and is owed again as the tail once ACKed. */
@@ -140,45 +130,29 @@ uint16_t s3_lte_srb1_pending(const struct s3_lte_srb1_tx *tx, uint8_t *bsr);
  * It first listens for a grant (eNodeB alive), else tries up to knock PRACH + Msg3 (C-RNTI CE, short BSR,
  * marker ccch[0] = S3_LTE_KNOCK_MARKER). Limits in s3_lte_knock_left. */
 enum {
-	S3_LTE_KNOCK_STOPS = 3, S3_LTE_KNOCK_LATEST_MS = 7500,
 	S3_LTE_KNOCK_SESSION_STOPS = 8, S3_LTE_KNOCK_END_MS = 600,
 	S3_LTE_KNOCK_MARKER = 0x3B,
 };
 bool s3_lte_knock_left(unsigned stops, unsigned after_msg4, unsigned window);
 bool s3_lte_knock_due(unsigned stops, bool bearer, unsigned noseed_run, unsigned after_msg4, unsigned window);
 
-/* The radio bearer whose transmitter the next uplink grant serves. Pure: no radio, no log. SRB2 when it has data,
- * then SRB1 when it owes anything (data, STATUS, resends, a block asked again), else the bearer once it is up.
- * status_first: the bearer's STATUS (due or queued) before both: the eNodeB stops polling for it after 0.3-2 s and
- * the bearer's downlink is dead from then on. */
-enum s3_lte_ul_rb { S3_LTE_UL_SRB1, S3_LTE_UL_SRB2, S3_LTE_UL_DRB };
-enum s3_lte_ul_rb s3_lte_ul_pick(bool srb2, bool srb1, bool drb_up, bool drb_status, bool status_first);
-
-/* A session of up to S3_LTE_SESSION_MAX DNS queries on one bearer: query j is due at t0 + TICK * j and starts
- * once the previous one is sent and answered, or REPLY_MS after it was sent. Ends at s3_lte_session_end.
- * Pure: no radio, no log. */
+/* The packets of a held link: packet j is due at t0 + TICK * j and starts once the previous one is sent and answered,
+ * or REPLY_MS after it was sent. Pure: no radio, no log. */
 enum {
 	S3_LTE_SESSION_MAX = 20, S3_LTE_SESSION_TICK_MS = 500, S3_LTE_SESSION_REPLY_MS = 160,
-	S3_LTE_SESSION_MS = 10000, S3_LTE_SESSION_END_MAX = 15500,
-	/* Hold mode: the link's end, ms after Msg4 (uint16 ms). */
-	S3_LTE_HOLD_END_MS = 60000,
+	S3_LTE_HOLD_END_MS = 60000,	/* later than any time after Msg4 (rach_time_back) */
 };
 enum s3_lte_session_do { S3_LTE_SESSION_WAIT, S3_LTE_SESSION_FINISH, S3_LTE_SESSION_QUERY };
-enum s3_lte_session_prev { S3_LTE_PREV_SENT, S3_LTE_PREV_PART, S3_LTE_PREV_NONE };
 struct s3_lte_session {
-	uint8_t queries, started;
-	/* query 0's start; the next tick, 0 none; the current query's listen end, 0 not fully sent */
+	uint8_t started;
+	/* packet 0's start; the next tick, 0 none; the current packet's listen end, 0 not fully sent */
 	uint16_t t0, due, reply_to;
-	uint16_t end;	/* 0: t0 + S3_LTE_SESSION_MS (at most S3_LTE_SESSION_END_MAX); else this end (hold mode) */
-	uint32_t sent;	/* bit k: query k fully sent */
+	uint32_t sent;	/* bit k: packet k fully sent */
 };
-void s3_lte_session_start(struct s3_lte_session *s, unsigned queries, unsigned now);
-/* The session's end, ms after Msg4: MIN(t0 + S3_LTE_SESSION_MS, S3_LTE_SESSION_END_MAX), or s->end when set. */
-unsigned s3_lte_session_end(const struct s3_lte_session *s);
-/* What the listen loop does at now; QUERY opens query started - 1. */
-enum s3_lte_session_do s3_lte_session_next(struct s3_lte_session *s, unsigned now,
-					   enum s3_lte_session_prev prev, bool answered);
-/* Query k fully sent at now (the first time counts): the last query's listen starts. */
+void s3_lte_session_start(struct s3_lte_session *s, unsigned now);
+/* What the listen loop does at now (sent, answered: the previous packet); QUERY opens packet started - 1. */
+enum s3_lte_session_do s3_lte_session_next(struct s3_lte_session *s, unsigned now, bool sent, bool answered);
+/* Packet k fully sent at now (the first time counts): the last packet's listen starts. */
 void s3_lte_session_sent(struct s3_lte_session *s, unsigned k, unsigned now);
 /* Resume after a knock (the eNodeB flushed HARQ): every un-ACKed RLC data block is re-offered as a new TB under
  * its original SN (RLC deduplicates), before new data; RLC SNs and PDCP untouched, the BSR counts them. */
@@ -191,10 +165,6 @@ int s3_lte_knock_anchor(uint64_t *msg4_cycle, unsigned msg4_subframe, uint64_t r
 /* SR occasion: add period cycles to *target until it leads now by lead. Returns the periods added. */
 unsigned s3_lte_sr_skip(uint64_t *target, uint64_t now, uint32_t lead, uint32_t period);
 enum { S3_LTE_WINDOW_MAX = 13000 };
-/* Control-only block with the short BSR alone: srsENB adds 256 bytes per DRB block without a BSR, so its
- * grants never stop by themselves. */
-enum { S3_LTE_BSR_ONLY = 127 };
-
 /* End of a send loop: padding blocks keep only their NDI; a later grant with that NDI returns -ENODATA. */
 void s3_lte_srb1_drop_padding(struct s3_lte_srb1_tx *tx);
 void s3_lte_srb1_transmitted(struct s3_lte_srb1_tx *tx, unsigned process,
@@ -207,9 +177,8 @@ int s3_lte_srb1_grant(struct s3_lte_srb1_tx *tx, unsigned process, unsigned ndi)
 
 /* Queue the next SRB1 PDCP PDU once the previous one is delivered (-EBUSY otherwise); RLC SNs continue. */
 int s3_lte_srb1_queue(struct s3_lte_srb1_tx *tx, const uint8_t *pdcp, size_t length);
-/* s3_lte_srb1_queue() on a copy in store (lives as long as the SDU). -ENOSPC: too big. */
-int s3_lte_srb1_queue_copy(struct s3_lte_srb1_tx *tx, uint8_t *store, size_t capacity,
-			   const uint8_t *pdcp, size_t length);
+/* A new SDU on the same RLC entity: stale padding entries keep their NDI, the others are cleared. */
+void s3_lte_srb1_load(struct s3_lte_srb1_tx *tx, const uint8_t *pdcp, size_t length);
 /* SRB1: the eNB's STATUS. All sent ACKed: delivered, resends and polls end; else its NACKed PDUs go on tx->retx
  * and the ACKed blocks are dropped. Returns the PDUs waiting. */
 unsigned s3_lte_srb1_acked(struct s3_lte_srb1_tx *tx, const struct s3_lte_rlc_status *status, unsigned delta);

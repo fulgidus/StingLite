@@ -3,9 +3,7 @@
 #ifndef LTE_UE_PRIV_H
 #define LTE_UE_PRIV_H
 
-#include <stdbool.h>
-#include <stddef.h>
-#include <stdint.h>
+#include <errno.h>
 
 #include <esp_sdr/dl_decode.h>
 #include <esp_sdr/esp_sdr.h>
@@ -14,27 +12,20 @@
 #include <esp_sdr/msg3_real.h>
 
 #include "lte_ue.h"
-#include "lte_ue_outcome.h"
-#include "s3_lte_attach.h"
-#include "s3_lte_dl.h"
 #include "s3_lte_up.h"
 #include "sdr_os.h"
 
 struct rach_options;
 struct rach_dl_state;
 
-/* Types of the context's state */
-
 struct dl_tx_event {
 	int16_t queued, seed;
 	uint16_t sent, acked, total;
-	uint8_t auth, status;
+	uint8_t auth, status;	/* enum s3_lte_srb_reply; the bytes of our RLC STATUS with it */
 	uint8_t sends;		/* rach_dl_send calls for this reply (saturates at 127) */
 };
 
 enum { msg4_aim_pairs = 4 };
-
-/* The output hook */
 
 enum { LTE_OUT_NORMAL, LTE_OUT_ERROR };
 
@@ -44,6 +35,43 @@ typedef void (*lte_out_fn)(void *arg, int level, const char *fmt, ...)
 
 /* Send-loop settings: shift and DMRS leads (us), reply budget (subframes), own STATUS gap (ms), misses to stay. */
 enum { setup_shift_lead_us = 800, setup_dmrs_us = 450, setup_reply_grants = 600, setup_status_ms = 50, setup_stay = 3 };
+
+/* Note bits (lte_facts.notes), cleared before rach_run; never written by a knock's nested rach_run. */
+enum lte_note {
+	LTE_NOTE_RADIO = 1U << 0,
+	LTE_NOTE_SYNC = 1U << 1,
+	LTE_NOTE_SI_MIB = 1U << 2,	/* system information failed at the MIB, SIB1 or SIB2 */
+	LTE_NOTE_SI_SIB1 = 2U << 2,
+	LTE_NOTE_SI_SIB2 = 3U << 2,
+	LTE_NOTE_SI_MASK = 3U << 2,
+	LTE_NOTE_PRACH = 1U << 4,
+	LTE_NOTE_RAR = 1U << 5,
+	LTE_NOTE_MSG3 = 1U << 6,
+	LTE_NOTE_MSG4 = 1U << 7,
+	/* Setup refusals; they count only when no session ran. */
+	LTE_NOTE_SETUP_UNSUPPORTED = 1U << 9,
+	LTE_NOTE_NO_PAYLOAD = 1U << 10,		/* no Attach Request (no SIM) */
+	LTE_NOTE_PREAMBLE = 1U << 12,		/* phy10_prach_prepare: "rach: preamble stored" (the try ends) */
+};
+
+/* One attempt's facts. The session part is used only with LTE_NOTE_MSG4. */
+struct lte_facts {
+	int16_t access_ret;	/* the return of rach_run: 0 = Msg3 fired */
+	uint16_t notes;		/* enum lte_note bits */
+	/* The SetupComplete's send loop. */
+	uint16_t setup_submitted, setup_acked, setup_total;
+	bool session;		/* the listen after it ran */
+	bool auth, auth_failed;	/* Authentication Requests; the last one failed */
+	bool smc, smc_failed;	/* NAS Security Mode Commands; the last one failed */
+	bool rejected;		/* Attach, Authentication or PDN Connectivity Reject, Detach or Identity Request */
+	bool rrc_release;
+	bool attach_accepted;
+	bool unacked;		/* the last reply has bytes without a PHICH ACK */
+	bool bearer_ip;		/* a bearer with an address */
+	bool query_sent, answered;	/* the first packet went out whole; something came back */
+	bool knock_failed;	/* the last knock stop neither live nor resumed */
+	bool noseed2;		/* two SRs in a row without a grant */
+};
 
 struct lte_ue {
 	lte_out_fn out;
@@ -107,9 +135,8 @@ struct lte_ue {
 	struct lte_ue_config config;
 	uint8_t state;		/* enum lte_ue_state */
 	bool busy;		/* a connect runs */
-	struct lte_facts facts;	/* the running attempt's facts (lte_note, lte_facts_session) */
+	struct lte_facts facts;	/* the running attempt's */
 	struct lte_ue_status status;	/* how the last attempt ended */
-	uint16_t attempts;	/* judged attempts since boot (status.attempt) */
 	/* Attach Complete gate, per attempt. state: enum ac_gate; end: SRB1's next SN after it; until: listen end;
 	 * sends, polls, heard (eNodeB SRB1 STATUS PDUs), aim: the counts so far. */
 	struct {
@@ -119,15 +146,13 @@ struct lte_ue {
 };
 
 struct lte_ue *lte_ue_get(void);
+/* A cell of nprb blocks, not this build's width: a line that says which build it needs. Returns -ENOTSUP. */
+int lte_wrong_width(int nprb);
 /* One sign-in: runs the access chain (new RACH tries after a dead one), judges the facts into ue->status. */
 lte_ue_err_t lte_ue_connect(lte_ue_t *ue, const struct lte_ue_tower *tower);
 
-/* A note of the running attempt (lte_ue_outcome.h); a knock try writes none. */
+/* A note of the running attempt (enum lte_note); a knock try writes none. */
 #define lte_note(ue, bit) do { if (!(ue)->knock.trying) (ue)->facts.notes |= (bit); } while (0)
-#define lte_note_sub(ue, bit, code) do { if (!(ue)->knock.trying) { \
-		(ue)->facts.notes |= (bit); (ue)->facts.sub = (int16_t)(code); } } while (0)
-/* The session's facts, once in rach_probe_staged_setup before dl_state is wiped. */
-void lte_facts_session(struct lte_ue *ue);
 
 #define lte_print(ue, fmt, ...)   (ue)->out((ue)->out_arg, LTE_OUT_NORMAL, fmt "\n", ##__VA_ARGS__)
 #define lte_error(ue, fmt, ...)   (ue)->out((ue)->out_arg, LTE_OUT_ERROR, fmt "\n", ##__VA_ARGS__)
@@ -136,7 +161,7 @@ void lte_facts_session(struct lte_ue *ue);
 
 enum {
 	/* The cell (menuconfig "LTE cell and board"); the PRACH LO 3 MHz under the uplink carrier. */
-	cell_dl_mhz = CONFIG_LTE_CELL_DL_MHZ,
+	cell_dl_mhz = CONFIG_LTE_CELL_DL_MHZ ? CONFIG_LTE_CELL_DL_MHZ : 1,	/* 0: a 20 MHz build, which uses none of these */
 	cell_ul_mhz = CONFIG_LTE_CELL_UL_MHZ,
 	cell_prach_lo_mhz = cell_ul_mhz - 3,
 	cell_prach_fixture_rb = 7,
@@ -172,14 +197,9 @@ struct rach_setup_uplink {
 	struct esp_sdr_ul_grant grants[S3_LTE_FDD_UL_HARQ_PROCESSES];
 	unsigned known_grants;
 	uint32_t prepare_us;
-	/* Periodic CSI from RRCConnectionSetup, for PUSCH collisions (36.213 7.2.2). */
-	bool cqi_present, ri_present;
-	uint16_t cqi_pmi_index, ri_index;
-	int msg4_sfn;	/* SFN of the Msg4 subframe, -1 if the frame timing is unknown */
-	uint8_t seed_scans;	/* captures decoded by the last rach_find_setup_seed() */
+	unsigned msg4_sfn;
+	struct esp_sdr_rrc_setup_sr sr;	/* the RRCConnectionSetup's; its CSI follows the Reconfiguration (rach_sr) */
 	bool feedback_dci;
-	/* The eNodeB's last DTX answer was ACK with an adaptive DCI: its retransmissions come with a DCI at RV 0. */
-	bool nar_adaptive;
 	/* Only tx.control (our RLC STATUS); ends once that block is ACKed or out of transmissions. */
 	bool status_only;
 	bool catch_cut;		/* The loop ends after its seed row (rach_setup_budget) */
@@ -232,11 +252,9 @@ struct setup_rb_votes {
  * listen pass captures one subframe (16380 words, overwriting DAC bank 0) and decodes it with
  * esp_sdr_dl_crnti_from_capture (borrows banks 2+1 and the CPU1 worker). */
 enum {
-	dl_nas_events = 8,
 	/* Auth Response, NAS SMC Complete, ESM Information Response, UECapabilityInformation, RRC SMC Complete,
 	 * ReconfigurationComplete, Attach Complete, one repeat, the DNS query, two later ReconfigurationCompletes. */
 	dl_replies = 11,
-	dl_rrc_events = 10,		/* SRB1 PDUs answered through s3_softsim_answer_srb1() */
 	dl_capture_lead_us = 12,	/* ~12 us of slack on both sides of the subframe */
 	dl_capture_ahead_us = 60,
 	dl_reply_listen = 300,		/* listening after a reply, for what follows */
@@ -249,33 +267,20 @@ enum {
 	dl_aim_query = 4, dl_aim_status = 6,	/* reply_watch aimed captures after a DRB loop */
 	/* t-Reordering of the SRB1 default config (36.331 9.2.1.1: ms35); 36.322 5.2.3, 5.1.3.2.4. */
 	dl_t_reordering_ms = 35,
-	dl_drb_status_bytes = 6,	/* DRB STATUS PDU capacity (s3_lte_up_status, 13.1) */
+	dl_drb_status_bytes = 6,	/* DRB STATUS PDU capacity (s3_lte_up_status) */
 	dl_drb_status_bsr_bytes = 4,	/* The same beside a BSR for query bytes owed: 1 NACK */
 };
 
 enum { knock_tries = 3 };	/* per stop */
 /* 32-bit cycle times after Msg4 hold 17,895 ms: the latest session end plus a last knock stays below. */
-_Static_assert((uint64_t)(S3_LTE_SESSION_END_MAX + 2000) * 1000 * cycles_per_us <= UINT32_MAX &&
-	     S3_LTE_WINDOW_MAX + 4000 <= S3_LTE_SESSION_END_MAX + 2000, "32-bit cycle times wrap");
+_Static_assert((uint64_t)(S3_LTE_WINDOW_MAX + 4500) * 1000 * cycles_per_us <= UINT32_MAX, "32-bit cycle times wrap");
 /* Hold mode runs past the 32-bit cycle wrap: those sites are 64-bit (its ms times: rach_time_back). */
-
-/* No secrets: RAND's first two bytes at most, never RES, keys or message bytes. */
-struct dl_nas_event {
-	int16_t reply;		/* PDCP bytes of our answer, or a negative errno */
-	uint8_t type, auth;
-	uint8_t integrity, cause;	/* NAS MAC check, reject cause */
-};
-
-enum { dl_auth_none = 0xfe };
 
 /* Static (not on this call chain's stack); zeroed per attempt and wiped after printing. */
 struct rach_dl_state {
-	uint8_t nas_count, tx_count;
+	uint8_t tx_count;
 	uint16_t last_delta;
-	struct dl_nas_event nas[dl_nas_events];
 	struct dl_tx_event tx[dl_replies];
-	uint8_t rrc_count;
-	struct s3_lte_srb1_event rrc[dl_rrc_events];
 	struct s3_lte_srb1_rx rx;
 	uint8_t status_count;
 	uint16_t status_at;	/* after_msg4 of the AMD PDU that called for our last STATUS, 0 none */
@@ -284,9 +289,8 @@ struct rach_dl_state {
 	/* The reply watch's aimed listen (s3_lte_up_next_aim); polled: an SRB1 poll seen. */
 	uint16_t aim_base;
 	uint8_t aim_left, aim_round, polled;
-	/* SRs in a row without a seed grant, times it reached 2, and the DNS query fully sent. */
-	uint8_t noseed_run, noseed2;
-	bool query_sent;
+	uint8_t noseed_run;	/* SRs in a row without a seed grant */
+	bool query_sent;	/* the packet fully sent */
 	/* One code block (TBS <= 6120 bits): a reconfiguration may come in one large TB. */
 	uint8_t tb[768];
 	uint8_t reply[40];
@@ -332,7 +336,6 @@ enum { dl_resend_grants = 96 };	/* subframes a resend loop may run after its see
 enum { fast_step_max = 24 };	/* samples at 16 Msps: 1.5 us (the base drifts ~1-3 us between updates) */
 
 struct rach_response {
-	unsigned backoff_ms;
 	uint8_t delay;	/* of the capture, in subframes after the preamble's */
 	bool matched;
 };
@@ -340,13 +343,7 @@ struct rach_response {
 /* Functions called across the files of lte_ue and the console */
 
 /* lte_ue_access.c */
-int rach_request_sr(struct lte_ue *ue, const struct rach_options *options,
-			   const struct esp_sdr_rar *rar, int subframe, uint64_t msg4_cycle,
-			   const uint8_t *msg4, size_t size);
-/* An SR on resource with I_SR index (36.213 table 10.1.5-1) at its first occasion past the render lead.
- * Returns its ms after Msg4 or an error. */
-int rach_request_sr_ded(struct lte_ue *ue, const struct rach_options *options, const struct esp_sdr_rar *rar,
-			unsigned subframe, unsigned tti0, uint64_t msg4_cycle, unsigned resource, unsigned index);
+int rach_request_sr(struct lte_ue *ue, const struct rach_setup_uplink *setup, const struct s3_lte_ded *ded);
 int rach_run(struct lte_ue *ue, struct rach_options *options);
 
 /* lte_ue_setup.c */
@@ -364,12 +361,24 @@ bool rach_retry_due(bool on, unsigned rounds, unsigned idle, size_t acked, size_
 /* A seed grant after the last SR: that SR config stays. */
 void rach_hold_sr_seed(unsigned seed);
 SDR_NOINLINE void rach_probe_staged_setup(struct lte_ue *ue, struct rach_setup_uplink *setup,
-					      const uint8_t *msg4, size_t length, int ack_repeat);
+					      int config, int ack);
 
 /* lte_ue_session.c */
+/* A NAS message for the attempt's result; reply: our answer's bytes or an errno. */
+void rach_nas_facts(struct lte_facts *f, const struct s3_lte_nas_dl *msg, uint8_t auth, int reply);
+/* A long link's 16-bit ms times: past link_ms_max they go back by link_ms_back, whole hyperframes. */
+enum { link_ms_max = 25000, link_ms_back = 10240 };
 bool rach_session_on(struct lte_ue *ue);
-SDR_NOINLINE void rach_dl_session(struct lte_ue *ue, struct rach_setup_uplink *setup,
-				       const uint8_t *msg4, size_t length);
+SDR_NOINLINE void rach_dl_session(struct lte_ue *ue, struct rach_setup_uplink *setup);
+
+/* The 20 MHz phone (lte_ue_20.c, lte_ue_20_find.c; built with LTE_CELL_20MHZ). ue20_sign_in: one sign-in and its link, the
+ * facts for the outcome in ue->facts; khz 0: the cell of ue20_cell(). Returns 0 once the session ran, else -errno. */
+int ue20_sign_in(struct lte_ue *ue, int32_t khz, unsigned pci);
+/* The found cell whose turn it is (kHz), 0: none yet (one look per call). Then how it went: a link, or never one. */
+int32_t ue20_cell(void);
+void ue20_cell_done(bool good, bool never);
+/* Every tune from now on is for the downlink khz. */
+void ue20_carrier(int32_t khz);
 
 /* System information read (phy10_si.c) */
 /* A DL sync's CFO beyond this is a false lock (CP estimate covers +-7.5 kHz; the board drifts to ~+2.5 kHz). */

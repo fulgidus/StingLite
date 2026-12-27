@@ -1,0 +1,3 @@
+# The speech coder for the test call.
+# Used when NR_PHONE_VOICE=1 is in the environment at configure time, together with NR_PHONE_LAB=1 (CMakeLists.txt).
+CONFIG_AMR_NB=y

@@ -53,14 +53,6 @@
 /* Larger maxima on the S3 point at uncalibrated table slots. */
 #define AGC_GAIN_MAX_VALID 82U
 
-#ifndef DUMP_USAGE_ALLOC
-#define DUMP_USAGE_ALLOC 0U
-#endif
-
-#ifndef DUMP_FIRST_WORD
-#define DUMP_FIRST_WORD 0U
-#endif
-
 /* Circular mode: bit 17 with count 16384 (bit 14); the ring stays 16384 words. */
 #define DUMP_CTRL_CIRCULAR (BIT(17) | BIT(14))
 

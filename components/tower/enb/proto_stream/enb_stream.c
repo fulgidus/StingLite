@@ -66,9 +66,10 @@ static struct st_sf st_unknown;                /* a bank whose content nobody kn
 static const struct st_sf *g_sf[10];
 static struct st_sf *g_own[10];
 static sdr_atomic_t g_sf0_more_frame;
-/* The run-time control region (enb_stream_ctrl), one buffer: subframe 5's symbols 0..2 with a block's DCI, in
- * g_sf5_data before subframe 5's own runs (its PDSCH, where the overlay is mixed in); or subframe 2's, g_sf2. */
-static uint8_t *g_ctrl;
+/* The run-time control regions (enb_stream_ctrl): subframe 5's symbols 0..2 with a block's DCI, in g_sf5_data before
+ * subframe 5's own runs (its PDSCH, where the overlay is mixed in), one for each NDI, since a connection's blocks
+ * differ in nothing else and building one takes 4 ms; and subframe 2's, g_sf2. */
+static struct st_ctrl { uint8_t *data; struct enb_dl1a_grant g; } g_ctrl[3];
 static struct st_sf *g_sf5_data, *g_sf2;
 static struct enb_dl1a_grant g_si_grant;   /* SIB1's DCI, in every subframe 5 */
 static float g_mult5;
@@ -94,6 +95,7 @@ static int16_t g_lut16_5[16];
 #else
 #define g_pbch_on 0
 #endif
+static sdr_atomic_t g_sf5_done;          /* the last frame whose subframe 5 the stager finished */
 static int g_live5_l0, g_live5_n;        /* enb_stream_set_sf5_live */
 static unsigned g_live5_mask;
 static sdr_atomic_t g_sf2_frame;         /* the one frame subframe 2 is transmitted in, or -1 */
@@ -223,10 +225,12 @@ void enb_stream_free(void)
 	g_pie_mix5 = NULL;
 	g_pbch_on = 0;
 #endif
-	free(g_ctrl);
+	for (int k = 0; k < 3; k++) {
+		free(g_ctrl[k].data);
+		g_ctrl[k] = (struct st_ctrl){0};
+	}
 	free(g_sf5_data);
 	free(g_sf2);
-	g_ctrl = NULL;
 	g_sf5_data = g_sf2 = NULL;
 	sdr_atomic_set(&g_sf2_frame, -1);
 	sdr_atomic_set(&g_sf0_more_frame, -1);
@@ -259,31 +263,29 @@ void enb_stream_sf2_frame(uint32_t frame) { sdr_atomic_set(&g_sf2_frame, (sdr_at
 int enb_stream_ctrl(int sf, const struct enb_dl1a_grant *g, void *work)
 {
 	const struct enb_dl1a_grant two[2] = {g_si_grant, *g};
-	if (g_ctrl && sf != 5) g_sf2->run[0].count = (uint16_t)ENB_CTRL_LEN(g->cfi);
-	if (g_ctrl && (sf == 5 ? enb_ctrl_build(g_pci, 5, two, 2, g_mult5, g_ctrl, ENB_CTRL_LEN(ENB_SI_CFI), work)
-			       : enb_ctrl_build(g_pci, sf, g, 1, g_mult5, g_ctrl, g_sf2->run[0].count, work)) == 0)
+	struct st_ctrl *c = &g_ctrl[sf == 5 ? g->ndi : 2];
+	if (c->data && !memcmp(&c->g, g, sizeof(*g))) return 0;   /* it is there already */
+	c->g = *g;
+	if (c->data && (sf == 5 ? enb_ctrl_build(g_pci, 5, two, 2, g_mult5, c->data, ENB_CTRL_LEN(ENB_SI_CFI), work)
+				: enb_ctrl_build(g_pci, sf, g, 1, g_mult5, c->data, g_sf2->run[0].count, work)) == 0)
 		return 0;
+	c->g.rnti = 0;
 	sdr_console_printf("enb_stream: no control region for subframe %d\n", sf);
 	return -1;
 }
 
 #ifdef ESP_PLATFORM
-#ifndef ENB_STREAM_LIVE5_NFFT
-#define ENB_STREAM_LIVE5_NFFT 256
-#endif
-/* nfft 256 for the overlay and the PBCH: half the words per symbol (1.2 KB instead of 2.4 KB), mixed by enb_pie.c's
- * nfft-256 path, and the PBCH's four IDFTs per frame at less than half the core time (at nfft 512 its builder took
- * 50 to 60 % of core 0, which left no idle time during a connection: task watchdog after 30 s). */
-static const struct enb_pbch_live_cfg g_live_cfg = {.nfft = ENB_STREAM_LIVE5_NFFT, .taps = 2, .xfade = 1, .equalize = 1,
-						    .fixed = 1};
 struct enb_pbch_live *enb_stream_sf5_live(void)
 {
 	if (g_live5 || !g_live5_n || !g_pbch_on) return g_live5;
 	struct enb_pbch_live *s = malloc(sizeof(*s));
 	g_pie_mix5 = heap_caps_aligned_alloc(16, sizeof(*g_pie_mix5), MALLOC_CAP_INTERNAL);
-	if (s && g_pie_mix5 &&
-	    enb_live_init_cfg(s, &g_live_cfg, g_live5_l0, g_live5_n, g_live5_mask, (uint32_t)g_pbch.pci, g_live5_gain) == 0) {
+	g_ctrl[2].data = malloc((size_t)ENB_CTRL_LEN(2));
+	g_ctrl[1].data = malloc((size_t)ENB_CTRL_LEN(ENB_SI_CFI));
+	if (s && g_pie_mix5 && g_ctrl[1].data && g_ctrl[2].data &&
+	    enb_live_init(s, g_live5_l0, g_live5_n, g_live5_mask, (uint32_t)g_pbch.pci, g_live5_gain) == 0) {
 		enb_pie_mix_init(g_pie_mix5, g_lut16_5);
+		g_sf2->run[0] = (struct st_run){0, (uint16_t)ENB_CTRL_LEN(2), g_ctrl[2].data};
 		return g_live5 = s;
 	}
 	free(s);
@@ -292,7 +294,16 @@ struct enb_pbch_live *enb_stream_sf5_live(void)
 	return NULL;
 }
 
-void enb_stream_sf5_live_until(uint32_t frame) { sdr_atomic_set(&g_live5_until, (sdr_atomic_val_t)frame); }
+void enb_stream_sf5_live_until(uint32_t frame, int ndi)
+{
+	g_sf5_data->run[0].data = g_ctrl[ndi].data;
+	sdr_atomic_set(&g_live5_until, (sdr_atomic_val_t)frame);
+}
+
+bool enb_stream_sf5_free(void)
+{
+	return (int32_t)((uint32_t)sdr_atomic_get(&g_sf5_done) + 1U - (uint32_t)sdr_atomic_get(&g_live5_until)) >= 0;
+}
 #endif
 
 void enb_stream_sf0_more(uint32_t frame) { sdr_atomic_set(&g_sf0_more_frame, (sdr_atomic_val_t)frame); }
@@ -353,16 +364,16 @@ int enb_stream_build(const struct enb_cell *cell, unsigned crs_mask, unsigned he
 		const int len = ENB_CTRL_LEN(ENB_SI_CFI);
 		int k = 0;
 		while (k < g_own[5]->n && g_own[5]->run[k].first + g_own[5]->run[k].count <= len) k++;
-		g_ctrl = (uint8_t *)malloc((size_t)len);
+		g_ctrl[0].data = (uint8_t *)malloc((size_t)len);
 		g_sf5_data = (struct st_sf *)malloc(sizeof(*g_sf5_data) + (size_t)(1 + g_own[5]->n - k) * sizeof(struct st_run));
 		g_sf2 = (struct st_sf *)malloc(sizeof(*g_sf2) + sizeof(struct st_run));
-		if (!g_ctrl || !g_sf5_data || !g_sf2) {
+		if (!g_ctrl[0].data || !g_sf5_data || !g_sf2) {
 			sdr_console_printf("enb_stream: no memory for the control region\n");
 			goto out;
 		}
 		*g_sf5_data = (struct st_sf){g_lut[1], (uint16_t)(1 + g_own[5]->n - k)};
 		*g_sf2 = (struct st_sf){g_lut[1], 1};
-		g_sf5_data->run[0] = g_sf2->run[0] = (struct st_run){0, (uint16_t)len, g_ctrl};
+		g_sf5_data->run[0] = (struct st_run){0, (uint16_t)len, g_ctrl[0].data};
 		for (struct st_run *r = g_sf5_data->run + 1; k < g_own[5]->n; k++, r++) {
 			const int skip = g_own[5]->run[k].first < len ? len - g_own[5]->run[k].first : 0;
 			*r = (struct st_run){(uint16_t)(g_own[5]->run[k].first + skip), (uint16_t)(g_own[5]->run[k].count - skip),
@@ -393,7 +404,7 @@ int enb_stream_build(const struct enb_cell *cell, unsigned crs_mask, unsigned he
 		int16_t lut16[16];
 		for (unsigned v = 0; v < 16; v++)
 			lut16[v] = (int16_t)lroundf((float)nibble(v) * (float)cell->peak * p0 / top / (float)ST_Q_PEAK);
-		if (enb_pbch_live_init(&g_pbch, &g_live_cfg, &c0.mib, (uint32_t)cell->pci, (float)cell->peak / top) != 0 ||
+		if (enb_pbch_live_init(&g_pbch, &c0.mib, (uint32_t)cell->pci, (float)cell->peak / top) != 0 ||
 		    enb_pbch_live_set_sfn(&g_pbch, 0) != 0) {
 			sdr_console_printf("enb_stream: no memory for the live PBCH\n");
 			goto out;
@@ -637,6 +648,8 @@ static bool sf_tx(uint32_t sf)
 	return sf % 10U == 2U && g_sf2 && (uint32_t)sdr_atomic_get(&g_sf2_frame) == sf / 10U;   /* a one-frame grant */
 }
 
+void enb_stream_stop(void) { sdr_atomic_set(&g_stop, 1); }
+
 void enb_stream_gap_release(void)
 {
 	sdr_atomic_set(&g_free, (sdr_atomic_val_t)((uint32_t)sdr_atomic_get(&g_hold) + 3U));
@@ -689,6 +702,9 @@ static void stager(void *arg)
 			sdr_atomic_set(&g_ready[s % 3U], -1);
 			stage_slot(s);
 			sdr_atomic_set(&g_ready[s % 3U], (sdr_atomic_val_t)s);
+			const uint32_t s0 = s / 3U * 3U;
+			if (s0 % 30U == 15U && (uint32_t)sdr_atomic_get(&g_ready[0]) == s0 && (uint32_t)sdr_atomic_get(&g_ready[1]) == s0 + 1U &&
+			    (uint32_t)sdr_atomic_get(&g_ready[2]) == s0 + 2U) sdr_atomic_set(&g_sf5_done, (sdr_atomic_val_t)(s0 / 30U));
 			const uint32_t dt = sdr_cycles32() - t0;
 			g_w.busy += dt;
 			g_w.words += g_zero_words + g_exp_words;
@@ -779,14 +795,15 @@ static void reporter(void *arg)
 	}
 }
 
-static SDR_TASK_STACK_DEFINE(stager_stack, 4096);
-static SDR_TASK_STACK_DEFINE(reporter_stack, 4096);
+/* Used at most, measured: stager 1216 bytes, reporter 1328, PBCH builder 3712. */
+static SDR_TASK_STACK_DEFINE(stager_stack, 2560);
+static SDR_TASK_STACK_DEFINE(reporter_stack, 2560);
 static sdr_task_t stager_task, reporter_task;
 #ifdef ESP_PLATFORM
 /* Builder (core 0): synthesizes the next frame's PBCH so the stager only mixes it, about 3 ms of core 0 per frame.
  * It runs below the detect task (enb_m4.c), whose decodes and control regions take tens of ms per exchange, so a frame
  * can go without its PBCH (stage_slot); after one, it makes the next frame's above the detect task (PBCH_PRIO_UP). */
-static SDR_TASK_STACK_DEFINE(pbch_stack, 6144);
+static SDR_TASK_STACK_DEFINE(pbch_stack, 4608);
 static void pbch_builder(void *arg)
 {
 	(void)arg;

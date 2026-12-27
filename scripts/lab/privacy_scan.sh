@@ -8,7 +8,7 @@ ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd); T=${1:?usage: privacy_
 P=$ROOT/private
 terms=()
 while IFS= read -r t; do [ -n "$t" ] && terms+=("$t"); done < <(grep -v '^#' "$P/privacy_terms.txt" 2>/dev/null)
-while IFS= read -r v; do terms+=("(^|[^0-9])${v#-}([^0-9]|\$)"); done < <(grep -hE '^CONFIG_(LTE_BOARD|MHZ20)_XTAL_PPB=' "$P/lab_cell/sdkconfig.cell" | cut -d= -f2 | grep -v '^0$')
+while IFS= read -r v; do terms+=("(^|[^0-9])${v#-}([^0-9]|\$)"); done < <(grep -hE '^CONFIG_LTE_BOARD_XTAL_PPB=' "$P"/lab_cell/sdkconfig.cell{,20} 2>/dev/null | cut -d= -f2 | grep -v '^0$')
 mac=$(grep -oiE '([0-9a-f]{2}[:-]?){5}[0-9a-f]{2}' "$P/board_mac" 2>/dev/null | head -1 | tr -d ':-')
 [ -n "$mac" ] && terms+=("$(echo "$mac" | sed -E 's/(..)/\1[:-]?/g; s/\[:-\]\?$//')")
 hits=0

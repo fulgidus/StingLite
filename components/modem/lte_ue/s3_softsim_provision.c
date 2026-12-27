@@ -2,7 +2,6 @@
 
 #include "lte_ue_priv.h"
 
-#include <errno.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -65,29 +64,6 @@ static struct s3_lte_up up_state;
 
 static struct s3_lte_up_store up_store;
 
-int s3_softsim_udp_query(const uint8_t **pdu)
-{
-	struct s3_lte_srb1_session *s = session();
-	struct s3_lte_up *up = &up_state;
-	int rc = s3_lte_up_start(up, &s->bearer, &s->as);
-	if (rc == 0) {
-		uint32_t random[2];
-		sdr_random_fill(random, sizeof(random));
-		rc = s3_lte_up_dns_query(up, &s->as, S3_LTE_UP_DNS_NAME, (uint16_t)random[0],
-					 (uint16_t)(49152U + (random[0] >> 16) % 16384U),
-					 (uint16_t)random[1]);
-	}
-	if (rc < 0) {
-		up->state = S3_LTE_UP_IDLE;
-		up->ul_size = 0;
-		up->error = (int8_t)MAX(rc, INT8_MIN);
-	} else if (pdu) {
-		*pdu = up->ul_pdu;
-	}
-	up->tried = 1;
-	return rc;
-}
-
 /* Hold mode (lte_ue_hold in lte_ue.h) */
 
 /* Two packet slots (PDCP header + IP), alternating; started: link up told. */
@@ -103,14 +79,14 @@ void s3_softsim_hold_set(const struct lte_ue_hold *hold)
 bool s3_softsim_hold_keep(void)
 {
 	const struct lte_ue_hold *h = hold_hooks;
-	return !h || !h->keep || h->keep(h->arg);
+	return !h->keep || h->keep(h->arg);
 }
 
 /* The next packet from the hold's source behind the PDCP header: its size, 0 none. */
 static size_t hold_take(uint8_t *slot)
 {
 	const struct lte_ue_hold *h = hold_hooks;
-	return h && h->next_ul ? h->next_ul(h->arg, slot + S3_LTE_PDCP_DRB_HEADER, LTE_UE_HOLD_MTU) : 0U;
+	return h->next_ul(h->arg, slot + S3_LTE_PDCP_DRB_HEADER, LTE_UE_HOLD_MTU);
 }
 
 int s3_softsim_hold_first(const uint8_t **pdu)
@@ -123,22 +99,16 @@ int s3_softsim_hold_first(const uint8_t **pdu)
 		memset(&up_store, 0, sizeof(up_store));
 		up->store = &up_store;
 		up->tried = 1;
-		if (rc < 0) {
-			up->error = (int8_t)MAX(rc, INT8_MIN);
-			return rc;
-		}
+		if (rc < 0) return rc;
 		hold_started = true;
 		up->held = true;	/* hold mode: the DL watch past the first reply, the open-SDU NACK */
-		if (h && h->up) h->up(h->arg, up->ue_ip, up->dns_ip);
+		h->up(h->arg, up->ue_ip, up->dns_ip);
 		return -EAGAIN;
 	}
 	const size_t n = hold_take(hold_slot[0]);
 	if (!n) return -EAGAIN;
-	const int rc = s3_lte_up_ip_first(up, &s->as, hold_slot[0], sizeof(hold_slot[0]),
-					  hold_slot[0] + S3_LTE_PDCP_DRB_HEADER, n);
-	if (rc < 0) up->error = (int8_t)MAX(rc, INT8_MIN);
-	else if (pdu) *pdu = hold_slot[0];
-	return rc;
+	*pdu = hold_slot[0];
+	return s3_lte_up_ip_first(up, &s->as, hold_slot[0], sizeof(hold_slot[0]), hold_slot[0] + S3_LTE_PDCP_DRB_HEADER, n);
 }
 
 int s3_softsim_hold_next(unsigned k)
@@ -152,49 +122,14 @@ int s3_softsim_hold_next(unsigned k)
 				 slot + S3_LTE_PDCP_DRB_HEADER, n, k);
 }
 
-int s3_softsim_udp_next(void)
-{
-	static uint8_t slot[2][S3_LTE_UP_UL_BYTES];
-
-	return s3_lte_up_dns_next(&up_state, &session()->as, slot[up_state.query & 1U]);
-}
-
-void s3_softsim_udp_swap(struct s3_lte_srb1_tx *tx)
-{
-	s3_lte_up_swap_tx(&up_state, tx);
-}
-
 int s3_softsim_udp_rx_mac(const uint8_t *mac, size_t size, unsigned delta)
 {
-	if (up_state.state == S3_LTE_UP_IDLE) return 0;
 	return s3_lte_up_rx_mac(&up_state, &session()->as, mac, size, delta);
-}
-
-bool s3_softsim_udp_status_due(unsigned delta)
-{
-	return up_state.state != S3_LTE_UP_IDLE &&
-	       (up_state.rx.status_needed || s3_lte_up_nack_due(&up_state, delta));
-}
-
-int s3_softsim_udp_status(uint8_t *out, size_t capacity)
-{
-	if (up_state.state == S3_LTE_UP_IDLE) return 0;
-	return s3_lte_up_status(&up_state, out, capacity);
 }
 
 struct s3_lte_up *s3_softsim_udp(void)
 {
 	return &up_state;
-}
-
-void s3_softsim_udp_status_sent(const uint8_t *pdu, size_t size, unsigned delta)
-{
-	s3_lte_up_status_sent(&up_state, pdu, size, delta);
-}
-
-void s3_softsim_udp_resend_start(void)
-{
-	if (up_state.state != S3_LTE_UP_IDLE) s3_lte_up_resend_start(&up_state);
 }
 
 static unsigned udp_resend_loops(void)
@@ -213,11 +148,6 @@ void s3_softsim_udp_knocked(void)
 	s3_lte_srb1_knocked(&up_state.tx);
 	struct s3_lte_rlc_retx *r = &up_state.retx;
 	r->loops = (uint8_t)MIN(r->loops, udp_resend_loops() - 2U);
-}
-
-void s3_softsim_udp_resend_done(void)
-{
-	up_state.retx.loops++;
 }
 
 int s3_softsim_set_serving_plmn(unsigned mcc, unsigned mnc, unsigned mnc_digits)
@@ -262,7 +192,7 @@ const struct s3_lte_ded *s3_softsim_ded(void)
 	return s->ded.n ? &s->ded : NULL;
 }
 
-int s3_softsim_prepare_attach(uint8_t transaction, bool pdn_pco, uint8_t *out, size_t capacity)
+int s3_softsim_prepare_attach(uint8_t transaction, uint8_t *out, size_t capacity)
 {
 	if (!loaded_profile.imsi[0]) return -ENODATA;
 	/* A new attach: no security context, PDCP COUNTs from the start. */
@@ -272,7 +202,7 @@ int s3_softsim_prepare_attach(uint8_t transaction, bool pdn_pco, uint8_t *out, s
 	const struct s3_lte_attach_request request = {
 		.imsi = loaded_profile.imsi, .transaction = transaction, .plmn_index = 1,
 		.eea_algorithms = S3_LTE_NAS_UE_EEA, .eia_algorithms = S3_LTE_NAS_UE_EIA,
-		.pdn_pco = pdn_pco,
+		.pdn_pco = true,
 	};
 	return s3_lte_attach_srb1(&request, out, capacity);
 }

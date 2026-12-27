@@ -15,6 +15,7 @@
 #ifndef ENB_STREAM_H_
 #define ENB_STREAM_H_
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #include "enb_frame.h"
@@ -47,23 +48,26 @@ void enb_stream_sf0_more(uint32_t frame);
 /* Subframe 5 with a centre-band overlay (enb_live_init(l0, nsym, mask)): before enb_stream_build, which stores
  * subframe 5 dense over its span. Then (beacon/CRS modes, after esp_sdr_init) enb_stream_sf5_live allocates it
  * (~2.4 KB a symbol of mask; NULL when out of memory) for the caller's enb_live_set, and the stager mixes it into
- * subframe 5 of every frame below enb_stream_sf5_live_until's (stream frames; rewrite the overlay only after
- * them). */
+ * subframe 5 of every frame below enb_stream_sf5_live_until's (stream frames), with the control region of that NDI. */
 struct enb_pbch_live;
 void enb_stream_set_sf5_live(int l0, int nsym, unsigned mask);
 struct enb_pbch_live *enb_stream_sf5_live(void);
-void enb_stream_sf5_live_until(uint32_t frame);
+void enb_stream_sf5_live_until(uint32_t frame, int ndi);
+/* The last of these frames is staged, so the overlay may be written again. */
+bool enb_stream_sf5_free(void);
 
-/* The control region built at run time (enb_ctrl.c; with an overlay, after enb_stream_build), one buffer of ~8.6 KB
- * for both of its users, so never rebuilt while the other's frame is still ahead:
- *  - sf 5: SIB1's DCI and g, a block's (any RNTI, HARQ process, NDI), on air with the overlay, in every bank of a
- *    subframe 5 or in none; the frames without a block carry no DCI for the UE. Before enb_stream_sf5_live_until.
+/* The control region built at run time (enb_ctrl.c; with an overlay, after enb_stream_build), a buffer for each kind,
+ * built only when g is another one than its last (so not while that one is still to go on air):
+ *  - sf 5, one for each NDI (8.6 KB): SIB1's DCI and g, a block's (any RNTI, HARQ process), on air with the overlay, in
+ *    every bank of a subframe 5 or in none; the frames without a block carry no DCI for the UE.
  *  - sf 2: g alone, a DCI 0 (cfi 1 or 2, an MBSFN subframe's), silent after it; off the TX mask, transmitted only in
  *    the frame named by enb_stream_sf2_frame (stream frames; the default, -1, is never). The UE's PUSCH answers four
  *    subframes later, in subframe 6 of the same frame.
  * work: ENB_CTRL_WORK bytes, 16-byte aligned, internal RAM; in a task above the PBCH builder (a grant waits for these
  * 2.4 to 3.3 ms; a PBCH not built in time is left out) and below the stager. 0 or -1. */
 struct enb_dl1a_grant;
+/* End enb_stream_run after the burst that is on air. */
+void enb_stream_stop(void);
 int enb_stream_ctrl(int sf, const struct enb_dl1a_grant *g, void *work);
 void enb_stream_sf2_frame(uint32_t frame);
 

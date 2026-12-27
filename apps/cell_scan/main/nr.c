@@ -5,10 +5,10 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "srsran/phy/common/sequence.h"
-#include "srsran/phy/fec/crc.h"
+#include "srsran.h"
 
 #include "cell_search.h"
+#include "nr_code.h"
 
 enum { polar_n = 512, pbch_k = 56, pbch_e = 864, dft_n = 533, tones = 240, sym_cp = 9 };
 static const float two_pi = 6.28318530718f;
@@ -71,35 +71,6 @@ static void dft(const float *x, float t0, int first, int count, float *y)
 	}
 }
 
-/* u's position of each payload bit: the 56 most reliable of 512 (table 5.3.1.2-1) in the interleaver's order
- * (table 5.3.1.1-1). The standard gives no rule for it. */
-static const uint16_t polar_pos[pbch_k] = {
-	247, 447, 253, 254, 463, 255, 469, 367, 470, 479, 375, 379, 381, 471, 382, 383, 473, 483, 415,
-	431, 474, 439, 475, 485, 441, 476, 443, 477, 486, 489, 444, 445, 446, 478, 487, 490, 491, 492,
-	493, 494, 495, 497, 498, 499, 500, 501, 502, 503, 504, 505, 506, 507, 508, 509, 510, 511};
-
-/* Successive cancellation of the polar code (38.212 5.3.1): l: n values, then room for n more; x: the partial sums. */
-static void polar(float *l, int n, int at, uint8_t *x, uint8_t *u)
-{
-	const int h = n / 2;
-	float *out = l + n;
-	if (n == 1) {
-		int k = 0;
-		while (k < pbch_k && polar_pos[k] != at) k++;
-		x[0] = k < pbch_k && l[0] < 0;
-		if (k < pbch_k) u[k] = x[0];
-		return;
-	}
-	for (int i = 0; i < h; i++) {
-		const float m = fminf(fabsf(l[i]), fabsf(l[i + h]));
-		out[i] = (l[i] < 0) != (l[i + h] < 0) ? -m : m;
-	}
-	polar(out, h, at, x, u);
-	for (int i = 0; i < h; i++) out[i] = x[i] ? l[i + h] - l[i] : l[i + h] + l[i];
-	polar(out, h, at + h, x + h, u);
-	for (int i = 0; i < h; i++) x[i] ^= x[i + h];
-}
-
 static unsigned bits(const uint8_t *a, int n)
 {
 	unsigned v = 0;
@@ -131,6 +102,7 @@ static bool payload(uint8_t *c, int half, struct nr_cell *out)
 	out->sfn = (int)(bits(a + 1, 6) << 4 | bits(a + 24, 4));
 	out->scs = a[7] ? 30 : 15;
 	out->kssb = (int)(a[29] << 4 | bits(a + 8, 4));
+	out->dmrs = a[12] ? 3 : 2;
 	out->coreset0 = (int)bits(a + 13, 4);
 	out->ss0 = (int)bits(a + 17, 4);
 	out->barred = !a[21];
@@ -143,13 +115,11 @@ static bool pbch(const float *y, int i, int lmax, float *llr, struct nr_cell *ou
 	enum { reach = 16 };	/* tones to either side whose pilots estimate a tone's channel */
 	const int id = out->pci, v = id % 4;
 	float h[2 * 60], *r = llr + 2 * polar_n;
-	uint8_t x[polar_n], c[pbch_k];
+	uint8_t c[pbch_k];
 	memset(llr, 0, sizeof(*llr) * polar_n);
 	srsran_sequence_state_t s;
 	srsran_sequence_state_init(&s, (uint32_t)(((i + 1) * (id / 4 + 1) << 11) + ((i + 1) << 6) + v));
 	srsran_sequence_state_gen_f(&s, 1.0f, r, 288);
-	static const uint8_t sub[32] = {0, 1, 2, 4, 3, 5, 6, 7, 8, 16, 9, 17, 10, 18, 11, 19,
-					12, 20, 13, 21, 14, 22, 15, 23, 24, 25, 26, 28, 27, 29, 30, 31};
 	srsran_sequence_state_init(&s, (uint32_t)id);
 	srsran_sequence_state_advance(&s, (uint32_t)((i & (lmax - 1)) * pbch_e));
 	const float *pn = r;
@@ -176,13 +146,18 @@ static bool pbch(const float *y, int i, int lmax, float *llr, struct nr_cell *ou
 			srsran_sequence_state_gen_f(&s, 1.0f, pn2, 2);
 			const float b[2] = {y[2 * k] * re + y[2 * k + 1] * im, y[2 * k + 1] * re - y[2 * k] * im};
 			for (int q = 0; q < 2; q++, e++) {
-				const int n = e % polar_n;
-				llr[sub[n / 16] * 16 + n % 16] += b[q] * pn2[q];
+				llr[nr_polar_index(e)] += b[q] * pn2[q];
 			}
 		}
 	}
-	polar(llr, polar_n, 0, x, c);
-	return payload(c, lmax == 4 ? i >> 2 : -1, out);
+	float sum = 0;
+	for (int k = 0; k < polar_n; k++) sum += fabsf(llr[k]);
+	int16_t *u = (int16_t *)(((uintptr_t)(llr + polar_n) + 15U) & ~(uintptr_t)15U);	/* llr is done with above its first polar_n */
+	for (int k = 0; k < polar_n; k++) u[k] = (int16_t)fmaxf(fminf(llr[k] * 100.0f * polar_n / (sum + 1e-9f), 3000.0f), -3000.0f);
+	nr_polar_decode(u, pbch_k, c);
+	if (!payload(c, lmax == 4 ? i >> 2 : -1, out)) return false;
+	if (lmax == 4) out->half = i >> 2;
+	return true;
 }
 
 int nr_ssb(const uint32_t *words, int n, int at, int nid2, float hz, int u, float *mem[2], struct nr_cell *out)
@@ -201,6 +176,7 @@ int nr_ssb(const uint32_t *words, int n, int at, int nid2, float hz, int u, floa
 	out->snr_db = 10.0f * log10f(c.metric / (1.001f - c.metric));
 	/* The block at 8 (16) MS/s, centred: x, then the tones y. */
 	const int d2 = 2 / u, start = from + c.pos * d - 24 * d2;
+	out->at = from + c.pos * d + d - 1;
 	float *y = mem[1], h[2 * 127], z[2 * 127];
 	x = mem[0];
 	if (nr_mix(words, n, start, d2, hz + out->cfo_hz, x, 2335) < 2325) return 0;
@@ -234,7 +210,7 @@ int nr_ssb(const uint32_t *words, int n, int at, int nid2, float hz, int u, floa
 			im += s * z[2 * k + 1];
 		}
 		const float v = (re * re + im * im) / (127.0f * e + 1e-9f);
-		if (v > out->sss) second = out->sss, out->sss = v, out->pci = id;
+		if (v > out->sss) second = out->sss, out->sss = v, out->pci = id, out->turn = atan2f(im, re) / 6.28318531f;
 		else if (v > second) second = v;
 	}
 	if (out->sss < 0.08f || out->sss < 1.3f * second) return 0;

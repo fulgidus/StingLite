@@ -1,0 +1,7 @@
+# The cabled, shielded lab only: the radio may transmit.
+# Used when NR_CELL_LAB=1 is in the environment at configure time (CMakeLists.txt).
+CONFIG_NR_CELL_ALLOW_TX=y
+# packets of 874 bytes, for the way through the PC, two under way down
+CONFIG_NR_SDU_BYTES=912
+CONFIG_NR_RX_BYTES=1456
+CONFIG_NR_TX_BYTES=2560

@@ -24,7 +24,7 @@ struct enb_sib1_info {
 #define ENB_SI_RB_START 0
 #define ENB_SI_NPRB     4
 #define ENB_SI_AGG      8
-#define ENB_SI_TBS_MAX  488         /* turbo K = TBS + 24 <= 512 (one code block, QPP table here) */
+#define ENB_SI_TBS_MAX  488
 
 /* SIB1: TBS 176 = 36.213 Table 7.1.7.2.1-1, I_TBS 3, N_PRB^1A 3 (format 1A with SI-RNTI: MCS field = I_TBS). */
 #define ENB_SIB1_ITBS     3
@@ -39,7 +39,7 @@ struct enb_dl1a_grant {
 	int cce, agg;       /* PDCCH: first CCE and aggregation (4 or 8; common search space: cce + agg <= 16) */
 	int cfi;            /* control symbols 1..3 (every DCI of the subframe must agree) */
 	int itbs, n1a;      /* DCI MCS field (= I_TBS for these RNTIs) and the N_PRB^1A column (2 or 3, TPC LSB);
-			     * C-RNTI: I_MCS 0..9 (QPSK, = I_TBS, TBS at N_PRB = nprb <= 10), n1a unused */
+			     * C-RNTI: I_MCS 0..9 (QPSK, = I_TBS, TBS at N_PRB = nprb <= 10, or 6 at 12), n1a unused */
 	int pcfich;         /* 1: this one places the subframe's PCFICH */
 	int harq, ndi, tpc; /* C-RNTI only (36.212 5.3.3.1.3): HARQ process 0..7, NDI, TPC for PUCCH 0..3 (1: 0 dB) */
 	int rv;             /* redundancy version 0..3 (DCI field and PDSCH rate matching) */
@@ -47,8 +47,10 @@ struct enb_dl1a_grant {
 			     * ndi, tpc (PUSCH), cyclic shift 0, no hopping, no CQI request; no PDSCH (msg unused) */
 };
 
-#define ENB_DL1A_E_MAX 1920   /* coded bits: up to 8 PRBs at CFI 3 */
-#define ENB_DL1A_WORK  3692   /* enb_dl1a_pdsch scratch bytes */
+#define ENB_DL1A_TBS_MAX 1224   /* 12 PRBs, I_TBS 6 */
+#define ENB_DL1A_E_MAX 2016   /* coded bits: 12 PRBs at CFI 3 but for symbols 12 and 13; up to 8 whole */
+#define ENB_DL1A_WORK  7752   /* enb_dl1a_pdsch scratch bytes */
+#define ENB_LIVE_SC    144    /* the centre subcarriers of a live overlay (enb_pbch_live.h) */
 
 /* Precomputed channels (scrambled coded bits, one byte a bit), placed per OFDM symbol by enb_dl1a_symbol. */
 struct enb_dl1a {
@@ -84,7 +86,7 @@ int enb_dl1a_pdsch(struct enb_dl1a *s, const uint8_t *msg, int tbs, void *work);
  * added, not cleared). CRS and PSS/SSS are not added here. Returns nonzero if anything was placed. */
 int enb_dl1a_symbol(const struct enb_dl1a *s, int l, float *grid);
 
-/* The PDSCH REs of symbol l inside the 72 centre subcarriers, added to band[2 * 72] (used subcarriers 264..335,
+/* The PDSCH REs of symbol l inside the centre subcarriers, added to band[2 * ENB_LIVE_SC] (used subcarriers 228..371,
  * enb_pbch_live's band; s: a struct enb_dl1a, as an enb_live_set fill). Nonzero if anything was placed. */
 int enb_dl1a_band(const void *s, int l, float *band);
 

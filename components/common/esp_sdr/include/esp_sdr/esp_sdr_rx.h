@@ -6,14 +6,11 @@
 #ifndef ESP_SDR_ESP_SDR_RX_H_
 #define ESP_SDR_ESP_SDR_RX_H_
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
 #include <esp_sdr/esp_sdr.h>
-
-#ifdef __cplusplus
-extern "C" {
-#endif
 
 /** Gain index that selects the hardware AGC. */
 #define ESP_SDR_RX_GAIN_AUTO (-1)
@@ -75,6 +72,34 @@ int esp_sdr_rx_capture_span_at(enum esp_sdr_rate rate, size_t count, uint64_t at
 			       uint32_t max_wait_us, esp_sdr_rx_span_fn_t fn, void *user,
 			       struct esp_sdr_rx_span *span);
 
+/** A gapless capture that is read while it runs: the engine changes between two banks (capture, TX 1) at given samples, and
+ * the bank it left can be read. Sample n lies in bank[k % 2][(first + n) % ESP_SDR_RX_RING], k: the changes before it. */
+#define ESP_SDR_RX_RING 16384U
+struct esp_sdr_rx_ring {
+	const uint32_t *bank[2];
+	uint32_t first;
+	/** Cycle count just before the engine started. */
+	uint64_t t0;
+	/** The latest change, in samples after its point (diagnosis). */
+	uint32_t late;
+	/** Two rates: the first sample taken at the second one, to a few samples. */
+	uint32_t turn;
+};
+
+/** The ring's banks (0, 1) and the third one (2), which it leaves alone. */
+uint32_t *esp_sdr_rx_ring_bank(unsigned int k);
+
+/** Called after change k (0 .. changes - 1; the last one is the end): what lies before it can be read. It may work until
+ * the calling core's cycle count @p until (the last call: any time). true: enough, stop here. */
+typedef bool (*esp_sdr_rx_ring_fn_t)(void *user, unsigned int k, uint32_t until);
+
+/** Capture at @p at_cycle with changes at samples @p at[] (rising, the last: the end, <= ESP_SDR_RX_RING - 16). Interrupts
+ * locked up to the end. @p then: the rate from the first change on; if it is another one the capture may be at[0] samples longer than
+ * the ring: its end then lies over its beginning. A change @p slack samples late is an error (-EIO). 0, -EINVAL, -EAGAIN, -ETIMEDOUT, -EIO. */
+int esp_sdr_rx_capture_ring_at(enum esp_sdr_rate rate, enum esp_sdr_rate then, const uint32_t *at, unsigned int changes, uint32_t slack,
+			       uint64_t at_cycle, uint32_t max_wait_us, esp_sdr_rx_ring_fn_t fn, void *user,
+			       struct esp_sdr_rx_ring *ring);
+
 /** Copy @p count words of @p span from sample @p from into @p out (fewer when the span ends). */
 void esp_sdr_rx_span_copy(const struct esp_sdr_rx_span *span, size_t from, size_t count,
 			  uint32_t *out);
@@ -95,9 +120,5 @@ static inline int16_t esp_sdr_rx_q(uint32_t word)
 {
 	return (int16_t)((int32_t)(word << 22) >> 22);
 }
-
-#ifdef __cplusplus
-}
-#endif
 
 #endif /* ESP_SDR_ESP_SDR_RX_H_ */

@@ -7,27 +7,14 @@
  *   - KDF chain:     an independent implementation (srsRAN test_security_kdf.cc) for K_ASME, K_NASenc/int, K_eNB,
  *                    K_RRCenc/int and K_UPenc -- its K_ASME uses MCC 001 / MNC 01 (our test PLMN 001-01).
  *   - MILENAGE:      3GPP TS 35.208 Test Set 1 (f1, f1*, f2, f3, f4, f5, f5* and OPc; the shared onomondo-uicc code).
- * The AES block itself is the onomondo-uicc AES (aes-internal*.c), the same one the chip links, pinned underneath
- * all of the above by its use in the published EIA2/EEA2/MILENAGE answers. */
+ * AES and SHA-256 are the PC's here (sec_soft.h); the chip's hardware passed the same vectors on 2026-12-24. */
 
 #include "s3_lte_sec.h"
 #include "milenage.h"
-#include "aes.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdint.h>
 #include <stddef.h>
-
-/* lte_sec and milenage call these; the chip's s3_softsim.c provides them, the host test provides its own. */
-int aes_128_encrypt_block(const uint8_t *key, const uint8_t *in, uint8_t *out)
-{
-	void *ctx = aes_encrypt_init(key, 16);
-	if (!ctx) return -1;
-	aes_encrypt(ctx, in, out);
-	aes_encrypt_deinit(ctx);
-	return 0;
-}
-void ss_memzero(void *p, size_t n) { volatile uint8_t *v = p; while (n--) *v++ = 0; }
 
 static int fails;
 

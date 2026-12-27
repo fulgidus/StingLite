@@ -1,6 +1,5 @@
-# phy10: the 10 MHz PHY backend (the cell's PCI, 16 MS/s receive, 50 PRB) of the session engine.
-# Its code came out of lte_ue (access, setup, radio, SI) unchanged; same compile options as lte_ue so the moved
-# functions build to the same code. lte_ue and phy10 require each other until the old loops go (B5).
+# phy10: the 10 MHz PHY backend (the cell's PCI, 16 MS/s receive, 50 PRB) of lte_ue's session engine; the two require
+# each other.
 idf_component_register(SRCS "phy10.c" "phy10_ul.c" "phy10_si.c" "phy10_rach.c" "phy10_prach.c" "prach_gen.c"
                        INCLUDE_DIRS "."
                        REQUIRES lte_phy esp_sdr sdr_os lte_ue esp_partition)

@@ -3,6 +3,7 @@
  * TCP DNS lookup, and UDP again after a link loss. Guide: docs/sockets.md. */
 #include <errno.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "freertos/FreeRTOS.h"
@@ -21,8 +22,9 @@
 #include "sdr_os.h"
 
 /* The lab's USB console (end of this file, not LTE API): starts its task (core 0, low priority): `version`,
- * `reset`, `softsim load|status|clear`. ESP_LOG goes through the same writer from here on. */
+ * `reset`, `softsim load|status|clear`, `link <minutes>`. ESP_LOG goes through the same writer from here on. */
 void lab_console_start(void);
+static volatile unsigned lab_minutes; /* the console's `link <minutes>`, typed before the SIM: hold a link instead of the steps */
 
 #define HOST	   "example.com"
 #define TRIES	   3
@@ -35,15 +37,14 @@ static EventGroupHandle_t events;
 #define GOT_IP_BIT  BIT0 /* the link has an address now */
 #define STOPPED_BIT BIT1 /* the library is at rest */
 
-static volatile unsigned addresses; /* "got ip" events so far */
-static volatile unsigned losses;    /* "lost ip" events so far */
+static volatile unsigned losses; /* "lost ip" events so far */
 
 static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
 	(void)arg;
 	if (base == IP_EVENT && id == IP_EVENT_PPP_GOT_IP) {
 		const ip_event_got_ip_t *event = data;
-		ESP_LOGI(TAG, "got ip: " IPSTR " (address %u)", IP2STR(&event->ip_info.ip), ++addresses);
+		ESP_LOGI(TAG, "got ip: " IPSTR, IP2STR(&event->ip_info.ip));
 		xEventGroupSetBits(events, GOT_IP_BIT);
 	} else if (base == IP_EVENT && id == IP_EVENT_PPP_LOST_IP) {
 		xEventGroupClearBits(events, GOT_IP_BIT);
@@ -89,9 +90,9 @@ static bool wait_for_ip(void)
 /* A DNS lookup of HOST's IPv4 address (29 bytes for example.com). */
 static size_t dns_query(uint8_t *out, uint16_t id)
 {
-	const uint8_t head[12] = {(uint8_t)(id >> 8), (uint8_t)id, 0x01, 0x00, 0x00, 0x01};
-	memcpy(out, head, sizeof(head));
+	const uint8_t head[12] = {(uint8_t)(id >> 8), (uint8_t)id, 0x01, 0x00, 0x00, 0x01}, tail[5] = {0, 0, 1, 0, 1};
 	size_t size = sizeof(head);
+	memcpy(out, head, sizeof(head));
 	for (const char *p = HOST; *p;) {
 		const size_t label = strcspn(p, ".");
 		out[size++] = (uint8_t)label;
@@ -99,7 +100,6 @@ static size_t dns_query(uint8_t *out, uint16_t id)
 		size += label;
 		p += label + (p[label] == '.');
 	}
-	const uint8_t tail[5] = {0, 0, 1, 0, 1};
 	memcpy(out + size, tail, sizeof(tail));
 	return size + sizeof(tail);
 }
@@ -116,13 +116,6 @@ static bool dns_server(esp_netif_t *lte, struct sockaddr_in *to)
 	return true;
 }
 
-static void set_timeouts(int s)
-{
-	const struct timeval wait = {.tv_sec = IO_WAIT_S};
-	(void)setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &wait, sizeof(wait));
-	(void)setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &wait, sizeof(wait));
-}
-
 /* 1. The name lookup. */
 static bool try_lookup(esp_netif_t *lte)
 {
@@ -134,82 +127,47 @@ static bool try_lookup(esp_netif_t *lte)
 		ESP_LOGW(TAG, "getaddrinfo(%s) failed (%d)", HOST, err);
 		return false;
 	}
-	const struct sockaddr_in *addr = (const struct sockaddr_in *)res->ai_addr;
-	ESP_LOGI(TAG, "getaddrinfo(%s): %s", HOST, inet_ntoa(addr->sin_addr));
+	ESP_LOGI(TAG, "getaddrinfo(%s): %s", HOST, inet_ntoa(((const struct sockaddr_in *)res->ai_addr)->sin_addr));
 	freeaddrinfo(res);
 	return true;
 }
 
-/* 2. One UDP datagram out, one back. */
-static bool try_udp(esp_netif_t *lte)
+/* A lookup at the network's DNS server over our own socket: one datagram out, one back; or over TCP: connect, send, read
+ * the whole answer (there every message starts with its length), close. */
+static bool exchange(esp_netif_t *lte, int type)
 {
+	const bool tcp = type == SOCK_STREAM;
 	struct sockaddr_in to;
 	if (!dns_server(lte, &to)) return false;
-	const int s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-	if (s < 0) {
-		ESP_LOGW(TAG, "udp: socket failed (errno %d)", errno);
-		return false;
-	}
-	set_timeouts(s);
-	uint8_t tx[64], rx[512];
-	const size_t size = dns_query(tx, 0x4c54);
-	bool ok = false;
-	if (sendto(s, tx, size, 0, (const struct sockaddr *)&to, sizeof(to)) != (ssize_t)size) {
-		ESP_LOGW(TAG, "udp: sendto failed (errno %d)", errno);
-	} else {
-		const int n = recvfrom(s, rx, sizeof(rx), 0, NULL, NULL);
-		ok = n >= 12 && rx[0] == tx[0] && rx[1] == tx[1];
-		if (ok) {
-			ESP_LOGI(TAG, "udp: sent %u bytes to %s:53, got %d bytes back", (unsigned)size, inet_ntoa(to.sin_addr),
-				 n);
-		} else {
-			ESP_LOGW(TAG, "udp: no answer (recvfrom %d, errno %d)", n, errno);
-		}
-	}
-	close(s);
-	return ok;
-}
+	const int s = socket(AF_INET, type, 0);
+	if (s < 0) return false;
+	const struct timeval wait = {.tv_sec = IO_WAIT_S};
+	(void)setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &wait, sizeof(wait));
+	(void)setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &wait, sizeof(wait));
 
-/* 3. One small TCP exchange: connect, send, read the whole answer, close. */
-static bool try_tcp(esp_netif_t *lte)
-{
-	struct sockaddr_in to;
-	if (!dns_server(lte, &to)) return false;
-	const int s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-	if (s < 0) {
-		ESP_LOGW(TAG, "tcp: socket failed (errno %d)", errno);
-		return false;
-	}
-	set_timeouts(s);
-	bool ok = false;
 	uint8_t tx[66], rx[512];
-	const size_t size = dns_query(tx + 2, 0x4c55);	/* over TCP a lookup starts with its length */
+	const size_t query = dns_query(tx + 2, 0x4c54), size = tcp ? query + 2 : query;
 	tx[0] = 0;
-	tx[1] = (uint8_t)size;
-	if (connect(s, (const struct sockaddr *)&to, sizeof(to)) != 0) {	/* lwIP gives up after about 18 s */
-		ESP_LOGW(TAG, "tcp: connect failed (errno %d)", errno);
-	} else if (send(s, tx, size + 2, 0) != (ssize_t)(size + 2)) {
-		ESP_LOGW(TAG, "tcp: send failed (errno %d)", errno);
-	} else {
-		size_t got = 0, want = 2;
+	tx[1] = (uint8_t)query;
+	size_t got = 0, want = tcp ? 2 : 12;
+	if (connect(s, (const struct sockaddr *)&to, sizeof(to)) == 0 &&	/* TCP: lwIP gives up after about 18 s */
+	    send(s, tcp ? tx : tx + 2, size, 0) == (ssize_t)size) {
 		while (got < want && got < sizeof(rx)) {
 			const int n = recv(s, rx + got, sizeof(rx) - got, 0);
 			if (n <= 0) break;	/* closed, lost, or IO_WAIT_S without data */
 			got += (size_t)n;
-			if (got >= 2) want = 2U + ((size_t)rx[0] << 8 | rx[1]);
-		}
-		ok = got >= 2 && got >= want;
-		if (ok) {
-			ESP_LOGI(TAG, "tcp: connected to %s:53, sent %u bytes, got %u bytes back", inet_ntoa(to.sin_addr),
-				 (unsigned)(size + 2), (unsigned)got);
-		} else {
-			ESP_LOGW(TAG, "tcp: answer not complete (%u of %u bytes, errno %d)", (unsigned)got, (unsigned)want,
-				 errno);
+			if (tcp && got >= 2) want = 2U + ((size_t)rx[0] << 8 | rx[1]);
 		}
 	}
+	const bool ok = got >= want;
+	if (ok) ESP_LOGI(TAG, "%s: sent %u bytes to %s:53, got %u bytes back", tcp ? "tcp" : "udp", (unsigned)size, inet_ntoa(to.sin_addr), (unsigned)got);
+	else ESP_LOGW(TAG, "%s: no whole answer (%u bytes, errno %d)", tcp ? "tcp" : "udp", (unsigned)got, errno);
 	close(s);
 	return ok;
 }
+
+static bool try_udp(esp_netif_t *lte) { return exchange(lte, SOCK_DGRAM); }
+static bool try_tcp(esp_netif_t *lte) { return exchange(lte, SOCK_STREAM); }
 
 /* One exchange, up to TRIES times, each on a link with an address; a try cut short by the link's end is
  * repeated on the next link. One line with its time and the heap. */
@@ -217,20 +175,10 @@ static bool run(const char *name, esp_netif_t *lte, bool (*try_once)(esp_netif_t
 {
 	const uint32_t t0 = now_ms();
 	bool ok = false;
-	for (int i = 1, again = TRIES; i <= TRIES && !ok; i++) {
-		if (!wait_for_ip()) {
-			ESP_LOGW(TAG, "%s: no address", name);
-			break;
-		}
+	for (int left = TRIES, again = TRIES; left > 0 && !ok && wait_for_ip(); left--) {
 		const unsigned before = losses;
 		ok = try_once(lte);
-		if (ok) break;
-		if (losses != before && again-- > 0) {
-			ESP_LOGI(TAG, "%s: the link ended during try %d; again on the next link", name, i);
-			i--;
-		} else {
-			ESP_LOGI(TAG, "%s: try %d of %d failed", name, i, TRIES);
-		}
+		if (!ok && losses != before && again-- > 0) left++;
 	}
 	ESP_LOGI(TAG, "step %s: %s after %u ms; lowest free heap so far %u bytes", name, ok ? "OK" : "FAIL",
 		 (unsigned)(now_ms() - t0), (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
@@ -239,15 +187,34 @@ static bool run(const char *name, esp_netif_t *lte, bool (*try_once)(esp_netif_t
 
 /* 4. Stop and start again: a link loss and the next address; a new socket then works. Old UDP sockets stay usable, TCP
  * connections are gone. */
-static bool run_after_link_loss(esp_netif_t *lte)
+static void run_after_link_loss(esp_netif_t *lte)
 {
 	lte_netif_stop(lte);
 	if (!(xEventGroupWaitBits(events, STOPPED_BIT, pdTRUE, pdFALSE, pdMS_TO_TICKS(30000)) & STOPPED_BIT) ||
 	    lte_netif_start(lte) != ESP_OK) {
 		ESP_LOGW(TAG, "after link loss: the library did not stop and start again");
-		return false;
+		return;
 	}
-	return run("udp on a new socket after the link loss", lte, try_udp);
+	(void)run("udp on a new socket after the link loss", lte, try_udp);
+}
+
+/* A lookup over UDP every 10 s for so many minutes; what came of it. */
+static void keep_link(esp_netif_t *lte, unsigned minutes)
+{
+	const uint32_t t0 = now_ms();
+	const unsigned lost = losses;
+	unsigned asked = 0, answered = 0, slowest = 0;
+	while (now_ms() - t0 < minutes * 60000U && wait_for_ip()) {
+		const uint32_t t = now_ms();
+		asked++;
+		if (try_udp(lte)) {
+			answered++;
+			if (now_ms() - t > slowest) slowest = now_ms() - t;
+		}
+		while (now_ms() - t < 10000U) vTaskDelay(pdMS_TO_TICKS(100));
+	}
+	ESP_LOGI(TAG, "link: %u s, %u lookups, %u answered, the slowest after %u ms; %u links lost", (unsigned)((now_ms() - t0) / 1000U),
+		 asked, answered, slowest, losses - lost);
 }
 
 void app_main(void)
@@ -280,11 +247,14 @@ void app_main(void)
 	ESP_LOGI(TAG, "lte_netif_start returned after %u ms", (unsigned)(now_ms() - t0));
 	const bool ip = wait_for_ip();
 	ESP_LOGI(TAG, "step address: %s after %u ms", ip ? "OK" : "FAIL", (unsigned)(now_ms() - t0));
-
-	const bool lookup = run("lookup", lte, try_lookup);
-	const bool udp = run("udp", lte, try_udp);
-	const bool tcp = run("tcp", lte, try_tcp);
-	const bool again = run_after_link_loss(lte);
+	if (lab_minutes) {
+		keep_link(lte, lab_minutes);
+	} else {
+		(void)run("lookup", lte, try_lookup);
+		(void)run("udp", lte, try_udp);
+		(void)run("tcp", lte, try_tcp);
+		run_after_link_loss(lte);
+	}
 
 	t0 = now_ms();
 	lte_netif_stop(lte);
@@ -292,8 +262,6 @@ void app_main(void)
 	ESP_LOGI(TAG, "lte_netif_stop: %s after %u ms", stopped ? "stopped" : "NOT stopped", (unsigned)(now_ms() - t0));
 	struct lte_netif_stats stats;
 	lte_netif_stats(&stats);
-	ESP_LOGI(TAG, "done: lookup %s, udp %s, tcp %s, after link loss %s", lookup ? "OK" : "FAIL", udp ? "OK" : "FAIL",
-		 tcp ? "OK" : "FAIL", again ? "OK" : "FAIL");
 	ESP_LOGI(TAG, "sign-ins %u, with an address %u (given up as silent %u), packets up %u down %u, dropped up %u down %u",
 		 (unsigned)stats.links, (unsigned)stats.bearers, (unsigned)stats.silent, (unsigned)stats.ul,
 		 (unsigned)stats.dl, (unsigned)stats.ul_drop, (unsigned)stats.dl_drop);
@@ -314,16 +282,18 @@ static const char *sim_clear(void)
 	return lte_netif_set_sim(NULL) == ESP_OK ? "SoftSIM profile empty" : "SoftSIM busy: the LTE library runs";
 }
 
-static bool no_more(char **w, int n)
+/* link <minutes>: before the SIM is loaded. */
+static bool link_command(char **w, int n)
 {
-	(void)w;
-	(void)n;
-	return false;
+	if (n != 2 || strcmp(w[0], "link") != 0) return false;
+	lab_minutes = (unsigned)atoi(w[1]);
+	sdr_console_printf("after the SIM: a link of %u minutes, a lookup every 10 s\n", lab_minutes);
+	return true;
 }
 
 static const struct lab_shell shell = {
 	.stamp = LTE_BUILD_STAMP,	/* commit and dirty-diff hash (main/CMakeLists.txt) */
-	.sim_install = sim_install, .sim_loaded = lte_netif_has_sim, .sim_clear = sim_clear, .run = no_more,
+	.sim_install = sim_install, .sim_loaded = lte_netif_has_sim, .sim_clear = sim_clear, .run = link_command,
 };
 
 static void console_task(void *arg)

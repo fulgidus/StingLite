@@ -11,10 +11,6 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 /** Limits of one capture or playback burst in complex samples (one dump bank). */
 #define ESP_SDR_SAMPLES_MIN 256U
 #define ESP_SDR_SAMPLES_MAX 16380U
@@ -68,10 +64,6 @@ uint32_t esp_sdr_retune_settle_us(void);
 int32_t esp_sdr_get_lo_residual_hz(void);
 /** The offset a tune to @p mhz (no kHz offset) leaves at the current crystal correction, as above, without tuning. */
 int32_t esp_sdr_lo_residual_at_hz(uint32_t mhz);
-
-#ifdef __cplusplus
-}
-#endif
 
 #include <esp_sdr/esp_sdr_rx.h>
 #include <esp_sdr/esp_sdr_tx.h>

@@ -12,18 +12,9 @@
  * Tests: (A) clean detect -> right RAPID, TA within 1 step, metric > threshold, at several RAPIDs incl. root and
  * window edges; (B) noise-only and all-zero -> no (bounded) false detection; (C) two preambles at once (same root
  * and cross root) -> both found; (D) CFO: told cfo_hz removed. */
-#include <math.h>
-#include <stdbool.h>
-#include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-
 #include "enb_prach.h"
-
-#ifndef M_PI
-#define M_PI 3.14159265358979323846
-#endif
+#include "esp_sdr/prach_tables.h"	/* standard constants: the brute-force DFT below is what makes this independent */
+#include "rx_host.h"
 
 #define NZC 839
 #define CAP 16380
@@ -31,39 +22,6 @@
 #define DF_RA 1250.0         /* PRACH subcarrier spacing, Hz */
 #define TCP_US 103.125       /* format 0 CP */
 #define TSEQ_US 800.0
-
-/* 3GPP TS 36.211 table 5.7.2-4 (even logical root indices; odd index i uses 839 - value[(i-1)/2]). Standard
- * constant data; the brute-force DFT below is what makes this independent of the module. */
-static const uint16_t zc_roots[419] = {
-	129, 140, 120, 210, 168, 84, 105, 93, 70, 60, 2, 1, 56, 112, 148, 80,
-	42, 40, 35, 73, 146, 31, 28, 30, 27, 29, 24, 48, 68, 74, 178, 136,
-	86, 78, 43, 39, 20, 21, 95, 202, 190, 181, 137, 125, 151, 217, 128, 142,
-	122, 203, 118, 110, 89, 103, 61, 55, 15, 14, 12, 23, 34, 37, 46, 207,
-	179, 145, 130, 223, 228, 227, 132, 133, 143, 135, 161, 201, 173, 106, 83, 91,
-	66, 53, 10, 9, 7, 8, 16, 47, 64, 57, 104, 101, 108, 208, 184, 197,
-	191, 121, 141, 149, 216, 218, 152, 144, 134, 138, 199, 162, 176, 119, 158, 164,
-	174, 171, 170, 87, 169, 88, 107, 81, 82, 100, 98, 71, 59, 65, 50, 49,
-	26, 17, 13, 6, 5, 33, 51, 75, 99, 96, 97, 166, 172, 175, 187, 163,
-	185, 200, 114, 189, 115, 194, 195, 192, 182, 157, 156, 211, 154, 123, 139, 212,
-	153, 213, 215, 150, 225, 224, 221, 220, 127, 147, 124, 193, 205, 206, 116, 160,
-	186, 167, 79, 85, 77, 92, 58, 62, 69, 54, 36, 32, 25, 18, 11, 4,
-	3, 19, 22, 41, 38, 44, 52, 45, 63, 67, 72, 76, 94, 102, 90, 109,
-	165, 111, 209, 204, 117, 188, 159, 198, 113, 183, 180, 177, 196, 155, 214, 126,
-	131, 219, 222, 226, 230, 232, 262, 252, 418, 416, 413, 411, 376, 395, 283, 285,
-	379, 390, 363, 384, 388, 386, 361, 387, 360, 310, 354, 328, 315, 337, 349, 335,
-	324, 323, 320, 334, 359, 295, 385, 292, 291, 381, 399, 380, 397, 369, 377, 410,
-	407, 281, 414, 247, 277, 271, 272, 264, 259, 237, 239, 244, 243, 275, 278, 250,
-	246, 417, 248, 394, 393, 370, 365, 300, 299, 364, 362, 298, 312, 313, 314, 353,
-	352, 343, 327, 350, 326, 319, 332, 333, 348, 347, 322, 330, 338, 341, 340, 342,
-	301, 366, 401, 371, 408, 375, 249, 269, 238, 234, 257, 273, 255, 254, 245, 251,
-	412, 372, 282, 403, 396, 392, 391, 382, 389, 294, 297, 311, 344, 345, 318, 331,
-	325, 321, 346, 339, 351, 306, 289, 400, 378, 374, 415, 270, 241, 231, 260, 268,
-	276, 409, 398, 290, 304, 308, 358, 316, 293, 288, 284, 368, 253, 256, 263, 242,
-	274, 402, 383, 357, 329, 317, 307, 286, 287, 266, 261, 236, 303, 356, 355, 405,
-	404, 406, 235, 267, 302, 309, 265, 233, 367, 296, 336, 305, 373, 280, 279, 419,
-	240, 258, 229,
-};
-static const unsigned ncs_unrestricted[16] = {0, 13, 15, 18, 22, 26, 32, 38, 46, 59, 76, 93, 119, 167, 279, 419};
 
 static unsigned phys_root(unsigned logical)
 {
@@ -104,18 +62,7 @@ static double prach_fc_hz(unsigned prach_rb, unsigned nprb)
 	return (double)(7 + 12 * k0 + 6 + NZC / 2) * DF_RA;
 }
 
-/* ---- xorshift RNG + Gaussian ------------------------------------------------------------------------------- */
-static uint32_t rng = 0x12345u;
-static double urand(void)
-{
-	rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5;
-	return (rng + 0.5) / 4294967296.0;
-}
-static double gauss(void)
-{
-	double u1 = urand(), u2 = urand();
-	return sqrt(-2.0 * log(u1)) * cos(2.0 * M_PI * u2);
-}
+static unsigned noise = 0x12345;
 
 /* ---- synthesis -------------------------------------------------------------------------------------------- */
 
@@ -177,8 +124,8 @@ static void add_preamble(double *cr, double *ci, int rapid, double d_us, double 
 static void quantise(const double *cr, const double *ci, double sigma, uint32_t *words)
 {
 	for (int i = 0; i < CAP; i++) {
-		long a = lround(cr[i] + (sigma > 0 ? sigma * gauss() : 0.0));
-		long b = lround(ci[i] + (sigma > 0 ? sigma * gauss() : 0.0));
+		long a = lround(cr[i] + (sigma > 0 ? sigma * gauss(&noise) : 0.0));
+		long b = lround(ci[i] + (sigma > 0 ? sigma * gauss(&noise) : 0.0));
 		a = a > 511 ? 511 : a < -512 ? -512 : a;
 		b = b > 511 ? 511 : b < -512 ? -512 : b;
 		words[i] = ((uint32_t)(a & 0x3ff) << 10) | (uint32_t)(b & 0x3ff);
@@ -191,9 +138,6 @@ static uint32_t g_words[CAP];
 /* The detector needs the window plus filter tails inside the capture; mirror host/m4_prach_test's geometry: the
  * capture starts 20 us before the PRACH subframe (sf_start = +320 words). */
 static const double SF_START = 320.0;
-
-static int fails = 0;
-#define CHECK(cond, ...) do { if (!(cond)) { printf("  FAIL: "); printf(__VA_ARGS__); printf("\n"); fails++; } } while (0)
 
 /* ---- test A: clean detect at several RAPIDs --------------------------------------------------------------- */
 static void test_clean(struct enb_prach *det, const struct enb_prach_cfg *cfg)

@@ -259,9 +259,9 @@ int main(int argc, char **argv)
 		CHECK(ok, "grant %u", i);
 	}
 	printf("    large TBs in the firmware's buffers (8 KB work, the 8 KB iq consumed), I_MCS 10: a 127-byte\n"
-	       "    RRCConnectionSetupComplete + its PDCP/RLC/MAC headers needs TBS ~1100 (7 PRBs)\n");
+	       "    RRCConnectionSetupComplete + its PDCP/RLC/MAC headers needs TBS ~1100 (8 PRBs: 7 is no width of an LTE uplink, 36.211 5.3.3)\n");
 	consume = 1;
-	for (unsigned nprb = 6; nprb <= 8; nprb++) {
+	for (unsigned nprb = 6; nprb <= 8; nprb += 2) {
 		struct enb_pusch_cfg o = c;
 		o.rb_start = 10, o.nprb = nprb, o.sf = 6, o.rnti = 0x0100;
 		const struct esp_sdr_pusch_allocation g = {.rb_start = o.rb_start, .rb_count = nprb, .mcs = 10, .pci = o.pci,

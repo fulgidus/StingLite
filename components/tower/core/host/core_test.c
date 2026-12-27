@@ -14,27 +14,11 @@
 #pragma push_macro("__must_check")
 #undef __must_check
 #include "milenage/milenage_usim.h"
-#include "crypto/aes.h"
 #pragma pop_macro("__must_check")
 
 #include <stdio.h>
 #include <string.h>
 #include <errno.h>
-
-/* Provided to Milenage and lte_sec (the firmware uses s3_softsim.c / tower_crypto.c). */
-int aes_128_encrypt_block(const uint8_t *key, const uint8_t *input, uint8_t *output)
-{
-	void *ctx = aes_encrypt_init(key, 16);
-	if (!ctx) return -ENOMEM;
-	aes_encrypt(ctx, input, output);
-	aes_encrypt_deinit(ctx);
-	return 0;
-}
-void ss_memzero(void *ptr, size_t len)
-{
-	volatile uint8_t *b = ptr;
-	while (len--) *b++ = 0;
-}
 
 static int failures;
 static void check(int ok, const char *name)

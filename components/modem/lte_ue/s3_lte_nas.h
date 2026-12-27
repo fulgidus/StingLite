@@ -12,7 +12,6 @@
 
 struct s3_softsim_profile {
 	char imsi[16];
-	char iccid[21];
 	uint8_t key[16];
 	uint8_t opc[16];
 };
@@ -41,8 +40,8 @@ void s3_softsim_set(const struct s3_softsim_profile *profile);
 bool s3_softsim_loaded(void);
 void s3_softsim_clear(void);
 
-/* Build the initial SRB1 message from the loaded profile (pdn_pco: see s3_lte_attach_request). */
-int s3_softsim_prepare_attach(uint8_t transaction, bool pdn_pco, uint8_t *out, size_t capacity);
+/* Build the initial SRB1 message from the loaded profile. */
+int s3_softsim_prepare_attach(uint8_t transaction, uint8_t *out, size_t capacity);
 
 /* Serialized per sequence state; the updated state is persisted before a response is released.
  * Returns 0 with RES/CK/IK, -EAGAIN with AUTS, -EACCES on MAC mismatch, -EIO on crypto failure. */
@@ -62,7 +61,6 @@ enum s3_lte_emm_type {
 	S3_LTE_EMM_SECURITY_MODE_COMMAND = 0x5d,
 	S3_LTE_EMM_SECURITY_MODE_COMPLETE = 0x5e,
 	S3_LTE_EMM_SECURITY_MODE_REJECT = 0x5f,
-	S3_LTE_EMM_INFORMATION = 0x61,
 };
 
 /* ESM message types (TS 24.301 table 9.8.2). */
@@ -81,11 +79,6 @@ enum { S3_LTE_NAS_REPLY_BYTES = 32 };
  * the default APN. At most 14 characters (S3_LTE_NAS_REPLY_BYTES). */
 #ifndef S3_LTE_NAS_APN
 #define S3_LTE_NAS_APN ""
-#endif
-
-/* Nonzero: the ESM Information Response asks for the IPv4 DNS server (PCO container 0x000d). */
-#ifndef S3_LTE_NAS_PCO_DNS
-#define S3_LTE_NAS_PCO_DNS 1
 #endif
 
 /* EMM causes for an Authentication Failure. */
@@ -125,35 +118,12 @@ struct s3_lte_nas_dl {
 	uint8_t smc_ksi;	/* NAS key set identifier of the SMC. */
 	uint8_t imeisv_request;	/* IMEISV request IE value (1: requested). */
 	const uint8_t *ue_caps;	/* Replayed UE security capabilities (EEA, EIA first). */
-	uint8_t sqn;		/* NAS sequence number of a protected message. */
 	uint8_t integrity;	/* enum s3_lte_nas_integrity */
 	uint8_t cause;		/* Security Mode Reject cause sent, or 0. */
 };
 
-/* Parse a downlink EMM message (protected ones by inner type, unverified). Returns 0, -EBADMSG or
- * -EPROTONOSUPPORT (not EMM). */
-int s3_lte_nas_parse(const uint8_t *nas, size_t size, struct s3_lte_nas_dl *msg);
-
-/* 07 53 <RES length> <RES>. Returns the NAS length or a negative errno. */
-int s3_lte_nas_auth_response(const uint8_t *res, size_t res_size, uint8_t *out,
-			     size_t capacity);
-
-/* 07 5c <cause> [30 0e <AUTS>]. AUTS is required for cause 21 only. */
-int s3_lte_nas_auth_failure(uint8_t cause, const uint8_t auts[14], uint8_t *out,
-			    size_t capacity);
-
-/* UL-DCCH ULInformationTransfer-r8 carrying dedicatedInfoNAS (UPER). */
-int s3_lte_rrc_ul_information_transfer(const uint8_t *nas, size_t size, uint8_t *out,
-				       size_t capacity);
-
-/* Answer an unciphered Authentication Request with the SoftSIM: Response, or Failure (synch failure with AUTS,
- * MAC failure, cause 26 without the AMF separation bit). response keeps RES/CK/IK (caller wipes); the caller
- * persists sequence before sending. Returns the UL NAS length, -ENOTSUP for other messages or -errno. */
-int s3_lte_nas_handle_dl(const uint8_t *nas, size_t size,
-			 const struct s3_softsim_profile *profile,
-			 struct s3_softsim_sequence *sequence,
-			 struct s3_softsim_response *response, struct s3_lte_nas_dl *msg,
-			 uint8_t *out, size_t capacity);
+/* UL-DCCH ULInformationTransfer-r8 carrying a NAS message of at most 127 bytes (UPER). Returns its length or -ENOSPC. */
+int s3_lte_rrc_ul_information_transfer(const uint8_t *nas, size_t size, uint8_t *out, size_t capacity);
 
 /* Outcome of an answered Authentication Request, for logs. */
 enum s3_lte_nas_auth {
@@ -167,19 +137,12 @@ enum s3_lte_nas_auth {
 	S3_LTE_NAS_ATTACH_COMPLETE = 0x43,	/* Attach Complete (Attach Accept stored) */
 };
 
-/* Answer a Security Mode Command (TS 24.301 5.4.3): derive K_NASint/K_NASenc, verify the MAC, KSI and the
- * replayed capabilities. Success: context active, Security Mode Complete (header type 4); else a plain
- * Security Mode Reject (cause 23 or 24). Returns the UL NAS length or -errno. */
-int s3_lte_nas_security_mode(struct s3_lte_nas_sec *sec, const uint8_t *nas, size_t size,
-			     struct s3_lte_nas_dl *msg, uint8_t *out, size_t capacity);
-
 /* Default EPS bearer of the attach (TS 24.301 8.2.1, 8.3.6) and its DRB. */
 enum {
 	S3_LTE_BEARER_ACCEPTED = 0x01,	/* Attach Accept with a default bearer request parsed */
 	S3_LTE_BEARER_IPV4 = 0x02,	/* ipv4 valid */
 	S3_LTE_BEARER_DNS = 0x04,	/* dns valid (PCO container 0x000d) */
 	S3_LTE_BEARER_SRB2 = 0x08,	/* The reconfiguration added SRB2 */
-	S3_LTE_BEARER_RRCD_SHIFT = 4,	/* flags >> 4: its s3_lte_rrc_rrcd.present bits */
 };
 
 struct s3_lte_bearer {
@@ -189,15 +152,8 @@ struct s3_lte_bearer {
 	struct s3_lte_drb drb;		/* From radioResourceConfigDedicated; drb.parsed */
 };
 
-/* Parse a plain Attach Accept and its Activate Default EPS Bearer Context Request into bearer.
- * Returns 0, -EBADMSG or -ENOTSUP. */
-int s3_lte_nas_attach_accept(const uint8_t *nas, size_t size, struct s3_lte_bearer *bearer);
-
 /* This session's Reconfiguration SR/CQI, NULL before one came. */
 const struct s3_lte_ded *s3_softsim_ded(void);
-
-/* Plain Attach Complete with the Activate Default EPS Bearer Context Accept. Returns the NAS length (7). */
-int s3_lte_nas_attach_complete(const struct s3_lte_bearer *bearer, uint8_t *out, size_t capacity);
 
 /* Answer a DL NAS message with the SoftSIM and NAS security context (sec may be NULL); the reply goes to reply,
  * *auth gets enum s3_lte_nas_auth. Handles Authentication, SMC, protected messages, ESM Information Request
@@ -210,7 +166,7 @@ int s3_lte_nas_answer_sec(const uint8_t *nas, size_t size,
 
 /* SRB1 session: RRC and NAS from RRC connection setup to the default bearer */
 
-/* Band advertised in UECapabilityInformation: 1 (the 10 MHz cell's) until set (apps/mhz20: SIB1's). */
+/* Band advertised in UECapabilityInformation: 1 (the 10 MHz cell's) until set (20 MHz: SIB1's). */
 extern uint8_t s3_lte_ue_band;
 
 /* What a reply (or follow-up) PDU carries. */
@@ -229,18 +185,12 @@ enum s3_lte_srb_reply {
 	S3_LTE_REPLY_UDP_DNS,	/* Not SRB: the DNS query on the default bearer (s3_lte_up.c) */
 };
 
-/* One received SRB1 PDCP PDU, for logs. Never holds keys or message content. */
+/* What one received SRB1 PDCP PDU was. */
 struct s3_lte_srb1_event {
 	int8_t rrc;		/* enum s3_lte_rrc_dl_message, or a negative errno */
-	uint8_t transaction;
-	uint8_t dl_sn;		/* PDCP SN received */
-	uint8_t check;		/* PDCP MAC-I: enum s3_lte_nas_integrity */
-	uint8_t eea, eia;	/* RRC SecurityModeCommand algorithms */
-	uint8_t info;		/* Reconfiguration: S3_LTE_RECONF_* bits; enquiry: RAT mask */
 	uint8_t nas;		/* NAS PDUs carried (1, or the reconfiguration's list count) */
 	uint8_t reply;		/* enum s3_lte_srb_reply of the reply PDU */
 	uint8_t followup;	/* enum s3_lte_srb_reply waiting in s3_lte_srb1_followup() */
-	uint8_t ul_sn;		/* PDCP SN of the reply */
 	uint8_t srb;		/* SRB of the reply (1, or 2) */
 };
 
@@ -256,7 +206,7 @@ struct s3_lte_srb1_session {
 	uint32_t ul_count[2];	/* Next UL PDCP COUNT on SRB1, SRB2 */
 	/* The owner can send on SRB2; else ULInformationTransfer stays on SRB1. */
 	bool srb2_tx;
-	uint8_t followup_kind, followup_srb, followup_sn, followup_size;
+	uint8_t followup_kind, followup_srb, followup_size;
 	uint8_t followup[S3_LTE_SRB_FOLLOWUP_BYTES];
 	uint8_t nas_pdu[S3_LTE_NAS_SEC_PLAIN_BYTES];	/* Aligned copy of a DL NAS PDU */
 };

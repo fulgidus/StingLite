@@ -6,6 +6,4 @@
 idf_component_register(SRCS "lte_netif.c"
                        INCLUDE_DIRS "include"
                        REQUIRES lte_ue esp_netif lwip esp_event
-                       PRIV_REQUIRES esp_sdr sdr_os lte_phy)
-# lte_phy_internal.h (the PHY worker's start) is not in lte_phy's public include folder.
-target_include_directories(${COMPONENT_LIB} PRIVATE ${CMAKE_CURRENT_LIST_DIR}/../../common/lte_phy)
+                       PRIV_REQUIRES sdr_os)

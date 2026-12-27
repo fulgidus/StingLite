@@ -46,15 +46,15 @@ int scan_band(int32_t khz)
 
 int scan_init(float *mem)
 {
-	/* The S3 FFT kernel's 64-bit loads drop the low address bits: its buffers must be 8-byte aligned (malloc: 4). */
-	float *p = mem ? mem : aligned_alloc(16, sizeof(float) * CS_PSS_FLOATS);
-	float *w = mem ? mem + CS_PSS_FLOATS : aligned_alloc(16, sizeof(float) * CS_PSS_FLOATS);
-	g_x0 = mem ? mem + 2 * CS_PSS_FLOATS : malloc(sizeof(float) * 4 * 1024);
+	/* The FFT's vector loads drop the low address bits. */
+	float *w = mem ? mem : aligned_alloc(16, sizeof(float) * CS_PSS_FLOATS);	/* the largest first */
+	g_x0 = mem ? mem + CS_PSS_FLOATS : malloc(sizeof(float) * 4 * 1024);
+	float *p = mem ? g_x0 + 4 * 1024 : malloc(sizeof(float) * CS_PSS_REFS);
 	if (!p || !w || !g_x0) return -ENOMEM;
 	scan_work[0] = w;
 	scan_work[1] = g_x0;
 	g_x1 = g_x0 + 2 * 1024;
-	pss_init(p, w);
+	pss_init((int16_t *)p, w);
 	return sdr_phy_worker_start_on(0); /* the SIB1 decoder hands FFTs to the other core */
 }
 
@@ -86,6 +86,8 @@ static int32_t ppb_for(int32_t ppb, float cfo_hz, int32_t khz)
 {
 	return ppb - (int32_t)lroundf(cfo_hz * 1e9f / hz_of(khz));
 }
+
+static bool unclear;	/* a PSS stood out, but its SSS did not tell the cell */
 
 /* The cells of one burst (each root over CS_PSS_MIN, identified by its SSS) into found (by PCI, the best kept). */
 static int burst_cells(const struct esp_sdr_rx_burst *b, uint64_t t0, int shifts, struct cell *found, int n,
@@ -120,6 +122,7 @@ static int burst_cells(const struct esp_sdr_rx_burst *b, uint64_t t0, int shifts
 			  id.pss.metric, id.pss.cfo_hz, id.sss.metric, id.sss.second, id.pci, id.sss.sf, id.sss.layout,
 			  id.half, !sure ? "rejected" : fabsf(id.pss.cfo_hz) > raster_half_hz ? "other raster point" :
 			  sure == 2 ? "cell" : "weak (needs a MIB)");
+		unclear |= !sure && fabsf(id.pss.cfo_hz) <= raster_half_hz / 4;
 		if (!sure || fabsf(id.pss.cfo_hz) > raster_half_hz) continue;
 		const float *x = id.half ? g_x1 : g_x0;
 		float e = 0;
@@ -251,7 +254,7 @@ static int read_mib(struct cell *c, uint64_t *frame_start, struct esp_sdr_rx_bur
 	return 0;
 }
 
-#if CONFIG_LTE_PHY_ANY_CELL /* else (apps/mhz20) up to the MIB: the 10 MHz SIB1 decoder is built for one cell */
+#if CONFIG_LTE_PHY_ANY_CELL /* else (the 20 MHz phone's search) up to the MIB: the 10 MHz SIB1 decoder is built for one cell */
 /* SIB1: subframe 5 of even frames. */
 static void read_sib1(struct cell *c, uint64_t frame_start, struct esp_sdr_rx_burst *b, struct sib1_sched *sched)
 {
@@ -522,7 +525,9 @@ int scan_run(const int32_t (*ranges)[2], int nranges, int step, int shifts, stru
 				continue;
 			}
 			struct cell found[6];
-			const int k = pss_round(shifts, found, 6);
+			unclear = false;
+			int k = pss_round(shifts, found, 6);
+			if (k == 0 && unclear) k = pss_round(shifts, found, 6);	/* one SSS alone misses 1 cell in 8 */
 			if (k < 0) uncaptured++; /* the radio gave no burst: this point was not searched */
 			for (int i = 0; i < k && n < max; i++) {
 				/* A cell far off the LO shows at two raster points: the one nearer its offset 0 stays. */

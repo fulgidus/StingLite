@@ -98,7 +98,7 @@ struct lte_netif_config {
 #define LTE_NETIF_CONFIG_DEFAULT()                                                                             \
 	{                                                                                                      \
 		.tower = {.dl_khz = CONFIG_LTE_CELL_DL_MHZ * 1000, .pci = CONFIG_LTE_CELL_PCI,                 \
-			  .bandwidth_mhz = 10},                                                                \
+			  .bandwidth_mhz = LTE_UE_CELL_MHZ},                                                   \
 		.allow_tx = LTE_NETIF_ALLOW_TX_DEFAULT,                                                        \
 		.tx_gain = CONFIG_LTE_NETIF_TX_GAIN,                                                           \
 		.xtal_ppb = LTE_UE_XTAL_PPB,                                                                   \

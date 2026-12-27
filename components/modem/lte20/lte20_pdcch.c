@@ -8,7 +8,7 @@
 
 #include "sdr_os.h"
 
-#include "srsran/phy/common/sequence.h"
+#include "srsran.h"
 
 #include "esp_sdr/dl_decode.h"
 #include "lte_phy_internal.h"
@@ -204,7 +204,6 @@ static void vit_init(void)
 }
 
 void l20_vit_pie(int16_t *m, const int16_t *y, int steps, uint8_t *trace, const int16_t *sign, int16_t *tmp);
-#define l20_vit l20_vit_pie
 
 /* The longest word (format 2, 67 bits) runs one more step at the end: the kernel takes even counts. */
 enum { vit_wrap = 24, vit_steps = dci_max + 2 * vit_wrap + 1 };
@@ -227,7 +226,7 @@ static __attribute__((noinline)) void viterbi(const int16_t *soft, int d, uint8_
 	for (int done = 0; done < steps;) {
 		const int n = MIN(16, steps - done);
 
-		l20_vit(metric, y + 3 * done, n, trace + 64 * done, vit_sign[0][0], tmp);
+		l20_vit_pie(metric, y + 3 * done, n, trace + 64 * done, vit_sign[0][0], tmp);
 		done += n;
 		const int16_t base = metric[0];
 
@@ -408,7 +407,7 @@ static bool parse_order(const uint8_t *b, struct lte20_control *out)
 }
 
 /* 36.212 5.3.3.1.3 at the cell's width (75 or 100 PRB), FDD. */
-static bool parse_1a(const uint8_t *b, uint16_t rnti, int cce, int level, struct lte20_dl_grant *g)
+static bool parse_1a(const uint8_t *b, uint16_t rnti, struct lte20_dl_grant *g)
 {
 	uint32_t start, len;
 	const int r = L20_RIV_BITS;
@@ -420,18 +419,14 @@ static bool parse_1a(const uint8_t *b, uint16_t rnti, int cce, int level, struct
 	if (riv_to_rb(field(b + 2, r), (uint32_t)L20_NPRB, &start, &len)) return false;
 	for (unsigned p = start; p < start + len; p++) prb_set(g, p);
 	(void)prb_done(g);
-	g->format = 1;
 	g->rnti = rnti;
-	g->cce = (uint8_t)cce;
-	g->aggregation = (uint8_t)level;
 	g->mcs = (uint8_t)field(b + 2 + r, 5);
 	g->harq = (uint8_t)field(b + 7 + r, 3);
 	g->ndi = b[10 + r];
 	g->rv = (uint8_t)field(b + 11 + r, 2);
-	g->tpc = (uint8_t)field(b + 13 + r, 2);
 	if (common_rnti(rnti)) {
 		/* QPSK; TBS column 2 or 3 by the TPC field's last bit; I_TBS is the MCS. */
-		const int tbs = g->mcs <= 26U ? srsran_ra_tbs_from_idx(g->mcs, (g->tpc & 1U) ? 3 : 2) : -1;
+		const int tbs = g->mcs <= 26U ? srsran_ra_tbs_from_idx(g->mcs, b[14 + r] ? 3 : 2) : -1;
 
 		g->modulation = 2;
 		if (tbs <= 0) return false;
@@ -443,7 +438,9 @@ static bool parse_1a(const uint8_t *b, uint16_t rnti, int cce, int level, struct
 
 /* 36.212 5.3.3.1.5 at 100 PRB, FDD, two ports: header, 25 allocation bits, TPC 2, HARQ 3, swap, 2 x (MCS 5, NDI,
  * RV 2), precoding 3. */
-static bool parse_2(const uint8_t *b, uint16_t rnti, int cce, int level, struct lte20_dl_grant *g)
+uint8_t lte20_pmi_seen, lte20_pmi_sent;
+
+static bool parse_2(const uint8_t *b, uint16_t rnti, struct lte20_dl_grant *g)
 {
 	enum { P = 4, groups = LTE20_NPRB / P, type1_bits = groups - 3 };
 	const bool on[2] = {!(field(b + 32, 5) == 0U && field(b + 38, 2) == 1U),
@@ -466,37 +463,30 @@ static bool parse_2(const uint8_t *b, uint16_t rnti, int cce, int level, struct 
 		}
 	}
 	if (!prb_done(g) || (!on[0] && !on[1])) return false;
-	g->format = 2;
 	g->rnti = rnti;
-	g->cce = (uint8_t)cce;
-	g->aggregation = (uint8_t)level;
-	g->tpc = (uint8_t)field(b + 26, 2);
 	g->harq = (uint8_t)field(b + 28, 3);
 	g->mcs = (uint8_t)field(b + 32 + 8 * tb, 5);
 	g->ndi = b[37 + 8 * tb];
 	g->rv = (uint8_t)field(b + 38 + 8 * tb, 2);
 	g->precoding = (uint8_t)field(b + 48, 3);
+	if (g->precoding == 5U) g->precoding = (uint8_t)(1U + lte20_pmi_sent);
+	if (g->precoding >= 1U && g->precoding <= 4U) lte20_pmi_seen = (uint8_t)(g->precoding - 1U);
 	g->unsupported = (on[0] && on[1]) || g->precoding > 4U;
 	return mcs_tbs(g);
 }
 
 /* 36.212 5.3.3.1.1. */
-static bool parse_0(const uint8_t *b, uint16_t rnti, int cce, int level, struct lte20_ul_grant *g)
+static bool parse_0(const uint8_t *b, struct lte20_ul_grant *g)
 {
 	if (b[0] != 0U) return false;
 	memset(g, 0, sizeof(*g));
-	g->rnti = rnti;
-	g->cce = (uint8_t)cce;
-	g->aggregation = (uint8_t)level;
 	g->hopping = b[1];
-	g->riv = (uint16_t)field(b + 2, 13);
 	uint32_t rb, nprb;
-	if (riv_to_rb(g->riv, LTE20_NPRB, &rb, &nprb)) return false;
+	if (riv_to_rb(field(b + 2, 13), LTE20_NPRB, &rb, &nprb)) return false;
 	g->rb_start = (uint8_t)rb;
 	g->nprb = (uint8_t)nprb;
 	g->mcs = (uint8_t)field(b + 15, 5);
 	g->ndi = b[20];
-	g->tpc = (uint8_t)field(b + 21, 2);
 	g->dmrs = (uint8_t)field(b + 23, 3);
 	g->cqi = b[26];
 	return true;
@@ -523,11 +513,7 @@ static void dci2_take(struct dci2_job *j, const struct lte20_request *req, struc
 	if (!j->busy) return;
 	l20_job_wait();
 	j->busy = false;
-	if (j->ok) {
-		if (j->rnti == req->rnti && !out->dl_found && parse_2(j->bits, j->rnti, j->cce, j->level, &out->dl)) {
-			out->dl_found = true;
-		}
-	}
+	if (j->ok && j->rnti == req->rnti && !out->dl_found) out->dl_found = parse_2(j->bits, j->rnti, &out->dl);
 }
 
 int lte20_control(const struct esp_sdr_rx_span *span, int start, unsigned sf,
@@ -552,7 +538,7 @@ int lte20_control(const struct esp_sdr_rx_span *span, int start, unsigned sf,
 	if (!l20_resample(span, start, 0, cs->shift, l20.fft[0])) return -ENODATA;
 	l20_fft_start(l20.fft[0]);
 	if (both) have1 = l20_resample(span, start, 1, cs->shift, l20.fft[1]);
-	l20_fft_wait();
+	l20_job_wait();
 	if (have1) l20_fft_start(l20.fft[1]);
 	l20_crs(l20.fft[0], 2U * sf, 0, 0, cs->h0, &cs->first0);
 	l20_crs(l20.fft[0], 2U * sf, 0, 1, cs->h1, &cs->first1);
@@ -576,7 +562,7 @@ int lte20_control(const struct esp_sdr_rx_span *span, int start, unsigned sf,
 #if CONFIG_LTE_PHY_ANY_CELL
 	if (L20_FOUR) { /* ports 2 and 3 from symbol 1, before the PCFICH that also uses them */
 		if (!have1) return -ENODATA;
-		l20_fft_wait();
+		l20_job_wait();
 		l20_crs(l20.fft[1], 2U * sf, 1, 2, cs->h2, &cs->first2);
 		l20_crs(l20.fft[1], 2U * sf, 1, 3, cs->h3, &cs->first3);
 		for (int m = 0; m < L20_NCRS; m++) cs->h2[m] *= cs->rot[1], cs->h3[m] *= cs->rot[1];
@@ -590,7 +576,7 @@ int lte20_control(const struct esp_sdr_rx_span *span, int start, unsigned sf,
 	const int cfi = pcfich(cs, sf, &out->pcfich_quality);
 
 	if (cfi == 0 || out->pcfich_quality < 0.3f) {
-		if (have1 && !joined1) l20_fft_wait();
+		if (have1 && !joined1) l20_job_wait();
 		return -EIO;
 	}
 	out->cfi = (uint8_t)cfi;
@@ -604,7 +590,7 @@ int lte20_control(const struct esp_sdr_rx_span *span, int start, unsigned sf,
 	const bool have2 = cfi == 3 && l20_resample(span, start, 2, cs->shift, l20.fft[2]);
 
 	cs->erased2 = cfi == 3 && !have2;
-	if (have1 && !joined1) l20_fft_wait();
+	if (have1 && !joined1) l20_job_wait();
 	if (cfi >= 2 && !have1) return -ENODATA;
 	if (have2) l20_fft_start(l20.fft[2]);
 
@@ -632,7 +618,7 @@ int lte20_control(const struct esp_sdr_rx_span *span, int start, unsigned sf,
 	}
 	rate_order(dci_bits + 16, s->order[0]);
 	rate_order(dci2_bits + 16, s->order[1]);
-	if (have2) l20_fft_wait();
+	if (have2) l20_job_wait();
 
 	/* Candidates: common space, then the C-RNTI UE space (36.213 9.1.1). */
 	struct { uint8_t cce, level; bool ue; } list[6 + 22] = {0};
@@ -693,16 +679,16 @@ int lte20_control(const struct esp_sdr_rx_span *span, int start, unsigned sf,
 		if (decode(s, list[i].cce, list[i].level, dci_bits, bits, &rnti, l20.trace)) {
 			if (rnti == req->rnti && want_dl && !common_only && parse_order(bits, out)) {
 			} else if (rnti == req->rnti && want_dl && !out->dl_found &&
-				   parse_1a(bits, rnti, list[i].cce, list[i].level, &out->dl)) {
+				   parse_1a(bits, rnti, &out->dl)) {
 				out->dl_found = true;
 			} else if (rnti == req->rnti && want_ul && !out->ul_found && !common_only &&
-				   parse_0(bits, rnti, list[i].cce, list[i].level, &out->ul)) {
+				   parse_0(bits, &out->ul)) {
 				out->ul_found = true;
 			}
 		}
 		if (two && job.trace == NULL && !out->dl_found &&
 		    decode(s, list[i].cce, list[i].level, dci2_bits, bits, &rnti, l20.trace)) {
-			if (rnti == req->rnti && parse_2(bits, rnti, list[i].cce, list[i].level, &out->dl)) {
+			if (rnti == req->rnti && parse_2(bits, rnti, &out->dl)) {
 				out->dl_found = true;
 			}
 		}

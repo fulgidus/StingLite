@@ -14,7 +14,7 @@
 #include "esp_sdr_priv.h"
 
 /* A burst's words, past the engine's settling ones. */
-#define BURST_WORDS (__esp_sdr_bank_start + DUMP_FIRST_WORD)
+#define BURST_WORDS __esp_sdr_bank_start
 
 static int lpf_code = ESP_SDR_RX_LPF_AUTO;
 static int gain_index = ESP_SDR_RX_GAIN_AUTO;

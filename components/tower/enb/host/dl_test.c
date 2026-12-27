@@ -102,13 +102,13 @@ static void test_pbch(void)
 	const float gain = (float)cell.peak / fmaxf(p0, p5);
 	const struct enb_mib mib = {.nprb = 50, .phich_ext = ENB_PHICH_EXT, .phich_res = ENB_PHICH_RES, .ports = 2};
 	store_lut(gain * base, lut);
-	CHECK(enb_pbch_live_init(&lv, NULL, &mib, ENB_PCI, gain) == 0, "live PBCH");
-	enb_pbch_live_mix_i16(&lv, 0, ENB_SF_OUT, nib, lut, 511, iq);
+	CHECK(enb_pbch_live_init(&lv, &mib, ENB_PCI, gain) == 0, "live PBCH");
+	overlay(&lv, nib, lut, ENB_SF_OUT);
 	CHECK((got = sfn_of(&m)) == -1, "the stored part alone has a MIB, SFN %d", got);
 	for (int k = 0; k < count; k++) {
 		seed = k < count - 3 ? 1 : (unsigned)(k - count + 5);
 		CHECK(enb_pbch_live_set_sfn(&lv, sfns[k]) == 0, "SFN %d", sfns[k]);
-		enb_pbch_live_mix_i16(&lv, 0, ENB_SF_OUT, nib, lut, 511, iq);
+		overlay(&lv, nib, lut, ENB_SF_OUT);
 		CHECK((got = sfn_of(&m)) == sfns[k], "live SFN %d: %d", sfns[k], got);
 	}
 	seed = 1;

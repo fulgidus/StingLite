@@ -19,7 +19,7 @@ enum {
 
 enum {
 	cause_unknown_ue = 9,		/* EMM: UE identity cannot be derived by the network */
-	cause_no_cells = 15,		/* EMM: no suitable cells in tracking area */
+	cause_not_allowed = 11,		/* EMM: PLMN not allowed: a phone that is not ours does not try this one again */
 	cause_no_cs_now = 39,		/* EMM: CS service temporarily not available */
 	cause_unknown_apn = 27,		/* ESM */
 };
@@ -44,6 +44,7 @@ static int integrity(const uint8_t key[16], uint32_t count, uint8_t bearer, bool
 static int cipher(const struct tower_link *t, const uint8_t key[16], uint32_t count, uint8_t bearer,
 		  uint8_t direction, uint8_t *data, size_t size)
 {
+	if (key != t->k_enc && t->as.state != S3_LTE_AS_SEC_ACTIVE) return -EACCES;	/* no AS keys (yet, or any more) */
 	return t->eea == S3_LTE_EEA2 ? s3_lte_eea2(key, count, bearer, direction, data, 8 * size, data) : 0;
 }
 
@@ -203,10 +204,10 @@ static void take_apn(struct tower_link *t, const uint8_t *ie)
 }
 
 /* The UE's address: the first card's, the last octet counts on. */
-static void ue_address(const struct tower_link *t, uint8_t ip[4])
+static void ue_address(const struct tower_net *net, unsigned who, uint8_t ip[4])
 {
-	memcpy(ip, t->net->ue_ip, 4);
-	ip[3] = (uint8_t)(ip[3] + t->who);
+	memcpy(ip, net->ue_ip, 4);
+	ip[3] = (uint8_t)(ip[3] + who);
 }
 
 /* Attach Accept with the Activate Default EPS Bearer Context Request (TS 24.301 8.2.1, 8.3.6) at p. A combined
@@ -220,8 +221,13 @@ static size_t attach_accept(const struct tower_link *t, uint8_t *p)
 				plmn[0], plmn[1], plmn[2], net->tac[0], net->tac[1], 0, 0 /* ESM size */,
 				TOWER_EBI << 4 | 2, t->pti, 0xc1, 1, 9 /* QCI */};
 	uint8_t pdn[] = {5, 1 /* IPv4 */, 0, 0, 0, 0, 0x58, 50 /* ESM cause: IPv4 only */};
-	ue_address(t, pdn + 2);
+	ue_address(net, t->who, pdn + 2);
+#ifdef TOWER_HOST	/* ... and the IPv4 link MTU (container 0x0010, TS 24.008 10.5.6.3) */
+	const uint8_t pco[] = {0x27, 13, 0x80, 0x00, 0x0d, 4, net->ip[0], net->ip[1], net->ip[2], net->ip[3],
+			       0x00, 0x10, 2, TOWER_HOST_MTU >> 8, TOWER_HOST_MTU & 0xff};
+#else
 	const uint8_t pco[] = {0x27, 8, 0x80, 0x00, 0x0d, 4, net->ip[0], net->ip[1], net->ip[2], net->ip[3]};
+#endif
 	const uint8_t tail[] = {0x50, 11, 0xf6 /* GUTI */, plmn[0], plmn[1], plmn[2], net->mme[0], net->mme[1],
 				net->mme[2], net->tmsi[0], net->tmsi[1], net->tmsi[2],
 				(uint8_t)(net->tmsi[3] + t->who)};
@@ -320,7 +326,7 @@ int tower_attach_initial(struct tower_link *t, const struct tower_sub *subs, uns
 			*ksi = ((p[2] >> 4 & 7) + 1) % 7;	/* One the UE does not use (5.4.2.2) */
 			return (int)who;
 		}
-		refuse(t, 0x44, imsi && !failed ? cause_no_cells : cause_unknown_ue);
+		refuse(t, 0x44, imsi && !failed ? cause_not_allowed : cause_unknown_ue);
 	} else if (type == 0x45) {
 		detach(t, p);
 	} else if (type == 0x48) {				/* TAU: with cause 9 the UE attaches again itself */
@@ -540,13 +546,12 @@ static size_t reset(uint8_t *tcp, size_t segment, uint32_t pseudo)
 
 /* Turn an IPv4 packet from the UE into the answer: ping and DNS at the tower, else a refusal, for which the head of a
  * longer packet is enough. Returns its size, 0 for none. IPv6 gets none: the UE has no such address. */
-static size_t answer_ip(const struct tower_link *t, uint8_t *ip, size_t size, size_t capacity)
+size_t tower_answer_ip(const struct tower_net *net, unsigned who, uint8_t *ip, size_t size, size_t capacity)
 {
-	const struct tower_net *net = t->net;
 	enum { header = 20, icmp = 1, tcp = 6, udp = 17 };
 	const size_t total = be16(ip + 2);
 	uint8_t ue[4];
-	ue_address(t, ue);
+	ue_address(net, who, ue);
 	if (size < header + 20 && size < total) return 0;
 	if (size < header + 8 || ip[0] != 0x45 || total < header + 8 || (be16(ip + 6) & 0x3fffU) ||
 	    checksum(ip, header, 0) || memcmp(ip + 12, ue, 4) || ip[16] >= 224 /* multicast, broadcast */) {
@@ -559,6 +564,18 @@ static size_t answer_ip(const struct tower_link *t, uint8_t *ip, size_t size, si
 	const uint32_t pseudo = be16(ip + 12) + be16(ip + 14) + be16(ip + 16) + be16(ip + 18) + ip[9] + (uint32_t)n;
 	memcpy(was, ip + 16, 4);
 	memcpy(port, body, 2);
+#ifdef TOWER_HOST
+	/* Internet through the PC, while its program runs (tower_host.h): a whole packet that is for neither the cell
+	 * nor its subnet goes there, and so does a DNS question to the cell about another name than its own. */
+	bool asks = us && whole && ip[9] == udp && total > 40 && be16(body + 2) == 53;
+	size_t dot = 40;	/* behind the IP, UDP and DNS headers: the name */
+	while (asks && dot < total && ip[dot]) dot += 1U + ip[dot];
+	asks = asks && dot < total && !(dot - 40 == strlen(net->host) && !strncasecmp((const char *)ip + 40, net->host, dot - 40));
+	if (tower_host_on() && whole && (asks || memcmp(ip + 16, net->ip, 3))) {
+		tower_host_up(ip, total);
+		return 0;
+	}
+#endif
 	if (us && ip[9] == icmp && body[0] == 8) {
 		if (!whole || body[1] || checksum(body, n, 0)) return 0;
 		body[0] = 0;
@@ -607,7 +624,7 @@ static size_t answer_ip(const struct tower_link *t, uint8_t *ip, size_t size, si
 static int ul_drb(struct tower_link *t, uint8_t *pdu, size_t size)
 {
 	struct tower_bearer *rb = &t->rb[TOWER_DRB_LCID - 1];
-	if (!(t->done & done_reconf)) return -EPROTO;
+	if (!(t->done & done_reconf) || t->state >= TOWER_ATTACH_CLOSING) return -EPROTO;
 	if (size < 3 || !(pdu[0] & 0x80U)) return -EBADMSG;	/* PDCP control: nothing for us */
 	const uint32_t count = s3_lte_pdcp_count_estimate(rb->ul_count, be16(pdu), 12);
 	if (count - rb->ul_count >= 2048) return -EACCES;	/* An old SN (TS 36.323 5.1.2.1.2) */
@@ -616,7 +633,7 @@ static int ul_drb(struct tower_link *t, uint8_t *pdu, size_t size)
 	if (rc) return rc;
 	if (size >= 6 && ip[0] == 0x45 && be16(ip + 2) > size - 2 && be16(ip + 2) <= TOWER_SDU_BYTES - 2) return -EAGAIN;
 	rb->ul_count = count + 1U;
-	const size_t n = answer_ip(t, ip, size - 2, TOWER_SDU_BYTES - 2), all = t->waiting + 2 + n;
+	const size_t n = tower_answer_ip(t->net, t->who, ip, size - 2, TOWER_SDU_BYTES - 2), all = t->waiting + 2 + n;
 	if (!n) return 0;
 	if (rank(ip) == 2 && all > TOWER_REFUSAL_BYTES) return 0;
 	put16(pdu, (unsigned)n);
@@ -724,6 +741,15 @@ int tower_attach_dl(struct tower_link *t, uint8_t *mac, size_t size)
 {
 	enum { am = 2 };
 	if (!t || !mac || size < 16) return -EINVAL;
+#ifdef TOWER_HOST	/* The PC's next packet for this phone, when nothing else waits */
+	if (!t->waiting && !t->tx.size && t->state == TOWER_ATTACH_ACTIVE) {
+		uint8_t ue[4];
+		ue_address(t->net, t->who, ue);
+		const size_t n = tower_host_down(ue, t->queue + 2, TOWER_SDU_BYTES - 2);
+		put16(t->queue, (unsigned)n);
+		t->waiting = n ? (uint16_t)(2 + n) : 0;
+	}
+#endif
 	uint8_t *rlc = work(t), lcid = 0;
 	size_t room = size - (size > 130 ? 4 : 3);		/* tower_mac_dl_srb1's subheaders */
 	if (room > TOWER_SDU_BYTES) room = TOWER_SDU_BYTES;
@@ -752,8 +778,7 @@ int tower_attach_dl(struct tower_link *t, uint8_t *mac, size_t size)
 		to = t->tx.end[k];
 		t->tx.resend &= (uint16_t)~(1U << k);
 		/* Poll on whatever empties the buffers (TS 36.322 5.2.2). */
-		const bool poll = !t->tx.resend && t->tx.end[t->tx.pdus - 1U] == t->tx.size;
-		n = tower_rlc_amd((t->tx.first + k) & 1023U, poll, t->tx.sdu + from, to - from, rlc, room);
+		n = tower_rlc_amd((t->tx.first + k) & 1023U, !t->tx.resend && t->tx.end[t->tx.pdus - 1U] == t->tx.size, t->tx.sdu + from, to - from, rlc, room);
 		rlc[0] |= (from ? 0x10U : 0) | (to < t->tx.size ? 0x08U : 0);	/* FI */
 	}
 	if (n <= 0) return n;

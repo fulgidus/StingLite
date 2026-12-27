@@ -1,7 +1,7 @@
 # Getting started
 
 Two ways in: **with just a board** (the cell scanner: receive only, no SIM, works anywhere), then **with a lab**
-(signing in, sockets, 20 MHz, the test cell: transmits, lab only).
+(signing in, sockets, 20 MHz, the test cells for 4G and 5G: transmits, lab only).
 
 ## With just a board: the cell scanner
 
@@ -78,20 +78,21 @@ starts with a ±50 kHz search (any board), then narrows to ±15 kHz once the cry
 
 ### The cell
 
-A 10 MHz build signs in on one frequency only (the 20 MHz console looks for its cell itself). Out of the box that is a
+A build signs in to cells of one width: 10 MHz, or 20 MHz with `LTE_CELL_20MHZ=1` in the environment (experimental). On a
+cell of the other width the console says which build it needs. A 10 MHz build knows one frequency; out of the box that is a
 made-up **example cell** at the band centre: it builds and starts, but finds no cell. Put your cell's frequency in
 first ("Your cell" below).
 
-| | 10 MHz (example `apps/lte_sockets`) | 20 MHz (`apps/mhz20`, experimental) |
+| | 10 MHz (the default) | 20 MHz (`LTE_CELL_20MHZ=1`, experimental) |
 |---|---|---|
-| Band | band 1 (example: 2140 / 1950 MHz, EARFCN 300) | any FDD band the S3 tunes (lab: band 7); downlink found by a scan or given on the console, uplink from SIB1's band |
+| Band | band 1 (example: 2140 / 1950 MHz, EARFCN 300) | any FDD band the S3 tunes (lab: band 7); downlink found by a scan or named in the build, uplink from SIB1's band |
 | Cell number (PCI) | any: found on the chip (reference signals), tables made on the chip | any: found on the chip (PSS/SSS), tables made on the chip |
 | Bandwidth | 50 PRB (10 MHz) | 100 PRB (20 MHz) |
 | Ports, PHICH | two ports, normal CP, PHICH normal, Ng = 1 | two ports, normal CP, PHICH normal, any Ng (from the MIB) |
 | Network code (PLMN) | read from the cell | read from the cell |
 | Random access | read from the cell: preamble made on the chip for its root sequence and zone (any), kept in the `prach` flash partition; PRACH configurations 0-15 (format 0) | the same; SIB2 read again when SIB1's valueTag changes |
 
-On the 10 MHz cell the preamble follows the cell: the first sign-in after a change makes it (about a second,
+The preamble follows the cell: the first sign-in after a change makes it (about a second,
 once; the console says "preamble made for the tower's settings") and the next sign-in uses it.
 
 ### The `private/` folder
@@ -103,7 +104,8 @@ yours, and **never commit or publish your real ones** (`git update-index --skip-
 ```
 private/
 ├── lab_cell/                your cell (next section)
-│   └── sdkconfig.cell       its values: frequencies, crystal
+│   ├── sdkconfig.cell       a 10 MHz cell's values: frequencies, crystal
+│   └── sdkconfig.cell20     a 20 MHz cell's, if you have one
 ├── sim/profile.txt          your SoftSIM profile, one line of hex ("The SIM" below)
 ├── board_mac                optional: your board's MAC, so the lab scripts find its port
 └── privacy_terms.txt        optional: words scripts/lab/privacy_scan.sh must never find in public files
@@ -120,7 +122,7 @@ Steps:
 
 ### Your cell
 
-The 10 MHz cell's frequencies are build settings (`menuconfig` → "LTE cell and board"; `apps/mhz20` needs none of this).
+The 10 MHz cell's frequencies are build settings (`menuconfig` → "LTE cell and board").
 Keep yours in `private/lab_cell/sdkconfig.cell`, unpublished (whole MHz; one setting per line, no comments after a value):
 
 ```
@@ -128,7 +130,14 @@ CONFIG_LTE_CELL_DL_MHZ=2140
 CONFIG_LTE_CELL_UL_MHZ=1950
 ```
 
-Only if you need them:
+A 20 MHz build finds the cell by itself, but signs in only to the frequencies you allow (kHz, comma separated), in
+`private/lab_cell/sdkconfig.cell20`; the others it only prints. Or name one cell, then it does not search:
+
+```
+CONFIG_LTE_CELL_JOIN_KHZ="2650000"
+```
+
+(`CONFIG_LTE_CELL_DL_MHZ=2650` names it.) Only if you need them:
 
 | Setting | What |
 |---|---|
@@ -136,8 +145,8 @@ Only if you need them:
 | `CONFIG_LTE_BOARD_XTAL_PPB` | The crystal correction, instead of the scanner's stored value |
 
 Then build with `LTE_SOCKETS_LAB=1` in the environment, in a new build folder: the build adds `sdkconfig.lab` (the
-radio may transmit) and `private/lab_cell/sdkconfig.cell`, and stops without them (`MHZ20_LAB=1` for `apps/mhz20`
-adds only `sdkconfig.lab`).
+radio may transmit) and `private/lab_cell/sdkconfig.cell`, and stops without them. For a 20 MHz cell add
+`LTE_CELL_20MHZ=1`: the build then takes `sdkconfig.cell20`.
 `scripts/lab/build.sh` does this for the lab builds.
 
 ### The SIM
@@ -174,8 +183,11 @@ Without `LTE_SOCKETS_LAB` the build is for the example cell, with transmit off. 
 - **"Board: crystal correction"** (`LTE_BOARD_XTAL_PPB`, in "LTE cell and board"). The default 0 means auto:
   the value the scanner stored on this board. See "Crystal correction" below.
 
-For the 20 MHz test console: the same steps in `apps/mhz20` with `MHZ20_LAB=1`; its transmit setting is in
-`menuconfig` → "mhz20" → "The radio may transmit".
+For a 20 MHz cell: the same steps with `LTE_CELL_20MHZ=1` too, in another build folder.
+
+**Transmit step at 20 MHz** (`LTE_NETIF_TX_GAIN`, default 14): it fits our cable. When yours loses more, the board hears
+the cell but sign-ins end with "the tower gave no uplink turn" or "no data connection": go up one or two steps at a time,
+to 17 at most; on a short cable with little attenuation go down. An existing build folder keeps its old value.
 
 ### Run it
 
@@ -198,19 +210,17 @@ lte_sockets: done: lookup OK, udp OK, tcp OK, after link loss OK
 
 Typical: an address after 5 to 10 s. Failed sign-ins in between are normal; the library retries by itself.
 
-20 MHz: in `apps/mhz20`, after loading the SIM, type `a20 attach 8 4 10000 i-am-cabled` in the same window (8 tries per
-cell; the last word confirms the board is cabled). It starts on the last cell that worked, else it scans (about half a
-minute, or some 5 minutes when no carrier is on a whole MHz) and tries the 20 MHz cells it hears, the strongest first. It
-reads each cell's settings by itself and prints how far each try got. To name the cell, put its downlink in MHz before
-the last word: `a20 attach 8 4 10000 2650 i-am-cabled`.
+On a 20 MHz cell the board starts with the last cell that worked, else it scans (about half a minute, or some 5 minutes
+when no carrier is on a whole MHz) and tries the cells you allow, the strongest first. Each try ends with a line
+`a20: attempt ... stage=...` that says how far it got.
 
 ### Crystal correction
 
 The radio's frequency comes from the board's 40 MHz crystal, which is off by some ppm on every board.
 
-**Auto (the default).** Leave `LTE_BOARD_XTAL_PPB` (and `MHZ20_XTAL_PPB` for the 20 MHz console) at 0. Run the
-scanner once on the board, near any LTE cell or in the lab: it stores the board's value. `lte_sockets`, your own
-app on `lte_netif`, and `mhz20` then start from it. With nothing stored they use 0.
+**Auto (the default).** Leave `LTE_BOARD_XTAL_PPB` at 0. Run the scanner once on the board, near any LTE cell or in the
+lab: it stores the board's value. `lte_sockets` and your own app on `lte_netif` then start from it. With nothing stored
+they use 0.
 
 **Manual.** Any other value wins over the stored one. To find it by hand, if sign-ins never get past "no tower
 found" or "the tower gave no uplink turn":
@@ -224,7 +234,7 @@ The line only appears when the error is under about 5 kHz (2.4 ppm). If it never
 off: try values 2000 apart (2000, -2000, 4000, -4000, ... up to about ±20000) until it does, then use the rule
 above.
 
-The 20 MHz console adjusts by itself within about ±2 ppm of its starting value (stored, or `MHZ20_XTAL_PPB`).
+A 20 MHz build adjusts by itself within about ±2 ppm of its starting value and stores what it learned.
 
 ### When it does not work
 
@@ -241,7 +251,7 @@ The 20 MHz console adjusts by itself within about ±2 ppm of its starting value 
 ## The test cell
 
 `apps/cell_tower` makes one ESP32-S3 a small LTE test cell. It is experimental: what works and what does not is in the
-[README](../README.md#a-test-cell-on-one-board-lab).
+[README](../README.md#progress).
 
 > **Shielded lab or licence only.** The board sends nothing until it is built with `CELL_TOWER_LAB=1` **and** gets a
 > start command. Cable it first. Phones on this cell cannot
@@ -291,5 +301,95 @@ auth: RES verified (1), frame ...
 attach: complete, the UE has its address (1), frame ...
 ```
 
-The checks that need no radio run on a Linux PC: `components/tower/core/host/build.sh run` (sign-in) and
-`components/tower/enb/host/run.sh` (radio side).
+**Internet for that phone, through a PC.** The lab build can hand the phone's packets to a computer on the board's USB
+cable. After the start line, close the terminal and run this from the repository root (Python 3.8 or newer, `pip install pyserial`):
+
+```sh
+python3 scripts/lab/internet.py /dev/ttyACM0
+```
+
+The phone then reaches what the computer reaches: slowly, about 6 kB/s down and 4 kB/s up. Nobody reaches the phone from
+outside. Ctrl-C ends it.
+
+## The 5G cell and phone
+
+`apps/nr_cell` is a small 5G test cell, `apps/nr_phone` a 5G phone, still work in progress. How far each is:
+[README](../README.md#progress). Both use one frequency: 2140 MHz down, 1950 MHz up (band n1).
+
+> **Shielded lab or licence only**, as for the 4G test cell above, with the same rules: cable first, test devices and
+> test SIMs only, **no calls to anybody, also no emergency calls**.
+
+Run the scanner once on each board first: both use the crystal value it stores. Then build and flash, each on its own board:
+
+```sh
+cd apps/nr_cell                              # the cell
+export NR_CELL_LAB=1                         # transmit allowed: lab only
+idf.py set-target esp32s3
+idf.py -p <port of the cell> build flash
+```
+
+```sh
+cd apps/nr_phone                             # the phone
+export NR_PHONE_LAB=1                        # transmit allowed: lab only
+idf.py set-target esp32s3
+idf.py -p <port of the phone> build flash
+```
+
+Without these settings the cell refuses to start and the phone only listens. Set them before the first `set-target`, in a
+new build folder.
+
+**Start the cell** with one line, as the 4G cell: `r <IMSI> <K, 32 hex digits> <OPc, 32 hex digits>`, up to three cards on
+the line. It takes cards of a test network only (MCC 001 or 999), refuses all others, falls silent when a
+device without one of its cards tries to join, and stops by itself after 30 minutes.
+
+**The phone** has a prompt, `lte>`. `nr` searches for 5G cells as the scanner does. `sib1 2139.85` looks for the cell and reads its
+settings (nothing is sent). `card <IMSI> <K> <OPc>` gives it a test card, and `signin 2139.85 60 8 15` signs in, pings the cell
+once a second for 60 seconds and signs off (8 and 15 are transmit steps that fit our cable).
+
+### The 5G test call
+
+A call between the S3 phone and a program on the PC, through the S3 cell. The voice is made up: there is no microphone, no
+loudspeaker and no commercial phone in it. The phone codes and decodes speech on the chip while it runs the radio.
+
+You need both boards above, with a cable and attenuators between their antenna ports, both on the PC's USB, and on
+the PC Python 3 with `pyserial` and the speech coder's library (Debian, Ubuntu: `sudo apt install libopencore-amrnb0`).
+
+1. Build the phone with the call, in a new build folder: `export NR_PHONE_LAB=1 NR_PHONE_VOICE=1`, then as above. This build
+   downloads the speech coder [opencore-amr](https://sourceforge.net/projects/opencore-amr) once and checks it.
+2. Start the cell with a test card. This one is made up, with the published test keys of 3GPP TS 35.208. From the
+   repository root:
+
+   ```sh
+   CARD="001010000000001 465b5ce8b199b49faa5f0a2ee238a6bc cd63cb71954a9f4e48a5994e37a02baf"
+   LAB_BOARD_MAC=<MAC of the cell> python3 scripts/lab/board.py cmd -t 5 "r $CARD"
+   ```
+
+   `board.py` (Linux only) finds the port by the board's MAC, which is part of the port's name in `/dev/serial/by-id/`, and does
+   not reset the board. The cell answers with a line that ends in `start 0`.
+3. Let the PC take the port, and leave it running: `python3 scripts/lab/call_far.py <port of the cell>`
+4. In a second terminal, let the phone sign in and call for 60 seconds:
+
+   ```sh
+   CARD="001010000000001 465b5ce8b199b49faa5f0a2ee238a6bc cd63cb71954a9f4e48a5994e37a02baf"
+   LAB_BOARD_MAC=<MAC of the phone> python3 scripts/lab/board.py cmd -t 150 "card $CARD" "voice 4" "signin 2139.85 60 8 15"
+   ```
+
+The PC prints `call: taken`, and at the end how many frames came, how many were lost or late, and where it saved what a
+listener would have heard (`.build/calls/`, never part of the repository).
+
+## Tests on a PC
+
+They need no board and send nothing. Linux, a C compiler with 32-bit support (`gcc-multilib`); with `tshark` and Python's
+`cryptography` more is checked. From the repository root:
+
+| Script | What |
+|---|---|
+| `components/common/lte_sec/host/build.sh run` | Keys and ciphers against published values |
+| `components/modem/lte_ue/host/srb1_loss_test.sh`, `phone10_sim.sh`, `mhz20_sim.sh` | The 4G phone: lost messages, and whole links in a simulation |
+| `components/tower/core/host/build.sh run`, `inet_test.sh`, `components/tower/enb/host/run.sh` | The 4G cell: sign-in, internet, radio side |
+| `components/common/nr_l3/host/run.sh` | 5G messages, keys, phone and cell against each other |
+| `components/modem/nr_ue/host/run.sh` | The 5G phone's access and sign-in against the cell's code |
+
+The checks on GitHub run these. Three more are optional and not run there: `components/common/nr/host/run.sh` needs recordings
+of 5G cells and `components/tower/nr/host/run.sh` srsRAN 4G's source and build (it judges the 5G cell's signals), which are not
+in the repository; `components/tower/core/host/inet_sim.py` tests `internet.py` with a made-up phone and needs `sudo`.

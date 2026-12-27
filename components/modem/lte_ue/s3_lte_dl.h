@@ -211,6 +211,8 @@ struct s3_lte_ded {
 	uint8_t sr_index;	/* I_SR */
 	uint16_t sr_resource;	/* n(1)PUCCH,SRI */
 	uint16_t cqi_resource, cqi_pmi_index, ri_index;
+	uint8_t aperiodic;	/* cqi-ReportModeAperiodic + 1, 0 not in it */
+	uint16_t beta;		/* PUSCH beta offsets (ACK, RI, CQI; 4 bits each), 0 not in it */
 };
 
 struct s3_lte_rrc_rrcd {

@@ -1,51 +1,51 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
-/* Host check of lte_regs_make() (components/common/lte_phy/cell_regs.c) against srsRAN's tables: 50 PRB PCI 1
- * (ref/ref_regs50.h) and 100 PRB PCI 2 (ref/ref_regs100.h), both two ports, Ng 1. Prints ok or the first differences:
+/* Host check of lte_regs_make() (components/common/lte_phy/cell_regs.c) against srsRAN's srsran_regs_init(): the counts and
+ * CRC-32s of its PHICH and PDCCH REG lists, two ports, normal PHICH duration, Ng 1:
  *   cc -I components/common/lte_phy -I components/common/lte_phy/include -I <dir with an empty sdkconfig.h>
  *      scripts/test_cell_regs.c components/common/lte_phy/cell_regs.c */
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
-
-#define cell_pdcch_regs ref10
-#define cell_pdcch_nregs nref10
-#include "ref/ref_regs50.h"
-#undef cell_pdcch_regs
-#undef cell_pdcch_nregs
-#include "ref/ref_regs100.h"
 #include <string.h>
+
 #include "esp_sdr/dl_decode.h"
 
-static int check(const char *name, const uint16_t *got, const uint16_t *nget, const uint16_t *const ref[3],
-		 const uint16_t nref[3])
+static uint32_t crc(const uint16_t *regs, unsigned n)
 {
-	int bad = 0;
-	for (int c = 0; c < 3; c++) {
-		if (nget[c] != nref[c]) printf("%s CFI %d: %u REGs, want %u\n", name, c + 1, nget[c], nref[c]), bad++;
-		for (int i = 0; i < nref[c] && i < nget[c]; i++)
-			if (got[c * 800 + i] != ref[c][i]) {
-				printf("%s CFI %d REG %d: %u, want %u\n", name, c + 1, i, got[c * 800 + i], ref[c][i]);
-				bad++;
-				break;
-			}
+	uint32_t c = ~0U;
+	for (unsigned i = 0; i < 2 * n; i++) {
+		c ^= regs[i / 2] >> 8 * (i % 2) & 255U;
+		for (int k = 0; k < 8; k++) c = c >> 1 ^ (c & 1U ? 0xedb88320U : 0);
 	}
-	return bad;
+	return ~c;
 }
 
 int main(void)
 {
+	static const struct {
+		int prb, pci;
+		unsigned groups;
+		uint32_t phich;
+		uint16_t count[3];
+		uint32_t pdcch[3];	/* CFI 1, 2, 3 */
+	} want[] = {
+		{50, 1, 7, 0xf1de4038, {72, 225, 369}, {0x68e1c63c, 0x032b834c, 0x76afd960}},
+		{100, 2, 13, 0x03e1374b, {153, 450, 756}, {0x06d6a2b1, 0x75fe9efb, 0xa904ab4a}},
+	};
+	static const uint16_t pcfich100[] = {12, 312, 612, 912};
 	static uint16_t out[3 * 800], phich[25][3];
-	static const uint16_t phich50[][3] = CELL_PHICH_REGS;
 	struct lte_regs r = {.phich = phich, .pdcch = {out, out + 800, out + 1600}, .cap = 800};
-	const uint16_t *r10[3] = {ref10[0], ref10[1], ref10[2]};
-	const uint16_t *r20[3] = {l20_pdcch_regs_cfi1, l20_pdcch_regs_cfi2, l20_pdcch_regs_cfi3};
-	int bad = lte_regs_make(CELL_TAB_PCI, 50, 2, false, &r) != 0;
-	bad += check("50 PRB", out, r.nregs, r10, nref10);
-	bad += r.phich_groups != 7 || memcmp(phich, phich50, sizeof(phich50)) != 0;
-	bad += lte_regs_make(L20_TAB_PCI, 100, 2, false, &r) != 0;
-	bad += check("100 PRB", out, r.nregs, r20, l20_pdcch_nregs);
-	bad += r.phich_groups != L20_PHICH_GROUPS || memcmp(phich, l20_phich_regs, sizeof(l20_phich_regs)) != 0;
-	bad += memcmp(r.pcfich, l20_pcfich_regs, sizeof(l20_pcfich_regs)) != 0;
+	int bad = 0;
+	for (unsigned k = 0; k < 2; k++) {
+		bad += lte_regs_make(want[k].pci, want[k].prb, 2, false, &r) != 0;
+		bad += r.phich_groups != want[k].groups || crc(phich[0], 3 * want[k].groups) != want[k].phich;
+		for (int c = 0; c < 3; c++) {
+			const bool ok = r.nregs[c] == want[k].count[c] && crc(r.pdcch[c], r.nregs[c]) == want[k].pdcch[c];
+			if (!ok) printf("%d PRB CFI %d: %u REGs, not srsRAN's\n", want[k].prb, c + 1, r.nregs[c]);
+			bad += !ok;
+		}
+	}
+	bad += memcmp(r.pcfich, pcfich100, sizeof(pcfich100)) != 0;
 	puts(bad ? "FAIL" : "ok");
 	return bad != 0;
 }

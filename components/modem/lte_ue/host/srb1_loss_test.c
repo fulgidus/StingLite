@@ -1,16 +1,17 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
-/* Host test of the SRB1 uplink's RLC repair (apps/mhz20): the login's six replies go out on small grants through
- * the calls attach20.c makes (s3_lte_srb1_queue_carry, s3_lte_srb1_acked, s3_lte_srb1_tick, prepare/transmitted)
+/* Host test of the SRB1 uplink's RLC repair (20 MHz): the login's six replies go out on small grants through
+ * the calls lte_ue_20.c makes (s3_lte_srb1_queue_carry, s3_lte_srb1_acked, s3_lte_srb1_tick, prepare/transmitted)
  * to an eNB that is the RLC AM receiver of s3_lte_dl.c. Each AMD PDU is lost in turn (the PHICH said ACK, the eNB
  * never had it), then two in a row, the eNB's STATUS lost too, and a STATUS one reply late; the login must end
- * without the MME's repeat. The old reply handling (credited on the next request) must fail the same losses.
- * Then the repeated Authentication Request: the same RAND gets the stored RES (TS 24.301 5.4.2.4). */
+ * without the MME's repeat. Then the repeated Authentication Request: the same RAND gets the stored RES (TS 24.301 5.4.2.4). */
+#include <errno.h>
 #include <stdio.h>
 #include <string.h>
 
 #include "s3_lte_attach.h"
 #include "s3_lte_dl.h"
 #include "s3_lte_nas.h"
+#include "s3_lte_up.h"
 #include "tower_core.h"
 
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
@@ -29,6 +30,7 @@ static struct {
 } ue;
 static struct s3_lte_rlc_am_rx enb;
 static unsigned got;			/* replies the eNB has, in order */
+static unsigned pdus;			/* new AMD PDUs of the last login */
 
 static void check(bool ok, const char *what)
 {
@@ -64,42 +66,37 @@ static const uint8_t *ul_srb1(const uint8_t *mac, size_t size, size_t *n)
 
 /* One login. drop: bit i loses the i-th new AMD PDU; status_drop: bit j loses the j-th STATUS; late: the STATUS
  * comes this many ms after the poll. Returns the ms when the eNB had all replies, 0 never; *repeats: the MME's. */
-static unsigned login(unsigned grant, uint64_t drop, unsigned status_drop, unsigned late, bool old, unsigned *repeats)
+static unsigned login(unsigned grant, uint64_t drop, unsigned status_drop, unsigned late, unsigned *repeats)
 {
 	static uint8_t setup[20];
 	memset(&ue, 0, sizeof(ue));
 	ue.rec = (struct s3_lte_rlc_retx){.first_sn = 1};	/* the SetupComplete's PDUs too */
 	ue.tx = (struct s3_lte_srb1_tx){.pdcp = setup, .length = sizeof(setup), .next_sequence = 1, .report_buffer = true,
-					.retx = old ? NULL : &ue.rec};
+					.retx = &ue.rec};
 	enb = (struct s3_lte_rlc_am_rx){.vr_r = 1};
-	got = *repeats = 0;
-	unsigned asked = 0, answered = 0, asked_at = 0, status_at = 0, pdus = 0, statuses = 0;
+	got = pdus = *repeats = 0;
+	unsigned asked = 0, answered = 0, asked_at = 0, status_at = 0, statuses = 0;
 	for (unsigned t = 1; t < end_ms; t++) {
 		/* The MME: the next request 20 ms after the eNB has a reply (the Attach Complete follows the ReconfCompl
 		 * at once, its PDUs behind any lost one of it); the same one again after 6 s. */
 		const bool follow = asked == replies - 1 && answered == asked;
 		if (asked < replies && (asked == got || follow) && (asked == 0 || t >= asked_at)) asked++, asked_at = t + 20;
 		if (asked && got < asked && t >= asked_at + mme_repeat_ms) answered = asked - 1, asked_at = t, ++*repeats;
-		/* attach20 answer(): a request in and the transmitter free */
+		/* lte_ue_20.c answer(): a request in and the transmitter free */
 		if (answered < asked && t >= asked_at && ue.tx.submitted == ue.tx.length) {
 			const uint8_t *r = body[answered];
-			if (old) {
-				(void)s3_lte_srb1_delivered(&ue.tx);
-				(void)s3_lte_srb1_queue_copy(&ue.tx, ue.store[0], 40, r, sizes[answered]);
-			} else {
-				(void)s3_lte_srb1_queue_carry(&ue.tx, &ue.rec, (uint8_t *const[]){ue.store[0], ue.store[1]}, r,
-							      sizes[answered], true);
-			}
+			(void)s3_lte_srb1_queue_carry(&ue.tx, &ue.rec, (uint8_t *const[]){ue.store[0], ue.store[1]}, r,
+						      sizes[answered], true);
 			answered++;
 		}
-		if (!old) (void)s3_lte_srb1_tick(&ue.tx, t, t_poll);
+		(void)s3_lte_srb1_tick(&ue.tx, t, t_poll);
 		/* The eNB's STATUS on our poll */
 		if (status_at && t >= status_at) {
 			uint8_t st[16];
 			const int n = s3_lte_rlc_am_status(&enb, st, sizeof(st));
 			status_at = 0;
 			struct s3_lte_rlc_status status;
-			if (n > 0 && !(status_drop >> statuses++ & 1U) && !old && !s3_lte_rlc_status_parse(st, (size_t)n, &status)) {
+			if (n > 0 && !(status_drop >> statuses++ & 1U) && !s3_lte_rlc_status_parse(st, (size_t)n, &status)) {
 				(void)s3_lte_srb1_acked(&ue.tx, &status, t);
 			}
 		}
@@ -129,32 +126,24 @@ static void losses(void)
 	unsigned repeats;
 	for (unsigned g = 0; g < sizeof(grants); g++) {
 		const unsigned grant = grants[g];
-		const unsigned clean = login(grant, 0, 0, 10, false, &repeats);
-		unsigned n = 0, worst = 0, ok = 0, old_ok = 0, rep = 0, last = 0;
-		for (unsigned i = 0; i < 64; i++) {
-			const unsigned t = login(grant, 1ULL << i, 0, 10, false, &repeats);
-			unsigned old_repeats;
-			const unsigned old_t = login(grant, 1ULL << i, 0, 10, true, &old_repeats);
-			if (t == clean && old_t == clean) break; /* past the last PDU: nothing lost */
-			n++;
-			last = i;
+		const unsigned clean = login(grant, 0, 0, 10, &repeats);
+		const unsigned n = pdus;
+		unsigned worst = 0, ok = 0, rep = 0;
+		for (unsigned i = 0; i < n; i++) {
+			const unsigned t = login(grant, 1ULL << i, 0, 10, &repeats);
 			ok += t != 0 && repeats == 0;
 			rep += repeats;
-			old_ok += old_t != 0 && old_repeats == 0;
 			if (t > worst) worst = t;
 		}
 		char line[120];
-		snprintf(line, sizeof(line), "grant %2u B: each of %u AMD PDUs lost (last %u): %u logins whole, slowest %u ms",
-			 grant, n, last, ok, worst);
+		snprintf(line, sizeof(line), "grant %2u B: each of %u AMD PDUs lost: %u logins whole, slowest %u ms",
+			 grant, n, ok, worst);
 		check(clean && n > 10 && ok == n && rep == 0 && worst < 2000, line);
-		snprintf(line, sizeof(line), "grant %2u B: old handling (credit on the next request): %u of %u whole", grant,
-			 old_ok, n);
-		check(old_ok < n, line);
 		unsigned two = 0, late_ok = 0, lost_status = 0;
 		for (unsigned i = 0; i + 1 < n; i++) {
-			two += login(grant, 3ULL << i, 0, 10, false, &repeats) != 0 && !repeats;
-			late_ok += login(grant, 1ULL << i, 0, 60, false, &repeats) != 0 && !repeats;
-			lost_status += login(grant, 1ULL << i, 1, 10, false, &repeats) != 0 && !repeats;
+			two += login(grant, 3ULL << i, 0, 10, &repeats) != 0 && !repeats;
+			late_ok += login(grant, 1ULL << i, 0, 60, &repeats) != 0 && !repeats;
+			lost_status += login(grant, 1ULL << i, 1, 10, &repeats) != 0 && !repeats;
 		}
 		snprintf(line, sizeof(line), "grant %2u B: two in a row %u/%u, STATUS 60 ms late %u/%u, first STATUS lost %u/%u",
 			 grant, two, n - 1, late_ok, n - 1, lost_status, n - 1);
@@ -185,7 +174,7 @@ static void same_rand(void)
 }
 
 /* A STATUS queued as the tail (control_last) behind data that fits the grant with room: the block must carry the
- * data, the BSR that reports the tail when it fits, and padding. It was not built (-EINVAL): every grant size, every length. */
+ * data, the BSR that reports the tail when it fits, and padding. Every grant size, every length. */
 static void tail_status(void)
 {
 	static const uint8_t status[4] = {0x00, 0x06, 0x00, 0x00};
@@ -241,6 +230,177 @@ static void two_sdus(void)
 	check(ok, "a STATUS and data, or two PDUs, in one transport block: all taken");
 }
 
+static unsigned bearer_got;
+static void bearer_sink(void *arg, const uint8_t *ip, size_t size)
+{
+	(void)arg;
+	bearer_got += size == 98 && ip[0] == bearer_got;
+}
+
+/* The bearer's downlink from a cell like srsRAN 4G: resends before new PDUs, and a STATUS that names a PDU never sent is
+ * dropped whole. Packets of 100 bytes in PDUs of 40: one is open most of the time. Every lost-th STATUS is lost. */
+static bool bearer_status(unsigned lost)
+{
+	enum { packets = 12, piece = 40, last = packets * 100 / piece };
+	static struct s3_lte_up up;
+	static struct s3_lte_up_store store;
+	const struct s3_lte_as_sec as = {.state = S3_LTE_AS_SEC_ACTIVE, .eia = S3_LTE_EIA2};
+	uint8_t flow[packets * 100] = {0};
+	unsigned sent = 0, acked = 0, asked_at = 0, statuses = 0;
+	for (unsigned k = 0; k < packets; k++) flow[k * 100] = 0x80, flow[k * 100 + 1] = flow[k * 100 + 2] = (uint8_t)k;
+	memset(&up, 0, sizeof(up));
+	memset(&store, 0, sizeof(store));
+	up.store = &store;
+	up.held = true;
+	up.watch = 1;
+	up.state = S3_LTE_UP_ANSWERED;
+	up.rx.sent_ack_sn = -1;
+	bearer_got = 0;
+	s3_lte_up_set_sink(bearer_sink, NULL);
+	for (unsigned t = 1; t < 5000 && acked < last; t++) {
+		const bool again = acked < sent && t >= asked_at + 60;
+		if (t % 20 == 0 && (again || (sent < last && acked == sent))) {
+			const unsigned sn = again ? acked : sent++, at = sn * piece;
+			uint8_t pdu[2 + piece] = {(uint8_t)(0xa0U | (at % 100 != 0) << 4 | ((at + piece) % 100 != 0) << 3), (uint8_t)sn};
+			if (at / 100 != (at + piece - 1) / 100) {	/* it ends one packet and starts the next: a length first */
+				uint8_t two[4 + piece] = {(uint8_t)(pdu[0] | 4U), pdu[1], (uint8_t)((100 - at % 100) >> 4), (uint8_t)((100 - at % 100) << 4)};
+				memcpy(two + 4, flow + at, piece);
+				(void)s3_lte_up_rx_rlc(&up, &as, two, sizeof(two), t);
+			} else {
+				memcpy(pdu + 2, flow + at, piece);
+				(void)s3_lte_up_rx_rlc(&up, &as, pdu, sizeof(pdu), t);
+			}
+			asked_at = t;
+		}
+		uint8_t out[8];
+		struct s3_lte_rlc_status st;
+		if (t % 8 || !s3_lte_up_status_due(&up, t)) continue;
+		const int n = s3_lte_up_status(&up, out, sizeof(out), t);
+		if (n <= 0) continue;
+		s3_lte_up_status_sent(&up, out, (size_t)n, t);
+		if (++statuses % lost == 0 || s3_lte_rlc_status_parse(out, (size_t)n, &st) || st.ack_sn > sent) continue;
+		acked = st.nacks ? st.nack_sn[0] : st.ack_sn;
+	}
+	s3_lte_up_set_sink(NULL, NULL);
+	return acked == last && bearer_got == packets;
+}
+
+/* The first piece of a PDU, sent again every 20 ms with a poll as cells do; the rest is lost. Each poll has its answer (and only polls have), but the hole is
+ * named a few times a second only: a cell counts that, and gives the bearer up (maxRetxThreshold). */
+static bool hole_named(void)
+{
+	static struct s3_lte_up up;
+	static struct s3_lte_up_store store;
+	const struct s3_lte_as_sec as = {.state = S3_LTE_AS_SEC_ACTIVE, .eia = S3_LTE_EIA2};
+	const uint8_t piece[24] = {0xe8, 0, 0, 0, 0x80};	/* RF = 1, P = 1, more follows; SN 0, LSF = 0, SO 0 */
+	unsigned named = 0, answers = 0;
+	memset(&up, 0, sizeof(up));
+	up.store = &store;
+	up.held = true;
+	up.watch = 1;
+	up.state = S3_LTE_UP_ANSWERED;
+	for (unsigned t = 20; t < 1020; t += 4) {
+		uint8_t out[4];
+		struct s3_lte_rlc_status st;
+		if (t % 20 == 0) (void)s3_lte_up_rx_rlc(&up, &as, piece, sizeof(piece), t);
+		if (!s3_lte_up_status_due(&up, t)) continue;
+		const int n = s3_lte_up_status(&up, out, sizeof(out), t);
+		if (n <= 0 || s3_lte_rlc_status_parse(out, (size_t)n, &st)) return false;
+		s3_lte_up_status_sent(&up, out, (size_t)n, t);
+		answers++;
+		named += st.nacks;
+	}
+	printf("  %u answers in a second, %u of them name the hole\n", answers, named);
+	return answers >= 20 && answers <= 60 && named >= 3 && named <= 6;
+}
+
+static unsigned down;
+static void count_down(void *arg, const uint8_t *ip, size_t size) { (void)arg; (void)ip; (void)size; down++; }
+
+/* A link with keys of its own and its bearer, as after a sign-in. */
+static void link_up(struct s3_lte_srb1_session *s, struct s3_lte_up *up, uint8_t key)
+{
+	uint8_t kasme[32];
+	memset(kasme, key, sizeof(kasme));
+	s3_lte_srb1_session_start(s);
+	s3_lte_as_sec_derive(&s->as, kasme, 0, S3_LTE_EEA2, S3_LTE_EIA2);
+	s->as.state = S3_LTE_AS_SEC_ACTIVE;
+	s->as.dl_cipher = s->as.ul_cipher = true;
+	s->bearer.flags = S3_LTE_BEARER_ACCEPTED | S3_LTE_BEARER_IPV4 | S3_LTE_BEARER_DNS;
+	s->bearer.drb = (struct s3_lte_drb){.parsed = 1, .drb_id = 1, .lcid = 3, .rlc_mode = S3_LTE_RLC_AM, .pdcp_sn_bits = S3_LTE_PDCP_DRB_SN_BITS};
+	check(s3_lte_up_start(up, &s->bearer, &s->as) == 0, "  a link and its bearer are up");
+}
+
+/* One RRC message on SRB1 from the cell, protected with the keys in as (NULL: in clear), to the phone. Returns the answer's size. */
+static int srb1_down(struct s3_lte_srb1_session *s, const struct s3_lte_as_sec *as, unsigned count, const uint8_t *rrc, size_t n, int8_t *what)
+{
+	static struct s3_softsim_profile profile;
+	static struct s3_softsim_sequence sequence;
+	struct s3_lte_srb1_event ev;
+	struct s3_lte_nas_dl msg;
+	uint8_t pdu[40] = {(uint8_t)count}, auth, out[64];
+	memcpy(pdu + 1, rrc, n);
+	if (as) {
+		s3_lte_eia2(as->k_rrc_int, count, S3_LTE_SRB1_BEARER, S3_LTE_NAS_DIR_DL, pdu, 8 * (n + 1), pdu + n + 1);
+		s3_lte_eea2(as->k_rrc_enc, count, S3_LTE_SRB1_BEARER, S3_LTE_NAS_DIR_DL, pdu + 1, 8 * (n + 4), pdu + 1);
+	}
+	const int size = s3_lte_srb1_answer(s, &profile, &sequence, pdu, n + 5, &ev, &msg, &auth, out, sizeof(out));
+	*what = ev.rrc;
+	return size;
+}
+
+/* The cell releases a link while a packet waits: the keys are gone, and nothing is sent or taken with them or in clear. */
+static void after_release(void)
+{
+	static struct s3_lte_srb1_session s;
+	static struct s3_lte_up up;
+	static const uint8_t release[] = {0x28, 0x02}, enquiry[] = {0x38, 0x01, 0x00}, none[sizeof(s.as.k_up_enc)];
+	uint8_t slot[82] = {0, 0, 0x45, 1, 2, 3}, was[82], first[82];
+	int8_t what;
+	s3_lte_up_set_sink(count_down, NULL);
+	link_up(&s, &up, 0x11);
+	const struct s3_lte_as_sec keys = s.as;
+	check(s3_lte_up_ip_first(&up, &s.as, slot, sizeof(slot), slot + 2, 40) == 42 && slot[2] != 0x45, "its first packet goes out ciphered");
+	memcpy(first, slot, sizeof(first));
+	up.tx.submitted = up.tx.length;
+	uint8_t reply[44] = {0xa0, 0};
+	memset(reply + 4, 0x45, 40);
+	(void)s3_lte_pdcp_drb_protect(&keys, up.bearer, S3_LTE_NAS_DIR_DL, 0, reply + 2, 42);
+	(void)s3_lte_up_rx_rlc(&up, &s.as, reply, sizeof(reply), 10);
+	check(down == 1, "and the cell's packet arrives");
+	check(srb1_down(&s, &keys, 0, enquiry, sizeof(enquiry), &what) > 0 && what == S3_LTE_RRC_DL_UE_CAPABILITY_ENQUIRY, "a protected message is answered");
+	check(srb1_down(&s, &keys, 1, release, sizeof(release), &what) == 0 && what == S3_LTE_RRC_DL_CONNECTION_RELEASE, "the cell releases the link");
+	check(!memcmp(s.as.k_up_enc, none, sizeof(none)) && s.as.state == S3_LTE_AS_SEC_ENDED, "its keys are wiped");
+
+	memset(slot, 0x45, sizeof(slot));
+	memcpy(was, slot, sizeof(was));
+	const uint32_t count = up.ul_count;
+	check(s3_lte_up_ip_next(&up, &s.as, slot, sizeof(slot), slot + 2, 40, 1) == -EKEYREJECTED && up.tx.submitted == up.tx.length &&
+	      up.ul_count == count && !memcmp(slot, was, sizeof(was)), "the packet that waits does not leave");
+	reply[1] = 1;
+	memset(reply + 4, 0x45, 40);
+	reply[2] = 0x80, reply[3] = 1;
+	(void)s3_lte_up_rx_rlc(&up, &s.as, reply, sizeof(reply), 20);
+	check(down == 1, "a packet from the cell is not taken");
+	check(srb1_down(&s, NULL, 2, enquiry, sizeof(enquiry), &what) < 0, "a message in clear gets no answer");
+	check(srb1_down(&s, &s.as, 2, enquiry, sizeof(enquiry), &what) < 0, "nor one under the wiped key");
+	check(s3_lte_up_start(&up, &s.bearer, &s.as) < 0, "no bearer starts on it");
+
+	link_up(&s, &up, 0x22);
+	check(memcmp(s.as.k_up_enc, keys.k_up_enc, 16) && s.dl_count == 0 && s.ul_count[0] == 1 && up.ul_count == 0 && up.dl_count == 0,
+	      "the next link has its own keys, and counts from the start");
+	memset(slot, 0, sizeof(slot));
+	memcpy(slot + 2, (const uint8_t[]){0x45, 1, 2, 3}, 4);
+	check(s3_lte_up_ip_first(&up, &s.as, slot, sizeof(slot), slot + 2, 40) == 42 && slot[1] == 0 && memcmp(slot + 2, first + 2, 40),
+	      "the same first packet, another cipher text");
+
+	/* A security mode the phone refuses: no keys, so no bearer; the answer goes in clear, as before (36.331 5.3.4.3). */
+	s3_lte_as_sec_clear(&s.as);
+	check(s3_lte_pdcp_drb_protect(&s.as, 0, S3_LTE_NAS_DIR_UL, 0, slot, 42) == -EKEYREJECTED && s3_lte_up_start(&up, &s.bearer, &s.as) < 0,
+	      "without a security mode: no bearer, no packet");
+	s3_lte_up_set_sink(NULL, NULL);
+}
+
 int main(void)
 {
 	for (unsigned k = 0; k < replies; k++) {
@@ -253,6 +413,13 @@ int main(void)
 	two_sdus();
 	printf("--- Repeated Authentication Request\n");
 	same_rand();
+	printf("--- After a release\n");
+	after_release();
+	printf("--- The bearer's STATUS\n");
+	bool whole = true;
+	for (unsigned lost = 2; lost < 9; lost++) whole &= bearer_status(lost);
+	check(whole, "bearer down, a cell that drops a STATUS naming a PDU never sent");
+	check(hole_named(), "a hole that stays is named to the cell now and then, not at each chance");
 	printf("\nsrb1_loss: %s (%d checks failed)\n", failures ? "FAIL" : "PASS", failures);
 	return failures != 0;
 }

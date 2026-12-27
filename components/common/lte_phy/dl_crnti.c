@@ -321,45 +321,6 @@ static int crnti_crs_slot(int symbol)
 	return symbol == 4 ? 0 : symbol == 7 ? 1 : symbol == 11 ? 2 : -1;
 }
 
-/* The fixed-scale FFT output is int16 * 32 exactly; keep the int16. */
-static void crnti_compact(const struct crnti_pdsch *p, const cplxf *grid, int symbol)
-{
-	int16_t *dst = p->store + 2 * p->nsc * (symbol - p->cfi);
-	for (int j = 0; j < p->nprb; j++) {
-		for (int sc = 0; sc < 12; sc++) {
-			cplxf v = grid_at(grid, p->prbs[j] * 12 + sc);
-			*dst++ = (int16_t)lrintf(crealf(v) * (1.0f / 32.0f));
-			*dst++ = (int16_t)lrintf(cimagf(v) * (1.0f / 32.0f));
-		}
-	}
-	int slot = crnti_crs_slot(symbol);
-	if (slot >= 0) {
-		int16_t *crs = p->crs + 2 * 2 * NCRS * slot;
-		for (int j = 0; j < 2 * NCRS; j++) {
-			cplxf v = grid_at(grid, 3 * j + PCI % 3);
-			crs[2 * j] = (int16_t)lrintf(crealf(v) * (1.0f / 32.0f));
-			crs[2 * j + 1] = (int16_t)lrintf(cimagf(v) * (1.0f / 32.0f));
-		}
-	}
-}
-
-struct crnti_fft_job {
-	const struct crnti_pdsch *pdsch;
-	cplxf *grid;
-	int first, stride;
-};
-
-static void crnti_fft_symbols(void *arg)
-{
-	const struct crnti_fft_job *job = arg;
-	const struct crnti_pdsch *p = job->pdsch;
-	for (int l = job->first; l < p->end_symbol; l += job->stride) {
-		demod_full_symbol(p->words, p->count, p->start, l, job->grid, true);
-		crnti_compact(p, job->grid, l);
-	}
-}
-
-/* Fast path (EXACT): int16 grids from demod_fast16. */
 static inline int crnti_bin(int used_sc)
 {
 	return used_sc < 300 ? NFFT - 300 + used_sc : used_sc - 300 + 1;
@@ -370,13 +331,13 @@ static void crnti_compact16(const struct crnti_pdsch *p, const int16_t *grid, in
 	int16_t *dst = p->store + 2 * p->nsc * (symbol - p->cfi);
 	/* NUSED / 2 is a multiple of 12: no PRB straddles DC, its 12 bins are contiguous. */
 	for (int j = 0; j < p->nprb; j++, dst += 24) {
-		memcpy(dst, grid + 2 * crnti_bin(p->prbs[j] * 12), 24 * sizeof(int16_t));
+		memcpy(dst, grid + 2 * used_bin(p->prbs[j] * 12), 24 * sizeof(int16_t));
 	}
 	int slot = crnti_crs_slot(symbol);
 	if (slot >= 0) {
 		int16_t *crs = p->crs + 2 * 2 * NCRS * slot;
 		for (int j = 0; j < 2 * NCRS; j++) {
-			const int16_t *bin = grid + 2 * crnti_bin(3 * j + PCI % 3);
+			const int16_t *bin = grid + 2 * used_bin(3 * j + PCI % 3);
 			crs[2 * j] = bin[0];
 			crs[2 * j + 1] = bin[1];
 		}
@@ -539,10 +500,31 @@ struct crnti_demap {
 	float block[128];
 	int position, jp, emitted, E, K_p, nrows, ndummy, Ncb;
 	int16_t *wb;
-	/* Fast path only: EXACT's dummy positions of the circular buffer (ascending, then a sentinel). */
+	/* The dummy positions of the circular buffer (ascending, then a sentinel). */
 	unsigned dnext;
 	uint16_t dummy[3 * 32 + 2];
 };
+
+/* The dummy positions of the circular buffer as rm_isdummy() finds them (36.212 5.1.4.1.1), without a
+ * division per bit. */
+static void crnti_dummy_list(struct crnti_demap *d)
+{
+	unsigned n = 0;
+	const int nd = d->ndummy, nrows = d->nrows, K_p = d->K_p;
+	if (nd > 0) {
+		for (int c = 0; c < NCOLS_RM; c++) {
+			if (RMPERM[c] < nd) d->dummy[n++] = (uint16_t)(c * nrows);
+		}
+		for (int c = 0; c < NCOLS_RM; c++) {
+			if (RMPERM[c] < nd) d->dummy[n++] = (uint16_t)(K_p + 2 * c * nrows);
+			if (RMPERM[c] + 1 < nd) d->dummy[n++] = (uint16_t)(K_p + 1 + 2 * c * nrows);
+		}
+		d->dummy[n++] = (uint16_t)(d->Ncb - 1);
+	}
+	d->dummy[n] = UINT16_MAX;
+	d->dnext = 0;
+	while (d->dummy[d->dnext] < d->jp) d->dnext++;
+}
 
 static void crnti_emit(struct crnti_demap *d, float llr)
 {
@@ -552,12 +534,13 @@ static void crnti_emit(struct crnti_demap *d, float llr)
 		d->position = 0;
 	}
 	llr *= d->block[d->position++];
-	while (rm_isdummy(d->jp, d->K_p, d->nrows, d->ndummy)) {
-		if (++d->jp == d->Ncb) d->jp = 0;
+	while (d->jp == d->dummy[d->dnext]) {
+		d->dnext++;
+		if (++d->jp == d->Ncb) d->jp = 0, d->dnext = 0;
 	}
 	int16_t v = (int16_t)(llr > 127.0f ? 127.0f : llr < -127.0f ? -127.0f : llr);
 	d->wb[d->jp] = d->wb[d->jp] == (int16_t)RXNULL ? v : (int16_t)(d->wb[d->jp] + v);
-	if (++d->jp == d->Ncb) d->jp = 0;
+	if (++d->jp == d->Ncb) d->jp = 0, d->dnext = 0;
 	d->emitted++;
 }
 
@@ -625,166 +608,13 @@ static void crnti_demap_symbol(struct crnti_demap *d, int symbol, bool measure)
 	}
 }
 
-/* EXACT: the dummy positions of the circular buffer as rm_isdummy() finds them (36.212 5.1.4.1.1), without a
- * division per bit. */
-static void crnti_dummy_list(struct crnti_demap *d)
-{
-	unsigned n = 0;
-	const int nd = d->ndummy, nrows = d->nrows, K_p = d->K_p;
-	if (nd > 0) {
-		for (int c = 0; c < NCOLS_RM; c++) {
-			if (RMPERM[c] < nd) d->dummy[n++] = (uint16_t)(c * nrows);
-		}
-		for (int c = 0; c < NCOLS_RM; c++) {
-			if (RMPERM[c] < nd) d->dummy[n++] = (uint16_t)(K_p + 2 * c * nrows);
-			if (RMPERM[c] + 1 < nd) d->dummy[n++] = (uint16_t)(K_p + 1 + 2 * c * nrows);
-		}
-		d->dummy[n++] = (uint16_t)(d->Ncb - 1);
-	}
-	d->dummy[n] = UINT16_MAX;
-	d->dnext = 0;
-	while (d->dummy[d->dnext] < d->jp) d->dnext++;
-}
-
-static void crnti_emit_fast(struct crnti_demap *d, float llr)
-{
-	if (d->emitted >= d->E) return;
-	if (d->position >= 128) {
-		srsran_sequence_state_gen_f(&d->sequence, 1.0f, d->block, 128);
-		d->position = 0;
-	}
-	llr *= d->block[d->position++];
-	while (d->jp == d->dummy[d->dnext]) {
-		d->dnext++;
-		if (++d->jp == d->Ncb) d->jp = 0, d->dnext = 0;
-	}
-	int16_t v = (int16_t)(llr > 127.0f ? 127.0f : llr < -127.0f ? -127.0f : llr);
-	d->wb[d->jp] = d->wb[d->jp] == (int16_t)RXNULL ? v : (int16_t)(d->wb[d->jp] + v);
-	if (++d->jp == d->Ncb) d->jp = 0, d->dnext = 0;
-	d->emitted++;
-}
-
-static void crnti_point_fast(struct crnti_demap *d, cplxf x, float w, int crs, bool measure)
-{
-	if (d->modulation == 2) {
-		if (!measure) {
-			crnti_emit_fast(d, -20.0f * w * crealf(x));
-			crnti_emit_fast(d, -20.0f * w * cimagf(x));
-		}
-		return;
-	}
-	if (measure) {
-		d->power[crs] += crealf(x) * crealf(x) + cimagf(x) * cimagf(x);
-		d->points[crs]++;
-		return;
-	}
-	x *= d->scale[crs];
-	const float threshold = 0.63245553f; /* 2 / sqrt(10) */
-	crnti_emit_fast(d, -40.0f * w * crealf(x));
-	crnti_emit_fast(d, -40.0f * w * cimagf(x));
-	crnti_emit_fast(d, 40.0f * w * (fabsf(crealf(x)) - threshold));
-	crnti_emit_fast(d, 40.0f * w * (fabsf(cimagf(x)) - threshold));
-}
-
-static void crnti_demap_symbol_fast(struct crnti_demap *d, int symbol, bool measure)
-{
-	const struct crnti_pdsch *p = d->p;
-	const int16_t *y16 = p->store + 2 * p->nsc * (symbol - p->cfi);
-	const cplxf rotate = cexpf(-I * d->omega * (float)symbol) * 32.0f;
-	const int crs = pdsch_has_crs(symbol);
-	int first = -1;
-	cplxf first_y = 0;
-	for (int j = 0, s = 0; j < p->nprb; j++) {
-		for (int sc = 0; sc < 12; sc++, s++) {
-			int k = p->prbs[j] * 12 + sc;
-			if (!crnti_data_re(p->subframe, symbol, k)) continue;
-			cplxf y = CMPLXF(y16[2 * s], y16[2 * s + 1]) * rotate;
-			if (!d->diversity) {
-				cplxf h = d->h0[s];
-				float power = crealf(h) * crealf(h) + cimagf(h) * cimagf(h);
-				float w = power * d->gain;
-				cplxf x = power > 1e-12f ? y * conjf(h) / power : 0;
-				crnti_point_fast(d, x, w, crs, measure);
-				continue;
-			}
-			if (first < 0) {
-				first = s;
-				first_y = y;
-				continue;
-			}
-			cplxf a = 0.5f * (d->h0[first] + d->h0[s]), b = 0.5f * (d->h1[first] + d->h1[s]);
-			float power = crealf(a) * crealf(a) + cimagf(a) * cimagf(a) +
-				      crealf(b) * crealf(b) + cimagf(b) * cimagf(b);
-			float w = 0.5f * power * d->gain;
-			float norm = power > 1e-12f ? (float)M_SQRT2 / power : 0.0f;
-			cplxf x0 = (conjf(a) * first_y + b * conjf(y)) * norm;
-			cplxf x1 = (conjf(a) * y - b * conjf(first_y)) * norm;
-			crnti_point_fast(d, x0, w, crs, measure);
-			crnti_point_fast(d, x1, w, crs, measure);
-			first = -1;
-		}
-	}
-}
-
-/* EXACT: CRC-24A (36.212 5.1.1) a nibble at a time, without srsran's 2 KB table built per decode. */
-static uint32_t crnti_crc24a(const uint8_t *data, int bits)
-{
-	static const uint32_t nibble[16] = {
-		0x000000, 0x864cfb, 0x8ad50d, 0x0c99f6, 0x93e6e1, 0x15aa1a, 0x1933ec, 0x9f7f17,
-		0xa18139, 0x27cdc2, 0x2b5434, 0xad18cf, 0x3267d8, 0xb42b23, 0xb8b2d5, 0x3efe2e,
-	};
-	uint32_t crc = 0;
-	for (int i = 0; i < bits / 8; i++) {
-		crc ^= (uint32_t)data[i] << 16;
-		crc = ((crc << 4) & 0xffffffU) ^ nibble[(crc >> 20) & 15U];
-		crc = ((crc << 4) & 0xffffffU) ^ nibble[(crc >> 20) & 15U];
-	}
-	return crc;
-}
-
-static int crnti_turbo(int16_t *llr, int K, uint8_t *out, bool exact)
-{
-	srsran_tdec_t *decoder = pusch_arena_alloc(sizeof(*decoder));
-	if (!decoder || srsran_tdec_init(decoder, K)) return -ENOMEM;
-	if (srsran_tdec_new_cb(decoder, K)) return -EINVAL;
-	srsran_crc_t crc;
-	if (!exact) srsran_crc_init(&crc, 0x1864CFB, 24);
-	const int payload = K / 8 - 3;
-	for (int i = 0; i < 8; i++) {
-		srsran_tdec_iteration(decoder, llr, out);
-		int zero = 0, ones = 0;
-		for (int j = 0; j < payload; j++) {
-			zero += out[j] == 0;
-			ones += out[j] == 0xff;
-		}
-		/* An all-zero block passes the CRC; it is what erased input decodes to. */
-		if (zero < payload && ones < payload &&
-		    (exact ? crnti_crc24a(out, K) : srsran_crc_checksum_byte(&crc, out, K)) == 0) {
-			return 1;
-		}
-	}
-	return 0;
-}
-
 static size_t crnti_turbo_bytes(int K)
 {
-	/* sizeof(srsran_tdec_t) + 40 K + decoded block + alignment (measured on host). */
-	return sizeof(srsran_tdec_t) + 40U * (size_t)K + (size_t)K / 8U + 2048U;
+	/* x, the decoder's work, the decoded block, alignment. */
+	return 2U * (size_t)K + LTE_TURBO_WORK((size_t)K) + (size_t)K / 8U + 64U;
 }
 
 static bool (*crnti_skip)(const struct esp_sdr_dl_assignment *info);
-static bool crnti_fast;   /* esp_sdr_dl_crnti_set_fast(); zeroed .bss: off at boot */
-
-void esp_sdr_dl_crnti_set_fast(unsigned flags)
-{
-	crnti_fast = (flags & ESP_SDR_DL_CRNTI_EXACT) != 0;
-}
-
-unsigned esp_sdr_dl_crnti_get_fast(void)
-{
-	return crnti_fast ? ESP_SDR_DL_CRNTI_EXACT : 0U;
-}
-
 void esp_sdr_dl_crnti_set_skip(bool (*skip)(const struct esp_sdr_dl_assignment *info))
 {
 	crnti_skip = skip;
@@ -812,8 +642,6 @@ int esp_sdr_dl_crnti_decode(const uint32_t *words, int count, int start, unsigne
 		return -ENODATA;
 	}
 
-	const bool grid16 = crnti_fast;
-
 	/* A: control region */
 	pusch_arena_reset();
 	struct dl_control_crs *control = pusch_arena_alloc(sizeof(*control));
@@ -822,30 +650,19 @@ int esp_sdr_dl_crnti_decode(const uint32_t *words, int count, int start, unsigne
 	cplxf *ref = pusch_arena_alloc(sizeof(cplxf) * NCRS);
 	float *scratch = pusch_arena_alloc(sizeof(float) * (2 * MAXPRB + 2 * NCRS + 8));
 	if (!control || !td || !ref || !scratch) return -ENOMEM;
-	cplxf *grid1 = (cplxf *)ws;
 	int16_t *td16 = (int16_t *)td, *grid1_16 = (int16_t *)ws;
 	bool second = false, have_symbol1 = false;
-	struct ul_control_fft_job job1 = {.words = words, .count = count, .start = start, .grid = grid1};
 	struct crnti_control16_job job16 = {.words = words, .count = count, .start = start,
 					    .grid = grid1_16};
 	second = sdr_phy_worker_start() == 0 &&
-		 (grid16 ? sdr_phy_worker_submit_if_idle(crnti_second_control16, &job16) :
-			   sdr_phy_worker_submit_if_idle(demod_second_control_symbol, &job1));
+		 sdr_phy_worker_submit_if_idle(crnti_second_control16, &job16);
 	have_symbol1 = second;
 	int cfi = 0;
 	float quality = 0.0f;
-	if (grid16) {
-		/* The widen's float bins are the int16 bins x 32 = grid_ref_at()'s values. */
-		demod_fast16(words, count, start, 0, td16);
-		control_channel_crs_ref((struct grid_ref){.s = td16}, (int)subframe, control->h0,
-					control->h1, ref, scratch);
-		(void)pcfich_from_grid((struct grid_ref){.s = td16}, control->h0, control->h1,
-				       (int)subframe, &cfi, &quality);
-	} else {
-		demod_full_symbol(words, count, start, 0, td, true);
-		control_channel_crs(td, (int)subframe, control->h0, control->h1, ref, scratch);
-		(void)pcfich_from_symbol(td, control->h0, control->h1, (int)subframe, &cfi, &quality);
-	}
+	/* The widen's float bins are the int16 bins x 32 = grid_ref_at()'s values. */
+	demod_fast16(words, count, start, 0, td16);
+	control_channel_crs_ref((struct grid_ref){.s = td16}, (int)subframe, control->h0, control->h1, ref, scratch);
+	(void)pcfich_from_grid((struct grid_ref){.s = td16}, control->h0, control->h1, (int)subframe, &cfi, &quality);
 	int ret = 0;
 	if (cfi < 1 || cfi > 3 ||
 	    (start + offset[cfi - 1] + NFFT) * RS_DOWN > (count - 1) * RS_UP) {
@@ -860,10 +677,7 @@ int esp_sdr_dl_crnti_decode(const uint32_t *words, int count, int start, unsigne
 	uint32_t y = rnti;
 	for (unsigned sf = 0; sf <= subframe; sf++) y = (39827U * y) % 65537U;
 	pdcch_front_init(front, control, (int)subframe, cfi, ~0ULL);
-	struct ul_control_grid grid = {.first = td, .second = have_symbol1 ? grid1 : NULL};
-	if (grid16) {
-		grid = (struct ul_control_grid){.first16 = td16, .second16 = have_symbol1 ? grid1_16 : NULL};
-	}
+	struct ul_control_grid grid = {.first16 = td16, .second16 = have_symbol1 ? grid1_16 : NULL};
 	ret = pdcch_front_run(front, words, count, start, &grid);
 	if (ret) return ret;
 	pdcch_front_materialise(front);
@@ -922,30 +736,17 @@ int esp_sdr_dl_crnti_decode(const uint32_t *words, int count, int start, unsigne
 	if (!td) return -ENOMEM;
 	int first = cfi;
 	if (cfi == 1 && have_symbol1 && p.end_symbol > 1) {
-		if (grid16) crnti_compact16(&p, grid1_16, 1);
-		else crnti_compact(&p, grid1, 1);
+		crnti_compact16(&p, grid1_16, 1);
 		first = 2;
 	}
-	bool parallel = false;
-	if (grid16) {
-		struct crnti_fft16_job jobs[2] = {
-			{.pdsch = &p, .grid = (int16_t *)td, .first = first, .stride = 2},
-			{.pdsch = &p, .grid = grid1_16, .first = first + 1, .stride = 2},
-		};
-		parallel = sdr_phy_worker_submit_if_idle(crnti_fft_symbols16, &jobs[1]);
-		crnti_fft_symbols16(&jobs[0]);
-		if (parallel) sdr_phy_worker_join();
-		if (!parallel) crnti_fft_symbols16(&jobs[1]);
-	} else {
-		struct crnti_fft_job jobs[2] = {
-			{.pdsch = &p, .grid = td, .first = first, .stride = 2},
-			{.pdsch = &p, .grid = grid1, .first = first + 1, .stride = 2},
-		};
-		parallel = sdr_phy_worker_submit_if_idle(crnti_fft_symbols, &jobs[1]);
-		crnti_fft_symbols(&jobs[0]);
-		if (parallel) sdr_phy_worker_join();
-		if (!parallel) crnti_fft_symbols(&jobs[1]);
-	}
+	struct crnti_fft16_job jobs[2] = {
+		{.pdsch = &p, .grid = (int16_t *)td, .first = first, .stride = 2},
+		{.pdsch = &p, .grid = grid1_16, .first = first + 1, .stride = 2},
+	};
+	const bool parallel = sdr_phy_worker_submit_if_idle(crnti_fft_symbols16, &jobs[1]);
+	crnti_fft_symbols16(&jobs[0]);
+	if (parallel) sdr_phy_worker_join();
+	else crnti_fft_symbols16(&jobs[1]);
 
 	/* C: channel, soft demap, rate dematch */
 	pusch_arena_rewind(after_control);
@@ -984,10 +785,7 @@ int esp_sdr_dl_crnti_decode(const uint32_t *words, int count, int start, unsigne
 	d->gain = mean > 1e-12f ? 1.0f / mean : 0.0f;
 	if (d->modulation == 4) {
 		/* The PDSCH-to-CRS power ratio is unknown: scale symbols with and without CRS to unit mean power. */
-		for (int l = cfi; l < p.end_symbol; l++) {
-			if (grid16) crnti_demap_symbol_fast(d, l, true);
-			else crnti_demap_symbol(d, l, true);
-		}
+		for (int l = cfi; l < p.end_symbol; l++) crnti_demap_symbol(d, l, true);
 		for (int c = 0; c < 2; c++) {
 			d->scale[c] = d->points[c] && d->power[c] > 0.0f ? sqrtf((float)d->points[c] / d->power[c]) : 1.0f;
 		}
@@ -995,41 +793,22 @@ int esp_sdr_dl_crnti_decode(const uint32_t *words, int count, int start, unsigne
 	for (int i = 0; i < Ncb; i++) wb[i] = (int16_t)RXNULL;
 	srsran_sequence_state_init(&d->sequence,
 				   (uint32_t)rnti * 16384U + subframe * 512U + (uint32_t)PCI);
-	if (grid16) {
-		crnti_dummy_list(d);
-		for (int l = cfi; l < p.end_symbol; l++) crnti_demap_symbol_fast(d, l, false);
-	} else {
-		for (int l = cfi; l < p.end_symbol; l++) crnti_demap_symbol(d, l, false);
-	}
+	crnti_dummy_list(d);
+	for (int l = cfi; l < p.end_symbol; l++) crnti_demap_symbol(d, l, false);
 	/* Finalize the dematch exactly as pdsch_decode(): de-interleave into the turbo input. */
 	const int ndummy = d->ndummy; /* input reuses the arena below d */
 	pusch_arena_rewind(after_control);
-	int16_t *input = pusch_arena_alloc(sizeof(int16_t) * (outlen + 16));
+	int8_t *input = pusch_arena_alloc((uint32_t)outlen);
 	if (!input) return -ENOMEM;
-	for (int i = 0; i < outlen / 3; i++) {
-		int d_i = (i + ndummy) / NCOLS_RM, d_j = (i + ndummy) % NCOLS_RM;
-		for (int j = 0; j < 3; j++) {
-			int kidx;
-			if (j != 2) {
-				kidx = K_p * j + (j + 1) * (RMPERM[d_j] * nrows + d_i);
-			} else {
-				int kk = (i + ndummy - 1) % K_p;
-				if (kk < 0) kk += K_p;
-				kidx = (kk / NCOLS_RM + nrows * RMPERM[kk % NCOLS_RM]) % K_p;
-				kidx = 2 * kidx + K_p + 1;
-			}
-			input[i * 3 + j] = wb[kidx] != (int16_t)RXNULL ? wb[kidx] : 0;
-		}
-	}
-	memcpy(wb, input, sizeof(*wb) * outlen);
-	memset(wb + outlen, 0, sizeof(*wb) * 16);
+	rm_collect(input, wb, outlen / 3, nrows, ndummy, (int16_t)RXNULL);
+	memcpy(wb, input, (size_t)outlen);
 	pusch_arena_rewind(after_control);
 
 	/* D: turbo decode in the workspace ahead of the soft buffer */
 	struct pusch_workspace saved = pusch_arena_exchange((struct pusch_workspace){
 		.data = ws, .capacity = workspace_size - wb_bytes});
 	uint8_t *block = pusch_arena_alloc((uint32_t)K / 8U);
-	ret = block ? crnti_turbo(wb, K, block, grid16) : -ENOMEM;
+	ret = block ? lte_turbo_arena((int8_t *)wb, K, 8, block) : -ENOMEM;
 	if (ret == 1) memcpy(out, block, info->tbs / 8U);
 	(void)pusch_arena_exchange(saved);
 	return ret < 0 ? ret : ret ? info->tbs / 8 : -EBADMSG;

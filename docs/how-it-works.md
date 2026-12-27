@@ -35,8 +35,8 @@ A failed step just ends that try; the next try starts at once (with a pause afte
 
 ## Why the limits
 
-- **One frequency per build (10 MHz):** the cell's number, its tables and its settings are found, made and read on the
-  chip; only the frequency is a build setting. The 20 MHz console looks for that too.
+- **One width per build, and at 10 MHz one frequency:** the cell's number, its tables and its settings are found, made and read on the
+  chip; only the frequency is a build setting. A 20 MHz build looks for that too.
 - **Slow uplink:** each packet usually needs a new request for an uplink slot.
 - **Crystal correction:** the S3 has no precise clock; the error is corrected with a per-board value (measured and
   stored by the cell scanner, or a menuconfig setting), and the remaining error is measured on every sign-in.
@@ -51,6 +51,17 @@ listens to the phone then. It tells phones in its settings (as MBSFN subframes) 
 Behind the radio sits a very small core network: it checks the test SIM (Milenage, the same shared code as the phone
 side), turns on encryption and integrity, and gives the phone an IP address. The cards' keys stay in RAM.
 
+## 5G
+
+The 5G cell (`apps/nr_cell`) and the 5G phone (`apps/nr_phone`) share most of their code: signal processing in
+`components/common/nr`, messages, keys and the link in `components/common/nr_l3`. That layer also holds the cell's small core
+network, so that phone and cell can be tested against each other on a PC. The radio sides differ: `components/tower/nr` (cell)
+and `components/modem/nr_ue` (phone). Both work with 10 MHz: the S3's converters are no faster. A cell may announce 20 or
+30 MHz, but all it sends and hears stays in the middle 10 MHz.
+
+A 5G cell has no signal that is always on. So ours builds each piece of signal shortly before it is due, sends it, and listens or
+stays silent in between, all on one radio.
+
 ## Where to look in the code
 
 | You want to | Look at |
@@ -58,6 +69,7 @@ side), turns on encryption and integrity, and gives the phone an IP address. The
 | Use LTE from your app | `components/modem/lte_netif/include/lte_netif.h`, `apps/lte_sockets/main/main.c` |
 | Follow a sign-in | `components/modem/lte_netif/lte_netif.c` (`radio_task`: the retry loop), `components/modem/lte_ue/lte_ue_api.c` (one sign-in), `lte_ue_access.c`, `lte_ue_setup.c`, `lte_ue_session.c` |
 | See the 10 MHz PHY steps | `components/modem/phy10/` |
-| See the 20 MHz path | `apps/mhz20/main/attach20.c`, `components/modem/lte20/` |
+| See the 20 MHz path | `components/modem/lte_ue/lte_ue_20.c` (sign-in and link), `lte_ue_20_find.c` (the cell search), `components/modem/lte20/` |
 | See the test cell | `components/tower/enb/` (radio), `components/tower/core/` (sign-in), `apps/cell_tower/main/app_main.c` |
+| See 5G | `components/tower/nr/nr_gnb.h` (cell), `components/modem/nr_ue/include/nr_connect.h` (phone), `components/common/nr_l3/include/` (messages, link, core) |
 | See the radio driver | `components/common/esp_sdr/include/esp_sdr/` |

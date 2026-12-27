@@ -13,7 +13,7 @@
 #define NFFT 1024
 #define T    8                  /* resampler taps */
 #define PH   125                /* output sample j lies at input 48 j / 125 */
-#define AMP  8192               /* of an RE value 1 / sqrt(2): REs are 0, 1 or 2 of it per component */
+#define AMP  5790               /* of an RE value 1 / sqrt(2): REs are 0, 1 or 2 of it per component */
 
 struct work {
 	int16_t line[2 * (T + 80 + NFFT)];   /* the last symbol's end, this one's CP and body (16-byte aligned) */
@@ -95,7 +95,7 @@ int enb_ctrl_build(uint32_t pci, int sf, const struct enb_dl1a_grant *g, int n, 
 		memset(body, 0, 4 * NFFT);
 		if (l < g[0].cfi) {
 			symbol(w, pci, sf, l, g, n, body);
-			enb_fft1024(body);
+			enb_fft(body, NFFT);
 		}
 		if (l == 0) taps_make(w->u.taps);
 		memcpy(x + 2 * s, body + 2 * (NFFT - cp), (size_t)(4 * cp));

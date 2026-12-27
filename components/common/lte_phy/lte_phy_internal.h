@@ -9,19 +9,24 @@
 
 typedef float complex cplxf;
 
-typedef struct {
-  int n;
-  cplxf *root;
-  cplxf *scratch;
-  /* The declared nonzero range wraps around n. A zero length disables pruning. */
-  int nz_start;
-  int nz_len;
-} dft_ctx_t;
-
-int dft_ctx_init(dft_ctx_t *ctx, int n);
-void dft_run(dft_ctx_t *ctx, const cplxf *in, cplxf *out, int inverse);
 void fft1024_fwd(float *data);
 void fft1024_fwd_sc16(int16_t *data);
+/* Without the reordering: bin k lies at fft_bin(k); fft1024_tones() reads whole rows of them. */
+void fft1024_rev_sc16(int16_t *data);
+void fft2048_rev_sc16(int16_t *data);
+extern const uint16_t fft_rev5[32];	/* 32 x the 5-bit reversal */
+static inline unsigned fft_bin(unsigned k) { return fft_rev5[k & 31U] | (unsigned)fft_rev5[k >> 5] >> 5; }
+/* The rms of a component a receiver aims at, at most, when it takes its scale from a part of the signal: another part may be some 10 dB louder, and its peaks
+ * another 12, before int16 ends. */
+#define FFT_LEVEL 1250.0f
+void fft_sc16(int16_t *x, int n, const int16_t *w);	/* fft_sc16.S: no complex value of x may be larger than 16383 */
+void fft_peak(const int16_t *x, int pairs, int16_t ends[16]);
+void fft_scale(int16_t *x, int vectors, int factor, int sar);
+void fft_halves(int16_t *x, int vectors);
+void fft_order(int16_t *x, int n, int bits);
+void fft_product(int16_t *x, const int16_t *y, int vectors, int sar);	/* x conj(y) >> sar */
+void fft1024_tones(const int16_t *x, int16_t *out, int rows, const uint16_t rev5[32]);
+void fft256_fwd_sc16(int16_t *data);
 
 /* The arena is reused between stages; a mark releases temporary work. */
 int pusch_arena_init(void);	/* once, from lte_phy_mem_init(); -ENOMEM */
@@ -53,11 +58,6 @@ struct lte_ul_symbol {
 struct lte_ul_symbol msg3_symbol_allocation(const msg3_stream_state_t *state, int symbol);
 int lte_ul_symbol_sc16(const struct lte_ul_symbol *allocation, int symbol, float cfo_step,
                        unsigned native_start, int16_t *samples);
-/* gain 0: as lte_ul_symbol_sc16 (own 400-step peak); else gain * the unnormalised inverse DFT, in 1/64 DAC
- * steps (one gain across a frame, a PUCCH sum). */
-int lte_ul_symbol_sc16_gain(const struct lte_ul_symbol *allocation, float gain, int symbol,
-                            float cfo_step, unsigned native_start, int16_t *samples);
-
 struct esp_sdr_pucch1a_config;
 enum { LTE_PUCCH1A_MAX_SUM = 4 };
 struct lte_pucch1a_frame {
@@ -86,10 +86,8 @@ bool sdr_phy_worker_submit_if_idle(void (*fn)(void *), void *arg);
 void sdr_phy_worker_join(void);
 bool sdr_phy_worker_try_join(void);
 
-/* Uplink DFT precoding (ul_precode.c). True when ul_precode handles M (12 * PRB, PRB = 2^a 3^b 5^c, M <= 96). */
-bool ul_precode_supported(int m);
-
-/* out = DFT_M(in) / sqrt(M); M interleaved float I/Q pairs, no aliasing. Returns 0, or -1 when M is unsupported. */
+/* Uplink DFT precoding (ul_precode.c), M = 12 * PRB up to 96, PRB = 2^a 3^b 5^c (36.211 5.3.3 allows no other):
+ * out = DFT_M(in) / sqrt(M); M interleaved float I/Q pairs, no aliasing. Returns 0, or -1 when M is unsupported. */
 int ul_precode(const float *in, float *out, int m);
 
 /* MSB-first bit reader of the RRC and MAC parsers (system_info.c, mac_pdu.c). */

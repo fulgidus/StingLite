@@ -1,9 +1,10 @@
 #!/bin/bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # build.sh <repo or worktree> <app: a folder of apps/> <build dir>: configure once, then ninja; prints warnings, stamp,
-# image size. LTE_SOCKETS_LAB=1 / MHZ20_LAB=1 / CELL_TOWER_LAB=1 in the environment: the lab build that may
+# image size. LTE_SOCKETS_LAB=1 / CELL_TOWER_LAB=1 in the environment: the lab build that may
 # transmit (sdkconfig.lab);
-# lte_sockets is then for the lab cell (private/lab_cell/sdkconfig.cell; the build stops without it). Use them from the
+# lte_sockets is then for the lab cell (private/lab_cell/sdkconfig.cell; the build stops without it).
+# LTE_CELL_20MHZ=1: lte_sockets for 20 MHz cells (its lab cell: private/lab_cell/sdkconfig.cell20). Use them from the
 # first configure on.
 # IDF: the v6.1 tools (~/esp/esp-idf/export.sh) with the v6.1.1 sources (the v6.1.1 tools are not installed here).
 W=$1; APP=$2; B=$3

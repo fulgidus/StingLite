@@ -1,0 +1,18 @@
+menu "5G link buffers"
+
+    config NR_SDU_BYTES
+        int "Largest packet with its headers"
+        default 1536
+        help
+            Static RAM of one connection is about 450 bytes and these three. The phone's defaults fit packets of 1500 bytes;
+            the small cell does with 288, 1024 and 1024.
+
+    config NR_RX_BYTES
+        int "Store for received pieces"
+        default 2560
+
+    config NR_TX_BYTES
+        int "Store for what waits to be sent or acknowledged"
+        default 2560
+
+endmenu

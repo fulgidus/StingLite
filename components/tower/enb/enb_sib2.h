@@ -91,7 +91,7 @@ struct enb_sib2_info {
  * the UE's default, and needs no SFN (the tower pins SFN 0; indexes 0..2 and 15 use only even frames).
  * Root 128 / zone 5: any value works on the S3 UE (it makes its preamble for the cell). PRACH at PRBs 4..9,
  * clear of PUCCH (PRBs 0..1 and 48..49 with nRB-CQI 1, n1PUCCH-AN 12, deltaShift 1).
- * referenceSignalPower 0 dBm / target power: srsRAN's placeholders. The S3 UE ignores them; a commercial
+ * referenceSignalPower / target power: found with phones on the cable, at TX gain 14 (2 dB a step). The S3 UE ignores them; a commercial
  * UE sets its PRACH and PUSCH power from them (path loss = referenceSignalPower - RSRP), so calibrate against
  * the tower's real CRS EPRE before trusting uplink power. p0-NominalPUSCH -61, not srsRAN's -75: a phone heard at
  * its first preamble (no power ramp to carry over) sent its granted blocks at -2 dB per RE, 18 dB below one that
@@ -105,7 +105,7 @@ struct enb_sib2_info {
 	.modification_period_coeff = 16, .paging_cycle_rf = 32, .nb_t32 = 32, \
 	.root_sequence_index = 128, .prach_config_index = 3, .high_speed = false, .zero_correlation_zone = 5, \
 	.prach_freq_offset = 4, \
-	.reference_signal_power_dbm = 15, .p_b = 1, \
+	.reference_signal_power_dbm = 9, .p_b = 1, \
 	.n_sb = 1, .hopping_intra_and_inter = false, .pusch_hopping_offset = 2, .enable_64qam = false, \
 	.group_hopping = false, .group_assignment_pusch = 0, .sequence_hopping = false, .pusch_cyclic_shift = 0, \
 	.delta_pucch_shift = 1, .n_rb_cqi = 1, .n_cs_an = 0, .n1_pucch_an = 12, \

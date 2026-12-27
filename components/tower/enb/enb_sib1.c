@@ -12,8 +12,7 @@
 
 #include "cell_regs.h"
 #include "esp_sdr/dl_decode.h"
-#include "srsran/phy/common/sequence.h"
-#include "srsran/phy/fec/turbo/rm_turbo.h"
+#include "srsran.h"
 
 #ifndef M_SQRT1_2
 #define M_SQRT1_2 0.70710678118654752440
@@ -28,16 +27,12 @@ int esp_sdr_cell_regs_build(int pci, int phich_res, bool phich_ext);
 #define DCI_PAYLOAD 27              /* format 1A, 50 PRB FDD (CELL_DCI_1A_BITS) */
 #define DCI_BITS    (DCI_PAYLOAD + 16)
 #define DCI_CODED   (3 * DCI_BITS)
-#define TB_KMAX     (ENB_SI_TBS_MAX + 24)
-_Static_assert(ENB_DL1A_WORK == TB_KMAX + 3 * TB_KMAX + 12 + 3 * ((TB_KMAX + 4 + 31) / 32) * 32, "pdsch work");
+#define TB_KMAX     (ENB_DL1A_TBS_MAX + 24)
+#define RM_WORK(K)  (3 * (((K) + 4 + 31) / 32) * 32)
+_Static_assert(ENB_DL1A_WORK >= TB_KMAX / 8 + 3 * TB_KMAX + 12 + RM_WORK(TB_KMAX), "pdsch work");
+extern const uint32_t f1_list[], f2_list[];   /* the QPP interleaver by block size index (lte_phy's tc_interl_lte.c) */
 
 _Static_assert(DCI_PAYLOAD == CELL_DCI_1A_BITS, "DCI 1A size must match the decoder's");
-
-/* QPP interleaver parameters for turbo block sizes K = 40..512 step 8 (36.212 Table 5.1.3-3; tc_interl_lte.c). Kept
- * self-contained (not folded onto lte_phy's f1_list/f2_list): those live in tc_interl_lte.c, whose full interleaver
- * code would drag cbsegm/vecstub/arena/logging into this file's lean host builds for no firmware gain worth it. */
-static const uint16_t qpp_f1[60] = {3, 7, 19, 7, 7, 11, 5, 11, 7, 41, 103, 15, 9, 17, 9, 21, 101, 21, 57, 23, 13, 27, 11, 27, 85, 29, 33, 15, 17, 33, 103, 19, 19, 37, 19, 21, 21, 115, 193, 21, 133, 81, 45, 23, 243, 151, 155, 25, 51, 47, 91, 29, 29, 247, 29, 89, 91, 157, 55, 31};
-static const uint16_t qpp_f2[60] = {10, 12, 42, 16, 18, 20, 22, 24, 26, 84, 90, 32, 34, 108, 38, 120, 84, 44, 46, 48, 50, 52, 36, 56, 58, 60, 62, 32, 198, 68, 210, 36, 74, 76, 78, 120, 82, 84, 86, 44, 90, 46, 94, 48, 98, 40, 102, 52, 106, 72, 110, 168, 114, 58, 118, 180, 122, 62, 84, 64};
 
 /* ---- bit writer ------------------------------------------------------------------------------------------------ */
 
@@ -66,7 +61,7 @@ int enb_sib1_message(const struct enb_sib1_info *in, uint8_t out[ENB_SIB1_TBS / 
 	struct bitw w = {.b = out, .cap_bits = ENB_SIB1_TBS};
 	put_bits(&w, 0, 1);                 /* BCCH-DL-SCH-MessageType: c1 */
 	put_bits(&w, 1, 1);                 /* c1: systemInformationBlockType1 */
-	put_bits(&w, 0, 3);                 /* p-Max, tdd-Config, nonCriticalExtension: absent */
+	put_bits(&w, 4, 3);                 /* p-Max present; tdd-Config, nonCriticalExtension absent */
 	/* cellAccessRelatedInfo */
 	put_bits(&w, 0, 1);                 /* csg-Identity absent */
 	put_bits(&w, 0, 3);                 /* plmn-IdentityList: 1 entry */
@@ -86,7 +81,9 @@ int enb_sib1_message(const struct enb_sib1_info *in, uint8_t out[ENB_SIB1_TBS / 
 	put_bits(&w, 0, 1);                 /* csg-Indication: false */
 	/* cellSelectionInfo */
 	put_bits(&w, 0, 1);                 /* q-RxLevMinOffset absent */
-	put_bits(&w, 0, 6);                 /* q-RxLevMin -70 (x2 = -140 dBm): accept any level */
+	/* The cell is for phones on the cable, which read -70 to -80 dBm; one outside that hears what leaks stays away, */
+	put_bits(&w, 70 - 45, 6);           /* q-RxLevMin -45 (x2 = -90 dBm) */
+	put_bits(&w, 10 + 30, 6);           /* ... and is too weak to reach it: p-Max 10 dBm */
 	put_bits(&w, (unsigned)(in->band - 1), 6);   /* freqBandIndicator */
 	/* schedulingInfoList: one SI message (it carries SIB2 implicitly) every 16 frames, no other SIBs */
 	put_bits(&w, 0, 5);
@@ -110,16 +107,19 @@ static unsigned crc16(const uint8_t *bits, int n)
 	return crc;
 }
 
-/* CRC24A (0x1864CFB) appended MSB first, as srsran_crc_attach; checked by pdsch_turbo. */
-static void crc24a_attach(uint8_t *bits, int n)
+/* Bit i of a packed block, MSB first. */
+static unsigned bit_at(const uint8_t *b, int i) { return b[i >> 3] >> (7 - (i & 7)) & 1U; }
+
+/* CRC24A (0x1864CFB) over n bits, appended, as srsran_crc_attach; checked by pdsch_turbo. */
+static void crc24a_attach(uint8_t *b, int n)
 {
 	uint32_t crc = 0;
 	for (int i = 0; i < n; i++) {   /* direct form: feedback = MSB ^ input bit, no zero augmentation */
-		const uint32_t fb = ((crc >> 23) & 1U) ^ bits[i];
+		const uint32_t fb = ((crc >> 23) & 1U) ^ bit_at(b, i);
 		crc = (crc << 1) & 0xffffffU;
 		if (fb) crc ^= 0x864CFBU;
 	}
-	for (int i = 0; i < 24; i++) bits[n + i] = (uint8_t)((crc >> (23 - i)) & 1U);
+	for (int i = 0; i < 3; i++) b[n / 8 + i] = (uint8_t)(crc >> (16 - 8 * i));
 }
 
 static int parity7(unsigned v) { v &= 0x7F; v ^= v >> 4; v ^= v >> 2; v ^= v >> 1; return v & 1; }
@@ -154,20 +154,23 @@ static void dci_rate_map(uint8_t map[DCI_CODED])
 			}
 }
 
-/* srsRAN's LTE turbo encoder (srsran_tcod_encode) with the QPP interleaver of K (40..512, a multiple of 8, so a
- * single code block without filler). out: 3K+12 bits, sys/p1/p2 interleaved then the 12 tail bits. */
+/* srsRAN's LTE turbo encoder (srsran_tcod_encode) with the QPP interleaver of K (a size of 36.212 Table
+ * 5.1.3-3, so a single code block without filler). in: packed. out: 3K+12 bits, sys/p1/p2 interleaved then the 12 tail bits. */
 static void turbo_encode(const uint8_t *in, int K, uint8_t *out)
 {
-	const long F1 = qpp_f1[(K - 40) / 8], F2 = qpp_f2[(K - 40) / 8];
+	const int index = srsran_cbsegm_cbindex((uint32_t)K), F1 = (int)f1_list[index], F2 = (int)f2_list[index];
+	int pi = 0, step = (F1 + F2) % K;   /* pi = (F1 i + F2 i^2) mod K, by differences */
 	uint8_t r1_0 = 0, r1_1 = 0, r1_2 = 0, r2_0 = 0, r2_1 = 0, r2_2 = 0;
 	int k = 0;
 	for (int i = 0; i < K; i++) {
-		uint8_t bit = in[i];
+		uint8_t bit = (uint8_t)bit_at(in, i);
 		out[k++] = bit;
 		uint8_t fb = bit ^ (r1_2 ^ r1_1);
 		out[k++] = r1_2 ^ (r1_0 ^ fb);
 		r1_2 = r1_1; r1_1 = r1_0; r1_0 = fb;
-		bit = in[(int)((F1 * i + F2 * (long)i * i) % K)];
+		bit = (uint8_t)bit_at(in, pi);
+		pi = (pi + step) % K;
+		step = (step + 2 * F2) % K;
 		fb = bit ^ (r2_2 ^ r2_1);
 		out[k++] = r2_2 ^ (r2_0 ^ fb);
 		r2_2 = r2_1; r2_1 = r2_0; r2_0 = fb;
@@ -206,13 +209,13 @@ static void scramble(uint8_t *bits, int n, uint32_t c_init, uint32_t skip)
 static int sym_has_crs(int l) { return l == 0 || l == 4 || l == 7 || l == 11; }
 static int sym_has_sync(int sf, int l) { return (sf == 0 || sf == 5) && (l == 5 || l == 6); }
 
-/* Bits the PDSCH grant carries (dl_rar.c pdsch_qpsk_bits). */
-static int pdsch_bits(int sf, int cfi, int rb_start, int nprb)
+/* Bits the PDSCH grant carries in the symbols before end (all 14: dl_rar.c pdsch_qpsk_bits). */
+static int pdsch_bits(int sf, int cfi, int rb_start, int nprb, int end)
 {
 	const int first = rb_start > 22 ? rb_start : 22, last = rb_start + nprb < 28 ? rb_start + nprb : 28;
 	const int center = last > first ? last - first : 0;
 	int res = 0;
-	for (int l = cfi; l < 14; l++) res += (nprb - (sym_has_sync(sf, l) ? center : 0)) * (sym_has_crs(l) ? 8 : 12);
+	for (int l = cfi; l < end; l++) res += (nprb - (sym_has_sync(sf, l) ? center : 0)) * (sym_has_crs(l) ? 8 : 12);
 	return 2 * res;
 }
 
@@ -248,6 +251,7 @@ int enb_dl1a_tbs(const struct enb_dl1a_grant *g)
 {
 	if (common_rnti(g->rnti))
 		return g->itbs >= 0 && g->itbs <= 26 && (g->n1a == 2 || g->n1a == 3) ? tbs_n1a[g->n1a - 2][g->itbs] : -1;
+	if (g->nprb == 12) return g->itbs == 6 ? 1224 : -1;   /* the tower's user data */
 	return g->itbs >= 0 && g->itbs <= 9 && g->nprb >= 1 && g->nprb <= 10 ? tbs_qpsk[g->itbs][g->nprb - 1] : -1;
 }
 
@@ -257,14 +261,14 @@ int enb_dl1a_pdsch(struct enb_dl1a *s, const uint8_t *msg, int tbs, void *work)
 	 * c_init = RNTI 2^14 + sf 2^9 + PCI. */
 	const struct enb_dl1a_grant *g = &s->g;
 	const int K = tbs + 24;
-	uint8_t *tb = (uint8_t *)work, *cw = tb + TB_KMAX, *wbuf = cw + 3 * TB_KMAX + 12;
-	if (tbs < 16 || tbs > ENB_SI_TBS_MAX || K % 8 != 0 || tbs != enb_dl1a_tbs(g)) return -1;
-	for (int i = 0; i < tbs; i++) tb[i] = (uint8_t)((msg[i / 8] >> (7 - i % 8)) & 1U);
+	uint8_t *tb = (uint8_t *)work, *cw = tb + TB_KMAX / 8, *wbuf = cw + 3 * TB_KMAX + 12;
+	if (tbs < 16 || tbs > ENB_DL1A_TBS_MAX || K % 8 != 0 || tbs != enb_dl1a_tbs(g)) return -1;
+	memcpy(tb, msg, (size_t)tbs / 8);
 	crc24a_attach(tb, tbs);
 	turbo_encode(tb, K, cw);
-	s->pdsch_e = pdsch_bits(s->sf, g->cfi, g->rb_start, g->nprb);
-	if (s->pdsch_e > (int)sizeof(s->pdsch) ||
-	    srsran_rm_turbo_tx(wbuf, 3 * ((TB_KMAX + 4 + 31) / 32) * 32, cw, (uint32_t)(3 * K + 12), s->pdsch,
+	s->pdsch_e = pdsch_bits(s->sf, g->cfi, g->rb_start, g->nprb, 14);
+	if (s->pdsch_e > ENB_DL1A_E_MAX) s->pdsch_e = ENB_DL1A_E_MAX;   /* the last symbols: the tower does not send them */
+	if (srsran_rm_turbo_tx(wbuf, RM_WORK(TB_KMAX), cw, (uint32_t)(3 * K + 12), s->pdsch,
 			       (uint32_t)s->pdsch_e, (uint32_t)g->rv) < 0)
 		return -1;
 	scramble(s->pdsch, s->pdsch_e, (uint32_t)g->rnti * 16384U + (uint32_t)s->sf * 512U + s->pci, 0);
@@ -350,11 +354,11 @@ int enb_sib1_prepare(struct enb_dl1a *s, const struct enb_sib1_info *info, uint3
 
 static inline int used_to_bin(int u) { return u < 300 ? NFFT - 300 + u : u - 300 + 1; }
 
-/* Used subcarrier u into a 1024-bin grid, or (band) into the 72 centre subcarriers u = 264..335 (others dropped). */
+/* Used subcarrier u into a 1024-bin grid, or (band) into the ENB_LIVE_SC centre subcarriers (others dropped). */
 static inline void put(float *grid, int band, int u, float re, float im)
 {
-	const int b = band ? u - 264 : used_to_bin(u);
-	if (band && (unsigned)b >= 72U) return;
+	const int b = band ? u - (300 - ENB_LIVE_SC / 2) : used_to_bin(u);
+	if (band && (unsigned)b >= ENB_LIVE_SC) return;
 	grid[2 * b] += re;
 	grid[2 * b + 1] += im;
 }
@@ -409,18 +413,15 @@ static int dl1a_place(const struct enb_dl1a *s, int l, float *grid, int band)
 	}
 	/* PDSCH: symbols cfi..13, the grant's subcarriers ascending, CRS (and in 0/5 the sync PRBs of 5/6) skipped,
 	 * consecutive REs paired (pdsch_decode). */
-	int bit = 0;
-	for (int ll = g->cfi; ll <= l && bit < s->pdsch_e; ll++) {
-		int first = -1;
-		for (int sc = 0; sc < 12 * g->nprb && bit < s->pdsch_e; sc++) {
-			const int k = 12 * g->rb_start + sc;
-			if (sym_has_sync(s->sf, ll) && k >= 22 * 12 && k < 28 * 12) continue;
-			if (sym_has_crs(ll) && k % 3 == pci % 3) continue;
-			if (first < 0) { first = k; continue; }
-			if (ll == l) { sfbc_put(grid, band, first, k, s->pdsch + bit); placed = 1; }
-			bit += 4;
-			first = -1;
-		}
+	const int sync = sym_has_sync(s->sf, l), crs = sym_has_crs(l) ? pci % 3 : -1;
+	int bit = pdsch_bits(s->sf, g->cfi, g->rb_start, g->nprb, l), first = -1;
+	for (int k = 12 * g->rb_start, end = k + 12 * g->nprb; k < end && bit < s->pdsch_e; k++) {
+		if ((sync && k >= 22 * 12 && k < 28 * 12) || k % 3 == crs) continue;
+		if (first < 0) { first = k; continue; }
+		sfbc_put(grid, band, first, k, s->pdsch + bit);
+		placed = 1;
+		bit += 4;
+		first = -1;
 	}
 	return placed;
 }

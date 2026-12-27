@@ -69,6 +69,14 @@ void unstore(const uint8_t nib[ENB_SF_OUT], float peak)
 	for (int j = 0; j < ENB_SF_OUT; j++) iq[2 * j] = lut[nib[j] & 15], iq[2 * j + 1] = lut[nib[j] >> 4];
 }
 
+void overlay(const struct enb_pbch_live *lv, const uint8_t *nib, const int16_t lut[16], int len)
+{
+	static uint32_t w[ENB_SF_OUT];
+	enb_pbch_live_mix(lv, 0, len, nib, lut, 511, w);
+	memset(iq, 0, sizeof(iq));
+	for (int j = 0; j < len; j++) iq[2 * j] = (int16_t)((int32_t)(w[j] << 22) >> 22), iq[2 * j + 1] = (int16_t)((int32_t)(w[j] << 12) >> 22);
+}
+
 static double bessel_i0(double x)
 {
 	double sum = 1.0, term = 1.0, q = x * x / 4.0;
@@ -80,7 +88,7 @@ static double bessel_i0(double x)
 	return sum;
 }
 
-static double rs_kernel(double u)   /* Low pass at 40 MS/s: cutoff 6 MHz, Kaiser 8, +-48 inputs */
+double rs_kernel(double u)
 {
 	if (fabs(u) >= 48) return 0.0;
 	const double a = 2.0 * 6e6 / IN_RATE, x = a * u, r = u / 48;
@@ -88,7 +96,7 @@ static double rs_kernel(double u)   /* Low pass at 40 MS/s: cutoff 6 MHz, Kaiser
 	return a * s * bessel_i0(8.0 * sqrt(1.0 - r * r)) / bessel_i0(8.0);
 }
 
-static double gauss(unsigned *st)
+double gauss(unsigned *st)
 {
 	double u1, u2;
 	do {

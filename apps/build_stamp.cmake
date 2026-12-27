@@ -1,8 +1,17 @@
-# Writes build_stamp.h: #define LTE_BUILD_STAMP "<commit>[-dirty-<hash of the uncommitted changes>]",
-# so flight logs can tell builds of the same commit apart. Runs at every build (cmake -P); the header
-# is rewritten only when the stamp changes.
-#
-# Inputs: -DSRC_DIR=<repo path> -DOUT=<header path>
+# The build stamp: #define LTE_BUILD_STAMP "<commit>[-dirty-<hash of the uncommitted changes>]", so that logs can tell builds of
+# the same commit apart. A main/CMakeLists.txt sets stamped to the source that prints it and includes this file after
+# idf_component_register(); the file then runs again as a script (cmake -P) at every build and writes
+# <build dir>/build_stamp/build_stamp.h when the stamp has changed.
+if(NOT CMAKE_SCRIPT_MODE_FILE)
+  set(stamp_h ${CMAKE_BINARY_DIR}/build_stamp/build_stamp.h)
+  add_custom_target(lte_build_stamp
+    COMMAND ${CMAKE_COMMAND} -DSRC_DIR=${CMAKE_CURRENT_LIST_DIR}/.. -DOUT=${stamp_h} -P ${CMAKE_CURRENT_LIST_DIR}/build_stamp.cmake
+    BYPRODUCTS ${stamp_h}
+    COMMENT "Refreshing the build stamp")
+  add_dependencies(${COMPONENT_LIB} lte_build_stamp)
+  set_source_files_properties(${stamped} PROPERTIES COMPILE_OPTIONS "-include;${stamp_h}" OBJECT_DEPENDS ${stamp_h})
+  return()
+endif()
 set(paths apps components third_party private/lab_cell)
 set(stamp "nogit")
 find_package(Git QUIET)

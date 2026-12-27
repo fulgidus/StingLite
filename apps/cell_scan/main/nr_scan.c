@@ -34,11 +34,8 @@ struct hit {
 	float metric, hz;
 	uint64_t t;	/* the PSS's start (cycles) */
 };
-static struct nr_found {
-	int32_t khz;
-	int band, u;
-	struct nr_cell c;
-} g_found[SCAN_CELLS_MAX];
+enum { found_max = 20 };	/* the heap has no room for more: the decoders' 27 KB must stay in one piece */
+static struct nr_found g_found[found_max];
 static int g_n;
 
 static int32_t gscn_khz(int g)
@@ -104,16 +101,21 @@ static void decode(const struct hit *h, int band, int u)
 		uint64_t t0;
 		if (scan_capture(ESP_SDR_RATE_16MSPS, h->t - lead * cyc_per_raw, 20, ppb, &b, &t0) != 0) continue;
 		if (!nr_ssb(b.words, (int)b.count, lead - NR_DEC / u, h->nid2, h->hz, u, scan_work, &c)) continue;
-		if (c.mib || c.sss > f.c.sss) f.c = c;
+		if (c.mib || c.sss > f.c.sss) f.c = c, f.t_pss = t0 + (uint64_t)c.at * cyc_per_raw, f.ppb = ppb;
 	}
 	if (!f.c.mib && f.c.sss < sss_only) return;
-	f.c.cfo_hz += h->hz;
+	/* The PSS alone is some 100 Hz off. The SSS follows it by two symbols; each starts with phase 0 at the RF (38.211 5.4), so that
+	 * their turn tells the frequency itself, modulo 7 (14) kHz. */
+	const float apart = 2192.0f / (15.36e6f * (float)u);
+	const float x = f.c.turn + (float)((int64_t)f.khz * 2192 % (15360 * u)) / (float)(15360 * u);
+	f.c.cfo_hz += h->hz + (x - roundf(x)) / apart;
+	f.hz = f.c.cfo_hz + (float)esp_sdr_get_lo_residual_hz();
 	for (int i = 0; i < g_n; i++) {	/* again, or another beam: the strongest stays */
 		if (g_found[i].c.pci != f.c.pci || g_found[i].u != u || labs(g_found[i].khz - f.khz) > 300) continue;
 		if (g_found[i].c.signal_db < f.c.signal_db) g_found[i] = f;
 		return;
 	}
-	if (g_n == SCAN_CELLS_MAX) return;
+	if (g_n == found_max) return;
 	g_found[g_n++] = f;
 	P("nr: cell at %ld.%02ld MHz PCI %d%s\n", (long)(f.khz / 1000), (long)(f.khz % 1000 / 10), f.c.pci,
 	  f.c.mib ? "" : " (no MIB)");
@@ -137,10 +139,16 @@ static void print(void)
 	}
 }
 
+const struct nr_found *nr_scan_found(int *n)
+{
+	*n = g_n;
+	return g_found;
+}
+
 void nr_scan(int band, int32_t khz, bool xtal_known)
 {
 	const int64_t start = esp_timer_get_time();
-	const int shifts = xtal_known ? 0 : 6;	/* +-3.9 or +-51 kHz (30 kHz subcarriers: x 2) */
+	const int shifts = !xtal_known ? 6 : khz ? 1 : 0;	/* +-51, +-11.7 (two boards that warm up drift 10 apart) or +-3.9 kHz; 30 kHz subcarriers: x 2 */
 	int points = 0, done = 0;
 	g_n = 0;
 	if (!xtal_known) P("nr: the crystal is not measured yet: 10 x slower than after a `scan` that finds an LTE cell\n");

@@ -6,6 +6,7 @@
  */
 #include <errno.h>
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "sdr_os.h"
@@ -83,6 +84,7 @@ int lte20_rx_sync(struct lte20_cell *cell)
 		const int start = esp_sdr_dl_refine_cp(burst.words, (int)burst.count, nominal);
 
 		if (esp_sdr_mib_decode(burst.words, (int)burst.count, start, &mib) != 1) continue;
+		cell->nprb = (uint8_t)mib.nprb;
 		/* Extended PHICH duration: lte20_control() reads the PHICH from symbol 0 only. */
 		if (mib.nprb != LTE20_NPRB || mib.ports != 2 || mib.phich_ext ||
 		    lte_regs_make(LTE20_PCI, LTE20_NPRB, mib.phich_res, false, &l20_regs) != 0) {
@@ -104,13 +106,7 @@ out:
 	return ret;
 }
 
-int lte20_rx_capture(struct lte20_cell *cell, uint32_t sf_abs, bool full,
-		     struct esp_sdr_rx_span *span, int *start)
-{
-	return lte20_rx_capture_n(cell, sf_abs, full ? LTE20_SF_CAPTURE : LTE20_CTRL_SAMPLES, span, start);
-}
-
-int lte20_rx_capture_n(struct lte20_cell *cell, uint32_t sf_abs, unsigned samples,
+int lte20_rx_capture(struct lte20_cell *cell, uint32_t sf_abs, unsigned samples,
 		       struct esp_sdr_rx_span *span, int *start)
 {
 	const bool full = samples > ESP_SDR_SAMPLES_MAX;
@@ -165,38 +161,26 @@ int lte20_rx_capture_n(struct lte20_cell *cell, uint32_t sf_abs, unsigned sample
 	bool locked = false;
 	float cfo = 0;
 
-	if (kind == 2U) { /* no time for the refine before the answer: lte20_rx_track() after it */
-		*start = nominal;
-		return 0;
-	}
-	int refined = wide ? lte20_refine(span, lead, lead - 8, &locked, &cfo) :
-			     lte20_refine(span, nominal, 100, &locked, &cfo);
-	bool coarse = false;
-
-	if (tracked && !locked) {
-		/* Symbols 1 and 2 of an idle subframe are empty; symbol 0 always carries CRS and PCFICH. */
-		refined = lte20_refine_short(span, nominal, 60, &locked, NULL);
-		coarse = locked;
-	}
-
 	*start = nominal;
-	if (!locked) return tracked ? 0 : -ENOLCK;
-	const int err = coarse ? (refined - nominal) / 2 : refined - nominal;
+	/* Control looks feed neither clock nor frequency: on the empty symbols of an idle subframe the crystal's harmonic at
+	 * 2680 MHz passes for a lock at -5 kHz. */
+	if (tracked && !full) return 0;
+	int refined = wide ? lte20_refine(span, lead, lead - 8, &locked, &cfo) :
+			     lte20_refine(span, nominal, tracked ? 300 : 100, &locked, &cfo);
 
-	/* Tracked, the clock is within a sample or two of the cell. Bigger steps are false locks (seen: subframe
-	 * captures +13..+60, control captures +-50..98 once the eNB idles; scattered), and steering on them left every
-	 * capture off; a real one repeats: taken when two control captures in a row agree. */
-	static int big;
-	const bool again = kind == 0U && abs(err - big) <= 3;
+	if (tracked) { /* symbols 0 and 4 of each slot carry CRS in every subframe: two measures, 20,000 samples apart */
+		bool second = false;
+		const int other = lte20_refine(span, nominal + 20000, 300, &second, NULL) - 20000;
 
-	big = tracked && abs(err) > 12 && !again ? err : 0;
-	if (big != 0) return 0;
-	*start = refined;
-	if (!coarse) {
-		cell->cfo_hz = tracked || cell->cal_known[0] || cell->cal_known[1] ? cell->cfo_hz + 0.25f * (cfo - cell->cfo_hz) : cfo;
-		lte20_set_cfo(cell->cfo_hz);
+		locked = locked && second && abs(other - refined) <= 6;
+		refined = (refined + other) / 2;
 	}
-	if (coarse) *start = nominal + err;
+	if (!locked) return tracked ? 0 : -ENOLCK;
+	const int err = refined - nominal;
+
+	*start = refined;
+	cell->cfo_hz = tracked || cell->cal_known[0] || cell->cal_known[1] ? cell->cfo_hz + 0.25f * (cfo - cell->cfo_hz) : cfo;
+	l20_cfo_hz = cell->cfo_hz;
 	if (!tracked) {
 		*cal = (int16_t)(*cal + err);
 		cell->cal_known[kind] = true;
@@ -207,6 +191,7 @@ int lte20_rx_capture_n(struct lte20_cell *cell, uint32_t sf_abs, unsigned sample
 	const int64_t err_cycles = (int64_t)err * LTE20_CYCLES_PER_SAMPLE;
 	const int64_t n = (int64_t)sf_abs - (int64_t)cell->ref_sf;
 
+	cell->steered_sf = sf_abs;
 	if (n >= 500) {
 		cell->rate_q16 += (int32_t)(((err_cycles << 16) / n) / 2);
 		cell->rate_q16 = CLAMP(cell->rate_q16, -8 * 65536, 8 * 65536);
@@ -218,27 +203,13 @@ int lte20_rx_capture_n(struct lte20_cell *cell, uint32_t sf_abs, unsigned sample
 	return 0;
 }
 
-void lte20_rx_track(struct lte20_cell *cell, uint32_t sf_abs, const struct esp_sdr_rx_span *span, int start)
-{
-	bool locked = false;
-	const int refined = lte20_refine_short(span, start, 60, &locked, NULL);
-	const int64_t n = (int64_t)sf_abs - (int64_t)cell->ref_sf;
-
-	/* One symbol's prefix is a noisy measure: use half of it, and none of a step a tracked clock cannot make. */
-	if (locked && n > 0 && abs(refined - start) <= 24) {
-		cell->ref_cycle = (uint64_t)((int64_t)lte20_rx_cycle(cell, sf_abs) +
-					     (int64_t)(refined - start) * LTE20_CYCLES_PER_SAMPLE / 2);
-		cell->ref_sf = sf_abs;
-	}
-}
-
 int lte20_rx_block(struct lte20_cell *cell, uint32_t sf_abs, uint16_t rnti, uint8_t *out, size_t cap,
 		   struct lte20_control *control)
 {
 	const struct lte20_request req = {.rnti = rnti, .want = LTE20_WANT_DL};
 	struct esp_sdr_rx_span span;
 	int start;
-	int ret = lte20_rx_capture(cell, sf_abs, true, &span, &start);
+	int ret = lte20_rx_capture(cell, sf_abs, LTE20_SF_CAPTURE, &span, &start);
 
 	if (ret != 0) return ret;
 	ret = lte20_control(&span, start, sf_abs % 10U, &req, control);

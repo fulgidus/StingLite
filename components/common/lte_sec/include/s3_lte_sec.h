@@ -3,7 +3,7 @@
 #define S3_LTE_SEC_H_
 
 /* EPS security (TS 33.401): the KDF (TS 33.220 annex B), 128-EIA2, 128-EEA2 and the NAS security context
- * (TS 24.301 4.4), over aes_128_encrypt_block(). No logging, no key copies: temporaries are wiped. */
+ * (TS 24.301 4.4), over the chip's AES and SHA. No logging, no key copies: temporaries are wiped. */
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -32,11 +32,11 @@ void s3_lte_nas_key(const uint8_t kasme[32], uint8_t distinguisher, uint8_t algo
 		    uint8_t key[16]);
 
 /* 128-EIA2 (TS 33.401 B.2.3): CMAC over COUNT || BEARER || DIRECTION || 0^26 || MESSAGE, first 32 bits.
- * Returns 0 or -EIO. */
+ * Returns 0. */
 int s3_lte_eia2(const uint8_t key[16], uint32_t count, uint8_t bearer, uint8_t direction,
 		const uint8_t *msg, size_t bits, uint8_t mac[4]);
 
-/* 128-EEA2 (TS 33.401 B.1.3): AES-CTR; in and out may be the same; trailing bits zeroed. Returns 0 or -EIO. */
+/* 128-EEA2 (TS 33.401 B.1.3): AES-CTR; in and out may be the same; trailing bits zeroed. Returns 0. */
 int s3_lte_eea2(const uint8_t key[16], uint32_t count, uint8_t bearer, uint8_t direction,
 		const uint8_t *in, size_t bits, uint8_t *out);
 
@@ -106,6 +106,7 @@ enum { S3_LTE_ALG_RRC_ENC = 0x03, S3_LTE_ALG_RRC_INT = 0x04, S3_LTE_ALG_UP_ENC =
 enum s3_lte_as_sec_state {
 	S3_LTE_AS_SEC_NONE = 0,
 	S3_LTE_AS_SEC_ACTIVE = 1,	/* RRC SecurityModeCommand verified. */
+	S3_LTE_AS_SEC_ENDED = 2,	/* Released, keys wiped: nothing is sent or taken, protected or plain, until the next sign-in. */
 };
 
 /* SRBs: PDCP bearer = RB identity - 1. */

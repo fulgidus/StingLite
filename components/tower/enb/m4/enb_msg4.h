@@ -57,6 +57,6 @@ int enb_msg4_pdsch(struct enb_dl1a *s, const uint8_t identity[6], const struct e
 #define ENB_MSG4_NPRB      6
 #define ENB_MSG4_LIVE_L0   3
 #define ENB_MSG4_LIVE_N    9
-#define ENB_MSG4_LIVE_MASK 0x1f3U   /* symbols 3, 4, 7..11 */
+#define ENB_MSG4_LIVE_MASK 0x1ffU   /* all: in 5 and 6 the blocks beside the sync signals' six */
 
 #endif /* ENB_MSG4_H_ */

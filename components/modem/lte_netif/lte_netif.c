@@ -1,8 +1,7 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* The LTE link as an L2-less esp_netif + lwIP interface (lte_netif.h) with its own radio task. Transmit (tcpip
  * thread) only queues; the radio task never waits for lwIP while a link runs. */
-#include <stdarg.h>
-#include <stdio.h>
+#include <stdatomic.h>
 #include <string.h>
 
 #include "freertos/FreeRTOS.h"
@@ -22,7 +21,6 @@
 
 #include "lte_netif.h"
 #include "lte_ue_priv.h"
-#include "lte_phy_internal.h"
 
 /* The project settings the radio timing was built on (all in sdkconfig.lte). */
 #if CONFIG_FREERTOS_HZ != 1000
@@ -39,6 +37,10 @@
 #endif
 #ifndef CONFIG_LWIP_TCPIP_TASK_AFFINITY_CPU0
 #error "lte_netif: lwIP's task must be on core 0 (CONFIG_LWIP_TCPIP_TASK_AFFINITY_CPU0, see sdkconfig.lte)"
+#endif
+
+#if CONFIG_LTE_CELL_20MHZ && !CONFIG_ESP32S3_INSTRUCTION_CACHE_16KB
+#error "lte_netif: a 20 MHz cell needs the memory of a 16 KB instruction cache (add components/modem/lte_netif/sdkconfig.lte20 to SDKCONFIG_DEFAULTS, after sdkconfig.lte)"
 #endif
 
 ESP_EVENT_DEFINE_BASE(LTE_EVENT);
@@ -65,7 +67,6 @@ static struct {
 	esp_netif_t *netif;
 	QueueHandle_t queue;
 	volatile bool up, want_up, stop;
-	bool claimed;	/* under claim_mux */
 	uint8_t ip[4], dns[4];
 	struct lte_netif_stats stats;
 	struct seen seen[dup_keep];	/* the tcpip thread only */
@@ -82,23 +83,17 @@ static struct {
 	bool made;				/* the last sign-in only made the preamble (radio task) */
 } lte;
 
-static portMUX_TYPE claim_mux = portMUX_INITIALIZER_UNLOCKED;
-
 /* One owner at a time: lte_netif_start's task or a SIM load. */
+static atomic_bool claimed;
+
 static bool claim(void)
 {
-	taskENTER_CRITICAL(&claim_mux);
-	const bool ok = !lte.claimed;
-	lte.claimed = true;
-	taskEXIT_CRITICAL(&claim_mux);
-	return ok;
+	return !atomic_exchange(&claimed, true);
 }
 
 static void release(void)
 {
-	taskENTER_CRITICAL(&claim_mux);
-	lte.claimed = false;
-	taskEXIT_CRITICAL(&claim_mux);
+	atomic_store(&claimed, false);
 }
 
 /* An LTE_EVENT to the default loop, without waiting (dropped when the loop's queue is full). */
@@ -458,67 +453,21 @@ static struct {
 	SemaphoreHandle_t wake;		/* given by lte_netif_stop: ends the wait between sign-ins */
 	StaticSemaphore_t up_mem, wake_mem;
 	esp_err_t up_err;
-	bool radio_up;			/* the radio part of the bring-up is done (once per boot) */
 	lte_ue_t *ue;
 } st;
 
-/* Radio lines to the console from a static buffer: no heap on the radio task. */
-static void trace_console(void *arg, int level, const char *fmt, ...)
-{
-	static char line[1024];
-	(void)arg;
-	(void)level;
-	va_list ap;
-	va_start(ap, fmt);
-	const int n = vsnprintf(line, sizeof(line), fmt, ap);
-	va_end(ap);
-	if (n > 0) (void)sdr_console_write(line, (size_t)n < sizeof(line) ? (size_t)n : sizeof(line) - 1U);
-}
-
-static esp_err_t radio_up(void)
-{
-	if (st.radio_up) return ESP_OK;
-	/* Decoder boot values and fast-lock profiles (not all zero). */
-	esp_sdr_dl_set_cfo(0.0f);
-	esp_sdr_fastlock_reset();
-	int ret = esp_sdr_init();
-	if (ret != 0) {
-		ESP_LOGE(TAG, "radio init failed (%d)", ret);
-		return ESP_FAIL;
-	}
-	/* Every filter wide open: the PHY's own settings are narrower than the LTE carrier. */
-	ret = esp_sdr_rx_set_lpf(0);
-	if (ret == 0) ret = esp_sdr_tx_set_lpf(0, 0);
-	if (ret != 0) {
-		ESP_LOGE(TAG, "radio filters failed (%d)", ret);
-		return ESP_FAIL;
-	}
-	st.radio_up = true;
-	return ESP_OK;
-}
-
-/* The radio, the LTE library (new settings each start) and the PHY worker on the other core. On the radio task. */
+/* The radio and the LTE library (new settings each start). On the radio task. */
 static esp_err_t bring_up(const struct lte_netif_config *c)
 {
-	if (radio_up() != ESP_OK) return ESP_FAIL;
 	struct lte_ue_config config = LTE_UE_CONFIG_DEFAULT;
 	config.xtal_ppb = c->xtal_ppb;
 	config.tx_gain = c->tx_gain;
 	config.allow_tx = c->allow_tx;
 	config.trace = c->trace;
 	config.trace_arg = c->trace_arg;
-	if (!config.trace) config.trace = trace_console;
 	const lte_ue_err_t err = lte_ue_start(&config, &st.ue);
-	if (err != LTE_UE_OK) {
-		ESP_LOGE(TAG, "LTE start failed (%s)", lte_ue_err_text(err));
-		return ESP_FAIL;
-	}
-	const int ret = sdr_phy_worker_start_on(1 - RADIO_CORE);
-	if (ret != 0) {
-		ESP_LOGE(TAG, "PHY worker failed (%d)", ret);
-		return ESP_FAIL;
-	}
-	return ESP_OK;
+	if (err != LTE_UE_OK) ESP_LOGE(TAG, "LTE start failed (%s)", lte_ue_err_text(err));
+	return err == LTE_UE_OK ? ESP_OK : ESP_FAIL;
 }
 
 static void radio_task(void *arg)

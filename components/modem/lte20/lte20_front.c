@@ -11,9 +11,10 @@
 
 #include "sdr_os.h"
 
-#include "srsran/phy/common/sequence.h"
+#include "srsran.h"
 
 #include "lte20_priv.h"
+#include "lte_phy_internal.h"
 #include "l20_resamp_taps.h"
 
 struct l20_mem l20;
@@ -27,11 +28,6 @@ float l20_cfo_hz;
 #if CONFIG_LTE_PHY_ANY_CELL
 int l20_nprb = LTE20_NPRB;
 #endif
-
-void lte20_set_cfo(float hz)
-{
-	l20_cfo_hz = hz;
-}
 
 static unsigned rev_bits(unsigned v, unsigned bits)
 {
@@ -53,55 +49,39 @@ void *l20_alloc(size_t n)
 
 int lte20_init(void)
 {
-	if (l20.w != NULL) return 0;
-	/* Four 16-byte aligned blocks (no 44 KB piece in the heap). */
-	const size_t fft_bytes = 2U * L20_NFFT * sizeof(int16_t);
-	const size_t tables = L20_NFFT * sizeof(int16_t) + sizeof(l20_resamp_groups) + sizeof(l20_resamp_step) +
-			      L20_TRACE_BYTES;
-	size_t rest = L20_NSC_MAX * sizeof(uint16_t) + L20_PDCCH_BITS + L20_PDCCH_BITS / 8;
+	if (l20.bin != NULL) return 0;
+	/* A block each, the large ones first: they fit where a split heap has no 16 KB piece. */
+	const size_t size[] = {
+		2U * L20_NFFT * sizeof(int16_t), 2U * L20_NFFT * sizeof(int16_t), 2U * L20_NFFT * sizeof(int16_t),
+		L20_TRACE_BYTES, L20_PDCCH_BITS + L20_PDCCH_BITS / 8, sizeof(l20_resamp_groups) + sizeof(l20_resamp_step),
+		L20_NSC_MAX * sizeof(uint16_t),
 #if CONFIG_LTE_PHY_ANY_CELL
-	const size_t rest_h = (rest + 15U) & ~(size_t)15U; /* then ports 2 and 3's channels */
-
-	rest = rest_h + 2U * L20_NCRS_MAX * sizeof(cf) + sizeof(l20_cs);
+		2U * L20_NCRS_MAX * sizeof(cf) + sizeof(l20_cs), /* ports 2 and 3's channels, the control state */
 #endif
-	uint8_t *block[L20_BUFS + 2];
+	};
+	uint8_t *m[ARRAY_SIZE(size)];
 
-	for (int i = 0; i < L20_BUFS + 2; i++) {
-		block[i] = l20_alloc((i < L20_BUFS ? fft_bytes : (i == L20_BUFS ? tables : rest)) + 15U);
-		if (block[i] == NULL) {
-			while (i-- > 0) free(block[i]);
+	for (unsigned i = 0; i < ARRAY_SIZE(size); i++) {
+		m[i] = l20_alloc(size[i]);
+		if (m[i] == NULL) {
+			while (i-- > 0) free(m[i]);
 			return -ENOMEM;
 		}
 	}
-	for (int i = 0; i < L20_BUFS + 2; i++) block[i] = (uint8_t *)(((uintptr_t)block[i] + 15U) & ~(uintptr_t)15U);
-	for (int i = 0; i < L20_BUFS; i++) l20.fft[i] = (int16_t *)block[i];
-	int16_t *w = (int16_t *)block[L20_BUFS];
-	int16_t *groups = w + L20_NFFT;
-	int32_t *step = (int32_t *)((uint8_t *)groups + sizeof(l20_resamp_groups));
-
-	memcpy(groups, l20_resamp_groups, sizeof(l20_resamp_groups));
-	memcpy(step, l20_resamp_step, sizeof(l20_resamp_step));
-	l20.rs_groups = groups;
-	l20.rs_step = step;
-	l20.trace = (uint8_t *)(step + 24);
-	l20.bin = (uint16_t *)block[L20_BUFS + 1];
-	l20.soft = (int8_t *)(l20.bin + L20_NSC_MAX);
-	l20.scramble = (uint8_t *)l20.soft + L20_PDCCH_BITS;
+	for (int i = 0; i < L20_BUFS; i++) l20.fft[i] = (int16_t *)m[i];
+	l20.trace = m[3];
+	l20.soft = (int8_t *)m[4];
+	l20.scramble = m[4] + L20_PDCCH_BITS;
+	l20.rs_groups = memcpy(m[5], l20_resamp_groups, sizeof(l20_resamp_groups));
+	l20.rs_step = memcpy(m[5] + sizeof(l20_resamp_groups), l20_resamp_step, sizeof(l20_resamp_step));
+	l20.bin = (uint16_t *)m[6];
 #if CONFIG_LTE_PHY_ANY_CELL
-	cf *const h2 = (cf *)(block[L20_BUFS + 1] + rest_h);
+	cf *const h2 = (cf *)m[7];
 
 	l20_cs_mem = (struct l20_control_state *)(h2 + 2 * L20_NCRS_MAX);
 	l20_cs = (struct l20_control_state){.h2 = h2, .h3 = h2 + L20_NCRS_MAX};
 #endif
-	/* esp-dsp's dsps_gen_w_r2_sc16 + bit_rev layout: entry j = cos, sin of 2 pi rev(j) / N, Q15. */
-	for (unsigned j = 0; j < L20_NFFT / 2; j++) {
-		const float a = 2.0f * (float)M_PI * (float)rev_bits(j, 10) / (float)L20_NFFT;
-
-		w[2U * j] = (int16_t)(32767.0f * cosf(a));
-		w[2U * j + 1U] = (int16_t)(32767.0f * sinf(a));
-	}
 	l20_bins();
-	l20.w = w;
 	return 0;
 }
 
@@ -148,11 +128,11 @@ int l20_shift(const struct esp_sdr_rx_span *span, int start)
 		sum += (uint32_t)(i * i + q * q);
 	}
 	if (n == 0U || sum == 0U) return 0;
-	/* rms of one component; the target after scaling by 32 << shift is ~2500. */
+	/* rms of one component; after scaling by 32 << shift FFT_LEVEL at most. */
 	const float rms = sqrtf((float)sum / (float)(2U * n));
 	int shift = 0;
 
-	while (shift < 6 && rms * (float)(64 << shift) < 2500.0f) shift++;
+	while (shift < 6 && rms * (float)(64 << shift) < FFT_LEVEL) shift++;
 	return shift;
 }
 
@@ -164,8 +144,6 @@ enum { rs_groups = 24, rs_inputs = 12, rs_words = 140 };
 void l20_unpack_pie(uint32_t *words, int quads);
 const int16_t *l20_resamp_pie(const int16_t *x, int16_t *out, const int16_t *coef, const int32_t *step,
 			      int groups, int down);
-#define l20_unpack l20_unpack_pie
-#define l20_resamp l20_resamp_pie
 
 bool l20_resample(const struct esp_sdr_rx_span *span, int start, int l, int shift, int16_t *buf)
 {
@@ -182,9 +160,9 @@ bool l20_resample(const struct esp_sdr_rx_span *span, int start, int l, int shif
 		const int16_t *x = (const int16_t *)words;
 
 		esp_sdr_rx_span_copy(span, (size_t)in, MIN((size_t)rs_words, span->count - (size_t)in), words);
-		l20_unpack(words, rs_words / 4);
-		x = l20_resamp(x, buf, l20.rs_groups + 96 * g, l20.rs_step + g, first, down);
-		x = l20_resamp(x, buf + 8 * first, l20.rs_groups, l20.rs_step, n - first, down);
+		l20_unpack_pie(words, rs_words / 4);
+		x = l20_resamp_pie(x, buf, l20.rs_groups + 96 * g, l20.rs_step + g, first, down);
+		x = l20_resamp_pie(x, buf + 8 * first, l20.rs_groups, l20.rs_step, n - first, down);
 		in += (int)(x - (const int16_t *)words) / 2;
 		g = (g + n) % rs_groups;
 		buf += 8 * n;
@@ -195,37 +173,23 @@ bool l20_resample(const struct esp_sdr_rx_span *span, int start, int l, int shif
 
 /* FFT */
 
-extern int dsps_fft2r_sc16_aes3_(int16_t *data, int N, int16_t *w);
-
-static void l20_fft(int16_t *buf)
-{
-	(void)dsps_fft2r_sc16_aes3_(buf, L20_NFFT, l20.w);
-}
-
 /* The FFT runs on the PHY worker's core while this one resamples the next symbol (the resampler kernel faults
  * there). */
-#include "lte_phy_internal.h"
 static void fft_run(void *buf)
 {
-	l20_fft(buf);
-}
-
-void l20_fft_start(int16_t *buf)
-{
-	/* A finished job nobody joined would end our wait at once. */
-	(void)sdr_phy_worker_try_join();
-	sdr_phy_worker_submit(fft_run, buf);
-}
-
-void l20_fft_wait(void)
-{
-	sdr_phy_worker_join();
+	fft2048_rev_sc16(buf);
 }
 
 void l20_job_start(void (*fn)(void *), void *arg)
 {
+	/* A finished job nobody joined would end our wait at once. */
 	(void)sdr_phy_worker_try_join();
 	sdr_phy_worker_submit(fn, arg);
+}
+
+void l20_fft_start(int16_t *buf)
+{
+	l20_job_start(fft_run, buf);
 }
 
 void l20_job_wait(void)
@@ -255,7 +219,7 @@ const int16_t *l20_stream_next(struct l20_stream *s)
 		more = l20_resample(s->span, s->start, s->list[i + 1], s->shift, l20.fft[1 + (i + 1) % 2]);
 		if (!more) s->count = i + 1;
 	}
-	l20_fft_wait();
+	l20_job_wait();
 	s->running = more;
 	if (more) l20_fft_start(l20.fft[1 + (i + 1) % 2]);
 	s->next = i + 1;
@@ -265,7 +229,7 @@ const int16_t *l20_stream_next(struct l20_stream *s)
 void l20_stream_close(struct l20_stream *s)
 {
 	if (s->running) {
-		l20_fft_wait();
+		l20_job_wait();
 		s->running = false;
 	}
 }
@@ -317,16 +281,27 @@ static inline uint32_t span_word(const struct esp_sdr_rx_span *span, uint32_t at
 	return w;
 }
 
+/* Without the capture's mean (LO leakage), in half steps of the ADC: left in, it correlates at no frequency offset, pulls the measure
+ * to 0 on an idle cell's weak pilots and passes for a lock on empty symbols. */
 struct cp_sum {
 	int32_t re, im;
+	int dc_i, dc_q;
 };
+
+static inline void cp_iq(const struct cp_sum *s, uint32_t word, int *i, int *q)
+{
+	*i = 2 * esp_sdr_rx_i(word) - s->dc_i;
+	*q = 2 * esp_sdr_rx_q(word) - s->dc_q;
+}
 
 static inline void cp_add(struct cp_sum *s, const struct esp_sdr_rx_span *span, uint32_t at, int sign)
 {
 	enum { lag = 2667 }; /* the useful symbol, 66.67 us */
 	const uint32_t a = span_word(span, at), b = span_word(span, at + lag);
-	const int ar = esp_sdr_rx_i(a), ai = esp_sdr_rx_q(a), br = esp_sdr_rx_i(b), bi = esp_sdr_rx_q(b);
+	int ar, ai, br, bi;
 
+	cp_iq(s, a, &ar, &ai);
+	cp_iq(s, b, &br, &bi);
 	s->re += sign * (ar * br + ai * bi);
 	s->im += sign * (ai * br - ar * bi);
 }
@@ -335,38 +310,27 @@ enum { refine_syms = 2 };
 /* CPs of symbols 1 and 2 (187.5 samples each), 2854.17 samples apart; of symbols 0 (from 10 in its 208) and 4: both
  * carry CRS, so an idle subframe locks too. */
 static const int refine_cp12[refine_syms] = {2875, 5729}, refine_cp04[refine_syms] = {10, 11438};
-/* Symbols 0 (CP 208) and 1: all a two-symbol capture holds. */
-static const int refine_cp01[refine_syms] = {10, 2875};
 
-static int refine(const struct esp_sdr_rx_span *span, int nominal, int radius, bool *locked, float *cfo_hz,
-		  const int *cp_at);
-
-int lte20_refine(const struct esp_sdr_rx_span *span, int nominal, int radius, bool *locked,
-		 float *cfo_hz)
-{
-	const bool long_capture = (uint32_t)(nominal + radius + refine_cp04[1] + 187 + 2667) <= span->count;
-
-	return refine(span, nominal, radius, locked, cfo_hz, long_capture ? refine_cp04 : refine_cp12);
-}
-
-int lte20_refine_short(const struct esp_sdr_rx_span *span, int nominal, int radius, bool *locked,
-		       float *cfo_hz)
-{
-	return refine(span, nominal, radius, locked, cfo_hz, refine_cp01);
-}
-
-static int refine(const struct esp_sdr_rx_span *span, int nominal, int radius, bool *locked, float *cfo_hz,
-		  const int *cp_at)
+int lte20_refine(const struct esp_sdr_rx_span *span, int nominal, int radius, bool *locked, float *cfo_hz)
 {
 	enum { cp = 187, lag = 2667, syms = refine_syms };
+	const int *cp_at = (uint32_t)(nominal + radius + refine_cp04[1] + cp + lag) <= span->count ? refine_cp04 : refine_cp12;
 	const int lo = nominal - radius, n = 2 * radius + 1;
-	struct cp_sum sum = {0, 0};
+	struct cp_sum sum = {0, 0, 0, 0};
 	int64_t best = -1;
 	int best_at = 0, best_end = 0;
-	struct cp_sum best_sum = {0, 0};
+	struct cp_sum best_sum = {0, 0, 0, 0};
 
 	if (locked != NULL) *locked = false;
 	if (lo < 0 || (uint32_t)(lo + n + cp_at[syms - 1] + cp + lag) > span->count) return nominal;
+	for (int j = 0; j < 2048; j++) {
+		const uint32_t word = span_word(span, (uint32_t)(lo + 2 * j));
+
+		sum.dc_i += esp_sdr_rx_i(word);
+		sum.dc_q += esp_sdr_rx_q(word);
+	}
+	sum.dc_i = (sum.dc_i + 512) >> 10;
+	sum.dc_q = (sum.dc_q + 512) >> 10;
 	for (int s = 0; s < syms; s++) {
 		for (int j = 0; j < cp; j++) cp_add(&sum, span, (uint32_t)(lo + cp_at[s] + j), 1);
 	}
@@ -393,12 +357,17 @@ static int refine(const struct esp_sdr_rx_span *span, int nominal, int radius, b
 			const uint32_t a = span_word(span, (uint32_t)(at + cp_at[s] + j));
 			const uint32_t b = span_word(span, (uint32_t)(at + cp_at[s] + j + lag));
 
-			ea += esp_sdr_rx_i(a) * esp_sdr_rx_i(a) + esp_sdr_rx_q(a) * esp_sdr_rx_q(a);
-			eb += esp_sdr_rx_i(b) * esp_sdr_rx_i(b) + esp_sdr_rx_q(b) * esp_sdr_rx_q(b);
+			int ar, ai, br, bi;
+
+			cp_iq(&sum, a, &ar, &ai);
+			cp_iq(&sum, b, &br, &bi);
+			ea += ar * ar + ai * ai;
+			eb += br * br + bi * bi;
 		}
 	}
 	const float norm = 2.0f * sqrtf((float)ea * (float)eb);
 	const float rho = norm > 0.0f ? sqrtf((float)best) / norm : 0.0f;
+
 
 	if (cfo_hz != NULL) {
 		/* x[n] conj(x[n + lag]) turns by -2 pi f lag / fs; the symbol is 2666.67 samples, so lags 2666 and 2667 cancel a
@@ -409,9 +378,10 @@ static int refine(const struct esp_sdr_rx_span *span, int nominal, int radius, b
 			for (int j = 0; j < cp; j++) {
 				const uint32_t a = span_word(span, (uint32_t)(at + cp_at[s] + j));
 				const uint32_t b = span_word(span, (uint32_t)(at + cp_at[s] + j + lag - 1));
-				const int ar = esp_sdr_rx_i(a), ai = esp_sdr_rx_q(a);
-				const int br = esp_sdr_rx_i(b), bi = esp_sdr_rx_q(b);
+				int ar, ai, br, bi;
 
+				cp_iq(&sum, a, &ar, &ai);
+				cp_iq(&sum, b, &br, &bi);
 				re66 += (float)(ar * br + ai * bi);
 				im66 += (float)(ai * br - ar * bi);
 			}

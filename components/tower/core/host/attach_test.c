@@ -166,7 +166,7 @@ static void ue_hear(const uint8_t *mac, size_t n)
 		ue_status(&ue.tx[0], st, s3_lte_rlc_am_status(&ue.rx.rlc, st, sizeof(st)));
 	}
 	if (ue.up.lcid && ue.up.rx.status_needed) {
-		int k = s3_lte_up_status(&ue.up, st, sizeof(st));
+		int k = s3_lte_up_status(&ue.up, st, sizeof(st), 0);
 		s3_lte_up_status_sent(&ue.up, st, (size_t)k, 0);
 		ue.up.rx.poll_at = 0;
 		ue_status(&ue.up.tx, st, k);
@@ -393,14 +393,23 @@ static void ue_ip(const uint8_t *ip, size_t n)
 	pump(20);
 }
 
-static bool dns(const char *name, uint16_t id)
+/* A DNS query for the address of a name, as labels ("\5tower\3lab"). */
+static size_t make_dns(uint8_t *ip, const char *labels, uint16_t id)
 {
-	s3_lte_up_set_sink(NULL, NULL);
-	int n = s3_lte_up_dns_query(&ue.up, &ue.s.as, name, id, 40000, id);
-	if (n < 0 || s3_lte_srb1_queue(&ue.up.tx, ue.up.ul_pdu, (size_t)n)) return false;
-	ue_flush(&ue.up.tx);
-	pump(20);
-	return ue.up.state == S3_LTE_UP_ANSWERED && ue.up.reply.dns.id == id;
+	uint8_t q[80] = {0xc3, 53, 0, 53, 0, 0, 0, 0, /* DNS */ (uint8_t)(id >> 8), (uint8_t)id, 1, 0, 0, 1};
+	const size_t name = strlen(labels) + 1;
+	memcpy(q + 20, labels, name);
+	q[20 + name + 1] = q[20 + name + 3] = 1;
+	q[5] = (uint8_t)(20 + name + 4);
+	return make_ip(ip, 17, t.net->ue_ip, t.net->ip, q, 20 + name + 4, 20 + name + 4);
+}
+
+/* What the UE heard answers the query id with this address; NULL: with none. */
+static bool heard_dns(uint16_t id, const uint8_t address[4])
+{
+	const uint8_t *h = heard + 28;
+	return heard_size > 40 && heard_ip(heard_size, 17, t.net->ip) && (h[0] << 8 | h[1]) == id && (h[2] & 0x80U) && !h[6] && h[7] == !!address &&
+	       (!address || !memcmp(heard + heard_size - 4, address, 4));
 }
 
 /* The AS keys (from the published test K), so that tshark can check and decipher. */
@@ -457,10 +466,11 @@ static void full(const char *run, const struct tower_net *net, bool srb2)
 	uint8_t ip[256];
 	show = true;
 	check(s3_lte_up_start(&ue.up, b, &ue.s.as) == 0, "UE user plane starts");
-	check(dns("tower.lab", 77) && ue.up.reply.dns.a_count == 1 && !memcmp(ue.up.reply.dns.a[0], net->ip, 4) &&
-	      !memcmp(ue.up.reply.src, net->ip, 4), "DNS: tower.lab is the tower");
-	check(dns("example.com", 78) && ue.up.reply.dns.answers == 0, "DNS: another name gets no address");
 	s3_lte_up_set_sink(sink, NULL);
+	ue_ip(ip, make_dns(ip, "\5tower\3lab", 77));
+	check(heard_dns(77, net->ip), "DNS: tower.lab is the tower");
+	ue_ip(ip, make_dns(ip, "\7example\3com", 78));
+	check(heard_dns(78, NULL), "DNS: another name gets no address");
 	size_t n = make_ping(ip, net->ue_ip, net->ip, 56);
 	ue_ip(ip, n);
 	check(heard_size == n && heard[20] == 0 && !memcmp(heard + 24, ip + 24, n - 24) &&
@@ -572,7 +582,7 @@ static void bad_data(void)
 		const unsigned j = i / 2, len = j < 23 ? 1250 - 45 * j : j < 36 ? 227 + j : 246 + j;	/* 250..262, 282..293 */
 		const size_t head = i & 1U ? 41 : 170, seen = i & 1U ? 211 : 170;
 		const size_t size = 2 + make_ip(sdu + 2, 17, net->ue_ip, other, quic, 8, len - 20);
-		s3_lte_pdcp_drb_protect(ue.s.as.k_up_enc, 0, 0, ue.up.ul_count++, sdu, size);
+		s3_lte_pdcp_drb_protect(&ue.s.as, 0, 0, ue.up.ul_count++, sdu, size);
 		heard_count = 0;
 		size_t when = 0;
 		for (size_t at = 0; at < size;) {
@@ -929,9 +939,9 @@ static void negative(void)
 	req[11] = 0x20;
 	log_file = fopen("attach_reject.txt", "w");
 	show = true;
-	refused(req, sizeof(req), 15, "unknown IMSI: Attach Reject 15, release");
+	refused(req, sizeof(req), 11, "unknown IMSI: Attach Reject 11, release");
 	close_log();
-	check(ue.cause == 15, "UE reads the Attach Reject, cause 15");
+	check(ue.cause == 11, "UE reads the Attach Reject, cause 11");
 	bool kept = false;
 	for (size_t i = 0; i + 8 <= sizeof(t); i++) {
 		kept |= !memcmp((uint8_t *)&t + i, req + 4, 8) || !memcmp((uint8_t *)&t + i, "00101000", 8);
@@ -1061,12 +1071,15 @@ static void fuzz(void)
 			if (i % 3) { /* DNS with a random body */
 				uint8_t body[128];
 				for (size_t k = 0; k < sizeof(body); k++) body[k] = (uint8_t)(rand() % 6);
-				memcpy(mac + 5 + 28, body, n - 28);
-				if (n > 34) { mac[5 + 30] = 1; mac[5 + 32] = 0; mac[5 + 33] = 1; }
-				len = (size_t)s3_lte_udp_build(net_eea2.ue_ip, net_eea2.ip, 9, 53, 1, n - 28, mac + 5, 120);
+				if (n > 34) { body[10] = 1; body[12] = 0; body[13] = 1; }
+				const uint8_t udp[8] = {0, 9, 0, 53, 0, (uint8_t)(n - 20)};
+				memcpy(body, udp, 8);
+				len = make_ip(mac + 5, 17, net_eea2.ue_ip, net_eea2.ip, body, n - 20, n - 20);
 			}
 			if (len > 120) len = 120;
-			s3_lte_pdcp_drb_protect(t.as.k_up_enc, 0, 0, c, mac + 3, len + 2);
+			struct s3_lte_as_sec phone = t.as;
+			phone.state = S3_LTE_AS_SEC_ACTIVE;
+			s3_lte_pdcp_drb_protect(&phone, 0, 0, c, mac + 3, len + 2);
 			tower_attach_ul(&t, mac, len + 5);
 		}
 	}

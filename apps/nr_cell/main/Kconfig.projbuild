@@ -1,0 +1,37 @@
+menu "nr_cell"
+
+    config NR_CELL_ALLOW_TX
+        bool "The radio may transmit"
+        default n
+        help
+            The test cell sends on licensed frequencies. Say yes only in a shielded lab, with the board cabled to
+            the phone under test, or with a licence for the frequency. With no, nothing is ever sent.
+
+    config NR_CELL_BLOCKS
+        int "The width the cell announces: 52 (10 MHz), 106 (20 MHz) or 160 blocks (30 MHz)"
+        default 52
+        help
+            All the cell sends and hears stays in the middle 10 MHz, whatever it announces: the radio's part of the
+            band is no wider.
+
+    config NR_CELL_TEXTS
+        bool "Text messages between the cell's own test cards"
+        default n
+        help
+            Texts go between the cards of the start line (numbers 99910001 and up) and the cell's console (15550100,
+            line "t <number> <text>"), and nowhere else. With no, the cell takes texts for its console only.
+
+    config NR_CELL_CALLS
+        bool "Accept a phone's session for calls (IMS)"
+        default n
+        help
+            The phone gets the address 10.45.1.1 for its call server. There is none: what it sends there only appears on
+            the console ("ip+", "ip-"). It holds the card's and the phone's numbers, so the log is private.
+
+    config NR_CELL_RELAY
+        bool "Packets between the cell's own phones"
+        default n
+        help
+            For the test call between two of our boards. Lost packets are then not repeated, for any of the phones.
+
+endmenu

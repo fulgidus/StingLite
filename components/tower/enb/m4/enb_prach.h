@@ -49,7 +49,7 @@ struct enb_prach_cfg {
 };
 
 /* This tower's SIB2 (enb_sib2.h ENB_SIB2_INFO_DEFAULT): root 128, zone 5 (Ncs 26, 32 shifts per root: roots 128
- * and 129), PRBs 4..9 of 50, 52 preambles. Threshold: see host/m4_prach_test.c (false alarms on noise only). */
+ * and 129), PRBs 4..9 of 50, 52 preambles. Threshold: see host/prach_synth_test.c (false alarms on noise only). */
 #define ENB_PRACH_CFG_DEFAULT { \
 	.root = 128, .zcz = 5, .prach_rb = 4, .nprb = 50, .n_preambles = 52, .lo_offset_hz = 0.0, .cfo_hz = 0.0, \
 	.adv_us = 6.0, .delay_offset_us = 0.0, .threshold = 16.0f, .rel_db = 15.0f, \
@@ -95,8 +95,8 @@ int enb_prach_detect(struct enb_prach *p, const uint32_t *words, int n, double s
 int enb_prach_front(struct enb_prach *p, const uint32_t *words, int n, double sf_start, double window_us);
 int enb_prach_find(struct enb_prach *p, struct enb_prach_det *det, int max);
 
-/* Forward 1024-point DFT / 1024 of int16 I/Q, in place (16-byte aligned, internal RAM). */
-void enb_fft1024(int16_t *d);
+/* Forward n-point DFT / n of int16 I/Q (n 256 or 1024), in place (16-byte aligned, internal RAM). */
+void enb_fft(int16_t *d, int n);
 
 /* The best metric of preamble rapid in the last detect (diagnostics, threshold studies); -1 if out of range. */
 float enb_prach_metric(const struct enb_prach *p, unsigned rapid);

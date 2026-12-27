@@ -5,10 +5,13 @@
 # app), every region's hash verified, hard reset. DRY=1: print the commands only. Exit 0 = flashed.
 set -u
 LAB=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd); ROOT=$(cd "$LAB/../.." && pwd)
-ESPTOOL=$ROOT/.venv/bin/esptool
+# Python and esptool: the repository's own .venv, if somebody made one, else those of ESP-IDF (after its export.sh)
+PY=$ROOT/.venv/bin/python; [ -x "$PY" ] || PY=python3
+ESPTOOL=$ROOT/.venv/bin/esptool; [ -x "$ESPTOOL" ] || ESPTOOL=$(command -v esptool) ||
+	{ echo "flash.sh: STOP: no esptool: first run . <esp-idf>/export.sh"; exit 1; }
 B=$(realpath "${1:?usage: [DRY=1] flash.sh <build dir>}")
-PORT=$("$ROOT/.venv/bin/python" -I "$LAB/board.py" port) || exit 1
-MAC=$("$ROOT/.venv/bin/python" -I "$LAB/board.py" mac) || exit 1
+PORT=$("$PY" -I "$LAB/board.py" port) || exit 1
+MAC=$("$PY" -I "$LAB/board.py" mac) || exit 1
 DRY=${DRY:-}
 die() { echo "flash.sh: STOP: $*"; exit 1; }
 wait_port() { for _ in $(seq "$1"); do [ -e "$PORT" ] && { sleep 2; return 0; }; sleep 1; done; return 1; }

@@ -4,29 +4,13 @@
 #ifndef PHY10_PRIV_H
 #define PHY10_PRIV_H
 
-#include <stdbool.h>
-#include <stddef.h>
-#include <stdint.h>
-
-#include <esp_sdr/dl_decode.h>
-#include <esp_sdr/esp_sdr.h>
-#include <esp_sdr/esp_sdr_rx.h>
-#include <esp_sdr/esp_sdr_tx.h>
-#include <esp_sdr/msg3_real.h>
-
 #include "lte_ue_priv.h"
-#include "prach_timing.h"
 
 /* LTE timing uses a 15.36 MS/s grid and the S3's 240 MHz cycle counter. */
 #define LTE_DL_CYCLES_PER_SAMPLE (240.0 / 15.36)
 
-/* The preamble sent unless the cell's group A is smaller (then its last). LTE_LAB_RAPID: a lab build's choice
- * (apps/lte_sockets/CMakeLists.txt). */
-#ifdef LTE_LAB_RAPID
-#define LTE_PRACH_RAPID_DEFAULT LTE_LAB_RAPID
-#else
+/* The preamble sent unless the cell's group A is smaller (then its last). */
 #define LTE_PRACH_RAPID_DEFAULT 10U
-#endif
 
 /* phy10_prach.c: the preamble in the "prach" flash partition, NULL without the partition (maps it on the first
  * call); and making it the one for root, zone and RAPID: 0 when it already is, else -EAGAIN once written (the try
@@ -101,16 +85,6 @@ static inline int32_t rach_uplink_offset_cycles(uint32_t ta)
 	return (rach_prach_offset_us + rach_msg3_offset_us) * cycles_per_us - (int32_t)ta * 125;
 }
 
-static inline struct esp_sdr_pucch1a_config rach_pucch(const struct esp_sdr_sib2_rach *common,
-					     unsigned resource, unsigned subframe)
-{
-	return (struct esp_sdr_pucch1a_config){
-		.pci = (uint16_t)esp_sdr_dl_get_pci(), .resource = resource, .bandwidth_prbs = 50,
-		.cqi_prbs = common->pucch_cqi_prbs, .delta_shift = common->pucch_delta_shift,
-		.cyclic_shifts = common->pucch_cs, .subframe = subframe,
-	};
-}
-
 /* PHICH resource of a PUSCH at rb with DCI 0 field n_dmrs (36.213 9.1.2): group (rb + n_DMRS) mod 7, sequence
  * (rb / 7 + n_DMRS) mod 8. esp_sdr_phich_ack() assumes n_DMRS 0, so pass RB 7 * sequence + group; -1 when that
  * is >= 50 (the decoder refuses it). */
@@ -135,6 +109,8 @@ int rach_fft_start(uint64_t expected, uint64_t observed);
 int rach_tune(struct lte_ue *ue, const char *phase, uint32_t mhz);
 /* Sleep until 3.5 ms before a capture more than 5 ms away (esp_sdr_rx_capture_at refuses one 6 ms ahead). */
 void rach_sleep_to(uint64_t at);
+/* Capture `words` from lead_us before a subframe that starts at expected; *start: its FFT start. -ETIME: too late. */
+int rach_capture_at(uint64_t expected, unsigned lead_us, size_t words, uint32_t max_us, struct esp_sdr_rx_burst *burst, int *start);
 /* A Msg4 candidate capture delta subframes after the RAR capture: 0, -ETIME or errno. */
 int rach_receive_msg4(const struct rar_capture *rar, unsigned delta, size_t words,
 		      struct rar_capture *candidate);
@@ -152,14 +128,22 @@ SDR_NOINLINE unsigned rach_read_nar_phich(struct lte_ue *ue, const struct rach_s
 
 /* phy10_ul.c: send */
 
-int rach_fire_msg3(uint32_t target);
-/* Fire a staged PUCCH frame (counts) at target and return to the downlink: 0, -ETIME or errno. */
-int rach_fire_pucch(const struct rach_options *options, const size_t counts[3], uint32_t target);
+/* Fire what is staged at target (cycles) on ul_mhz or lo_mhz and return to the downlink: 0, -ETIME or errno. PRACH: the
+ * preamble from flash, turned by shift_hz. end_on_dl: end and retune in one driver call; each phone keeps the order it was
+ * measured with. */
+int lte_fire_pusch(uint32_t target, uint32_t ul_mhz, uint32_t dl_mhz);
+int lte_fire_pucch(const size_t counts[3], uint32_t target, uint32_t ul_mhz, uint32_t dl_mhz, bool end_on_dl);
+int lte_fire_prach(const struct lte_prach_fixture *preamble, float shift_hz, uint32_t target, uint32_t lo_mhz, uint32_t dl_mhz);
+/* The period of SR configuration index (36.213 table 10.1.5-1) and its offset; 0: no such index. */
+unsigned lte_sr_period(unsigned index, unsigned *offset);
 /* Stage and fire a PUCCH format 1 (SR) or 1a (ack) at target. */
-int rach_send_pucch(const struct rach_options *options,
-		    const struct esp_sdr_pucch1a_config *cfg, bool ack, uint32_t target);
-/* Periodic CSI on the PUSCH subframe msg4 + delta + 4. */
-enum setup_uci setup_uci_at(const struct rach_setup_uplink *setup, unsigned delta);
+int rach_send_pucch(const struct rach_options *options, unsigned resource, unsigned subframe, bool ack, uint32_t target);
+/* Periodic CSI in subframe tti (10 SFN + subframe); on the PUSCH of the grant msg4 + delta. */
+enum setup_uci lte_uci_at(const struct esp_sdr_rrc_setup_sr *setup, unsigned tti);
+static inline enum setup_uci setup_uci_at(const struct rach_setup_uplink *setup, unsigned delta)
+{
+	return lte_uci_at(&setup->sr, 10U * setup->msg4_sfn + setup->msg4_subframe + delta + 4U);
+}
 
 /* phy10_rach.c: random access */
 
@@ -176,8 +160,4 @@ int rach_capture_response(struct lte_ue *ue, const struct rach_options *options,
 /* On a raster the link lives long enough for the crystal to drift: follow the downlink's CFO on a locked capture of
  * subframe sf, the uplink's with it. */
 void rach_track_cfo(struct lte_ue *ue, const struct esp_sdr_rx_burst *burst, int start, unsigned sf);
-/* Encode the Msg3 for the RAR grant at slot and rv into the staging buffers. 0 or errno. */
-int rach_encode_request(const struct esp_sdr_rar *rar, const struct rach_options *options,
-			uint32_t rb, uint32_t length, uint32_t mcs, uint32_t slot, uint32_t rv);
-
 #endif
