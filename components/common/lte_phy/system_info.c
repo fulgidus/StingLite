@@ -10,6 +10,19 @@ static unsigned read_digits(struct rrc_bits *in, unsigned count)
 	return value;
 }
 
+/* A normally small non-negative whole number (X.691 11.4): 0 + 6 bits, or 1 + length + octets. Used
+ * for an extension addition of an ENUMERATED (a SIB-Type outside the R8 root list: sibType12 and newer,
+ * e.g. SIB19+). 0 and -EBADMSG when the bits run out or the length is not plausible. */
+static unsigned norm_small(struct rrc_bits *in, int *rc)
+{
+	if (!rrc_read(in, 1)) return rrc_read(in, 6);
+	const unsigned len = rrc_read(in, 8);
+	if ((len & 0x80) || len > (in->bits - in->pos) / 8) { *rc = -EBADMSG; return 0; }
+	unsigned v = 0;
+	for (unsigned i = 0; i < len; i++) v = (v << 8) | rrc_read(in, 8);
+	return v;
+}
+
 int esp_sdr_sib1_parse(const uint8_t *sib1, int size, struct esp_sdr_sib1_cell *out)
 {
 	static const uint8_t windows[] = {1, 2, 5, 10, 15, 20, 40};
@@ -49,11 +62,13 @@ int esp_sdr_sib1_parse(const uint8_t *sib1, int size, struct esp_sdr_sib1_cell *
 		if (i == 0) cell.si_period_frames = 8U << period;
 		unsigned sibs = rrc_read(&in, 5);
 		for (unsigned j = 0; j < sibs; j++) {
-			bool extension = rrc_read(&in, 1);
-			if (extension && rrc_read(&in, 1)) return -ENOTSUP;
-			unsigned type = rrc_read(&in, extension ? 6 : 4);
-			/* SIB-Type ENUMERATED: sibType3=0 .. sibType11=8, so the SIB number is type + 3. */
-			if (type <= 8) cell.sib_schedule_mask |= 1ULL << (type + 3);
+			int rc = 0;
+			/* SIB-Type ENUMERATED (extensible): R8 root sibType3=0 .. sibType11=8; an extension
+			 * addition (sibType12+, e.g. SIB19) is a normally small whole number (X.691 11.4). */
+			const bool extension = rrc_read(&in, 1) != 0;
+			const unsigned type = extension ? norm_small(&in, &rc) : rrc_read(&in, 4);
+			if (rc != 0 || in.truncated) return -EBADMSG;
+			if (!extension && type <= 8) cell.sib_schedule_mask |= 1ULL << (type + 3);
 		}
 	}
 	if (cell.tdd) rrc_read(&in, 7);

@@ -19,6 +19,21 @@ static unsigned bits(const uint8_t *b, int size, int *pos, int count, bool *bad)
 	return v;
 }
 
+/* X.691 11.x "normally small non-negative whole number": 1 bit 0 then 6 bits (0..63), or 1 then a
+ * length determinant (X.691 11.9) and that many octets. Used for an extension addition of an
+ * ENUMERATED (a SIB-Type outside the R8 root list). 0 when the bits run out or the length is not
+ * plausible (a hostile cell cannot make us read far). */
+static unsigned norm_small(const uint8_t *b, int size, int *pos, bool *bad)
+{
+	if (!bits(b, size, pos, 1, bad)) return bits(b, size, pos, 6, bad);
+	const unsigned len = bits(b, size, pos, 8, bad);
+	if (len & 0x80) { *bad = true; return 0; } /* fragmented: not a value we can skip */
+	if (len > (unsigned)(size * 8 - *pos) / 8) { *bad = true; return 0; }
+	unsigned v = 0;
+	for (unsigned i = 0; i < len; i++) v = (v << 8) | bits(b, size, pos, 8, bad);
+	return v;
+}
+
 static int digits(const uint8_t *b, int size, int *pos, int n, bool *bad)
 {
 	int v = 0;
@@ -69,9 +84,15 @@ int sib1_cell(const uint8_t *b, int size, struct sib1_info *out, struct sib1_sch
 		const int n_sibs = (int)bits(b, size, &pos, 5, &bad);
 		for (int j = 0; j < n_sibs && !bad; j++) {
 			const bool ext = bits(b, size, &pos, 1, &bad) != 0;
-			const int type = (int)bits(b, size, &pos, ext ? 6 : 4, &bad);
-			/* SIB-Type ENUMERATED: sibType3=0 .. sibType11=8, so the SIB number is type + 3. */
-			if (type <= 8) {
+			/* SIB-Type ENUMERATED (extensible): the R8 root is sibType3=0 .. sibType11=8,
+			 * spare7..spare1; an extension addition (sibType12 and newer, e.g. SIB19+) is a
+			 * normally-small whole number, not 6 bits (X.691 11.4). */
+			int type = -1;
+			if (!ext) type = (int)bits(b, size, &pos, 4, &bad);
+			else (void)norm_small(b, size, &pos, &bad);
+			/* a SIB we do not know is skipped: the schedule after it is still read, and
+			 * SIB1's operator name (PLMN) is not lost to an unknown entry. */
+			if (type >= 0 && type <= 8) {
 				sched->sib_schedule_mask |= (uint64_t)1 << (type + 3);
 				if (k < 32) sched->sched_mask[k] |= (uint64_t)1 << (type + 3);
 			}

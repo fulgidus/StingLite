@@ -67,6 +67,9 @@ void scan_lock(int32_t khz, int pci, int shifts);
 void scan_selftest(void);
 /* Non-zero: the scan prints each burst (power, PSS per root), each SSS verdict and each MIB try (`diag`). */
 extern int scan_diag;
+/* Non-zero: read SIB3/5/6/7 (the cell reselection priorities) in the SI window after SIB1 (`prio on`).
+ * Off by default: the sweep costs up to 16 extra captures per cell and makes a scan much slower. */
+extern int scan_prio;
 /* Memory and the PHY worker. mem: SCAN_FLOATS of the caller's, aligned to 8 bytes, or NULL (the heap). 0 or -errno. */
 #define SCAN_FLOATS (CS_PSS_FLOATS + 4 * 1024 + CS_PSS_REFS)
 int scan_init(float *mem);

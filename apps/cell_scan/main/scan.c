@@ -59,6 +59,7 @@ int scan_init(float *mem)
 }
 
 int scan_diag;
+int scan_prio;
 
 int scan_tune(int32_t khz)
 {
@@ -310,7 +311,7 @@ static void read_sib1_20(struct cell *c, uint64_t frame_start, float cfo)
 			P("diag   SIB1 20 MHz try %d: %d (CFI %d, PCFICH %.2f, SNR %.1f dB)\n", attempt, len, control.cfi,
 			  control.pcfich_quality, control.snr_db);
 		c->sib1 = len > 0 && sib1_cell(payload, len, &c->si, &sched) == 0;
-		if (c->sib1) read_other_sibs(c, &sched, frame_start, NULL, &cell);
+		if (c->sib1 && scan_prio) read_other_sibs(c, &sched, frame_start, NULL, &cell);
 		if (len == -ENOMEM) {
 			c->sib1_no_mem = true;
 			break;
@@ -479,7 +480,7 @@ static void details(struct cell *c)
 			struct sib1_sched sched = {0};
 			read_sib1(c, frame_start, &b, &sched);
 			if (scan_diag && c->sib1) read_sib2_diag(c, frame_start, &b);
-			if (c->sib1) read_other_sibs(c, &sched, frame_start, &b, NULL); /* SIB3/5/6/7 priorities from this SIB1's schedule */
+			if (c->sib1 && scan_prio) read_other_sibs(c, &sched, frame_start, &b, NULL); /* `prio on`: SIB3/5/6/7 */
 		} else if ((c->nprb == 75 || c->nprb == 100) && c->ports != 1 && !c->sib1_no_mem)
 			read_sib1_20(c, frame_start, c->xtal_ok ? 0.0f : cfo);
 		if (scan_diag) read_sfn_diag(c, frame_start, &b);
