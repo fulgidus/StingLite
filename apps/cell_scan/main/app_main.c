@@ -271,6 +271,7 @@ static void cmd_help(void)
 		"settime [time]          sets the clock, or says how",
 		"selftest                the search on made-up cells",
 		"gain <dB>, ppb <n>      receiver gain, crystal correction until the restart",
+		"prio [on|off]           SIB3/5/6/7 priorities in the SI window (slower; on by default)",
 		"status                  what runs, the cells so far, the clock",
 		"heap                    free memory and flash",
 		"version, reset, help",
@@ -438,6 +439,10 @@ static bool run_command(char **w, int n)
 		if (scan_known.changed) board_known_save();
 	}
 	else if (!strcmp(w[0], "gain") && n == 2) P("gain %s: %d\n", w[1], esp_sdr_rx_set_gain(atoi(w[1])));
+	else if (!strcmp(w[0], "prio")) { /* the SIB3/5/6/7 priorities sweep, slower: on by default here */
+		if (n == 2 && (!strcmp(w[1], "on") || !strcmp(w[1], "off"))) scan_prio = !strcmp(w[1], "on");
+		P("prio %s\n", scan_prio ? "on (SIB3/5/6/7 after SIB1, slower scan)" : "off");
+	}
 	else if (!strcmp(w[0], "ppb") && n == 2) P("ppb %s: %d\n", w[1], esp_sdr_set_freq_corr_ppb(atoi(w[1])));
 	else if (!strcmp(w[0], "heap")) {
 		size_t used, total, ours;
@@ -456,7 +461,7 @@ static bool run_command(char **w, int n)
 /* A line typed while the radio works, between two blocks of points: what only shows something, and settings. */
 static void busy_command(char *line)
 {
-	static const char *const others[] = {"scan", "lock", "diag", "nr", "selftest", "gain", "ppb", "xtal", "known"};
+	static const char *const others[] = {"scan", "lock", "diag", "nr", "selftest", "gain", "ppb", "xtal", "known", "prio"};
 	char *w[4], *save = NULL;
 	int n = 0, permille;
 

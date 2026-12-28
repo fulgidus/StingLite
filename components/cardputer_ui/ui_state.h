@@ -42,7 +42,7 @@ enum ui_sound { UI_SOUND_OK, UI_SOUND_CHIP, UI_SOUND_MEMORY, UI_SOUND_ERROR };
 enum { UI_LINE_MAX = 47 };                                 /* a command typed on the Serial page; busy_line.h takes no more */
 enum { UI_FOLDER_MAX = 20 };                               /* characters of the log folder's name */
 enum ui_setting { UI_SET_SOUND, UI_SET_TEST, UI_SET_DIM, UI_SET_DARK, UI_SET_LOG, UI_SET_SERIAL, UI_SET_FOLDER, UI_SET_WIDE,
-		  UI_SET_MONITOR, UI_SET_PAUSE, UI_SET_SLEEP, UI_SET_DAYS, UI_SET_SCANS, UI_SET_COUNT };
+		  UI_SET_MONITOR, UI_SET_PAUSE, UI_SET_SLEEP, UI_SET_DAYS, UI_SET_SCANS, UI_SET_PRIO, UI_SET_COUNT };
 enum ui_light { UI_LIGHT_FULL, UI_LIGHT_DIM, UI_LIGHT_OFF };
 enum ui_clock { UI_CLOCK_NONE, UI_CLOCK_USB, UI_CLOCK_CELL }; /* where the date and time came from */
 
@@ -65,7 +65,7 @@ struct ui_model {                                          /* the data the scree
 	unsigned tick;                                           /* moves the icon while the radio works */
 	int batt_pct; bool charging;                             /* charging: the voltage rises (a guess) */
 	bool host;                                               /* a computer on the USB port: there is power for sure */
-	bool sound, wide, sound_tested; enum ui_sound sound_state; enum ui_log log; enum ui_sd sd;
+	bool sound, wide, prio, sound_tested; enum ui_sound sound_state; enum ui_log log; enum ui_sd sd;
 	bool serial, usb;                                        /* serial log on the card; the USB port is in use */
 	char folder[UI_FOLDER_MAX + 1];                          /* the logs' folder on the card */
 	bool unsaved;                                            /* the last setting did not fit in the flash */

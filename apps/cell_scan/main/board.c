@@ -857,6 +857,9 @@ static void setting(enum ui_setting which)
 	} else if (which == UI_SET_WIDE) {
 		g_model.wide = scan_wide = !scan_wide;
 		store("ui_wide", scan_wide, NULL);
+	} else if (which == UI_SET_PRIO) {
+		g_model.prio = scan_prio = !scan_prio;
+		store("ui_prio", scan_prio, NULL);
 	} else if (which == UI_SET_MONITOR) {
 		g_model.monitor = !g_model.monitor;
 		store("ui_monitor", g_model.monitor, NULL);
@@ -895,6 +898,7 @@ static void load_settings(void)
 	g_model.sound = board_value_load("ui_sound", &v) != 0 || v != 0; /* on until switched off */
 	g_model.log = board_value_load("ui_log", &v) == 0 && v > UI_LOG_OFF && v < UI_LOG_COUNT ? (enum ui_log)v : UI_LOG_OFF;
 	g_model.wide = scan_wide = board_value_load("ui_wide", &v) != 0 || v != 0;
+	g_model.prio = scan_prio = board_value_load("ui_prio", &v) != 0 || v != 0; /* on until switched off */
 	g_model.monitor = board_value_load("ui_monitor", &v) == 0 && v != 0;
 	g_model.serial = board_value_load("ui_serial", &v) == 0 && v != 0;
 	if (board_text_load("ui_folder", g_model.folder, sizeof(g_model.folder)) != 0 || !g_model.folder[0])

@@ -58,5 +58,18 @@ int main(void)
 	printf("sib1 golden: rc=%d mcc=%d mnc=%d period=%u window=%u mask=%llx -> %s\n",
 	       rc, c.mcc, c.mnc, c.si_period_frames, c.si_window_ms,
 	       (unsigned long long)c.sib_schedule_mask, fail ? "FAIL" : "ok");
+
+	/* sibType3 plus an extension addition (sibType19: ext bit + normally-small): the addition is
+	 * skipped, the SIB1 is still parsed (PLMN, mcc) and the mask is sibType3 only. */
+	static const char SIB1_SIB19_HEX[] = "4048880310e100000008280001021c0000";
+	n = hex_to_bytes(SIB1_SIB19_HEX, buf, sizeof(buf));
+	rc = esp_sdr_sib1_parse(buf, n, &c);
+#define CHECK19(cond, msg) do { if (!(cond)) { printf("FAIL(sib19): %s\n", msg); fail++; } } while (0)
+	CHECK19(rc == 0, "sib1 parse rc (sib19)");
+	CHECK19(c.nplmn == 1 && c.mcc == EXP_MCC && c.mnc == EXP_MNC, "PLMN kept (sib19)");
+	CHECK19(c.sib_schedule_mask == EXP_MASK, "mask = sibType3 only (sib19 skipped)");
+#undef CHECK19
+	printf("sib1 sib19 skipped: rc=%d mcc=%d mask=%llx -> %s\n", rc, c.mcc,
+	       (unsigned long long)c.sib_schedule_mask, fail ? "FAIL" : "ok");
 	return fail ? 1 : 0;
 }

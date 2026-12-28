@@ -346,6 +346,7 @@ void cardputer_ui_render(const struct ui_state *s, const struct ui_model *m)
 			else fmt_line(lines[n++], "log folder   " UI_C_LABEL "%s", m->folder);
 			break;
 		case UI_SET_WIDE: fmt_line(lines[n++], "15/20 MHz    %s", m->wide ? UI_C_GOOD "read" : UI_C_LABEL "skip"); break;
+		case UI_SET_PRIO: fmt_line(lines[n++], "SIB prios    %s", m->prio ? UI_C_GOOD "read" : UI_C_LABEL "skip"); break;
 		case UI_SET_MONITOR: fmt_line(lines[n++], "monitor      %s", m->monitor ? UI_C_GOOD "on, scans until G0" : UI_C_LABEL "off"); break;
 		case UI_SET_DAYS:
 			if (m->days) fmt_line(lines[n++], "forget after %d day%s", m->days, m->days == 1 ? "" : "s");

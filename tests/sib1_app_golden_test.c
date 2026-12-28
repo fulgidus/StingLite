@@ -72,5 +72,19 @@ int main(void)
 	printf("sib1 two entries: rc=%d n_sched=%u p0=%u p1=%u m0=0x%llx m1=0x%llx -> %s\n", rc, sched.n_sched,
 	       sched.sched_period_frames[0], sched.sched_period_frames[1], (unsigned long long)sched.sched_mask[0],
 	       (unsigned long long)sched.sched_mask[1], fail ? "FAIL" : "ok");
+
+	/* sib-MappingInfo lists sibType3 and an extension addition (sibType19: ext bit + normally-small
+	 * whole number). The unknown SIB is skipped: the SIB1 is still read (PLMN, TAC, band). */
+	static const char SIB1_SIB19_HEX[] = "4048880310e100000008280001021c0000";
+	n = hex_to_bytes(SIB1_SIB19_HEX, buf, sizeof(buf));
+	rc = sib1_cell(buf, n, &si, &sched);
+#define CHECK3(cond, msg) do { if (!(cond)) { printf("FAIL(sib19): %s\n", msg); fail++; } } while (0)
+	CHECK3(rc == 0, "sib1_cell rc (sib19)");
+	CHECK3(si.nplmn == 1 && si.plmn[0].mcc == EXP_MCC && si.plmn[0].mnc == EXP_MNC, "PLMN kept (sib19)");
+	CHECK3(si.tac == EXP_TAC && si.band == EXP_BAND, "TAC, band kept (sib19)");
+	CHECK3(sched.sib_schedule_mask == EXP_MASK, "mask = sibType3 only (sib19 skipped)");
+#undef CHECK3
+	printf("sib1 sib19 skipped: rc=%d mcc=%d tac=%u mask=0x%llx -> %s\n", rc, si.plmn[0].mcc, si.tac,
+	       (unsigned long long)sched.sib_schedule_mask, fail ? "FAIL" : "ok");
 	return fail ? 1 : 0;
 }

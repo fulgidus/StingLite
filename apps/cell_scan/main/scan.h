@@ -116,6 +116,10 @@ void scan_selftest(void);
 extern int scan_diag;
 /* false: 15 and 20 MHz cells stay at their MIB (a board's setting). */
 extern bool scan_wide;
+/* Read the SIB3/5/6/7 priorities (the cell reselection ones) in the SI window after SIB1: up to
+ * SI_SWEEP_MAX extra captures per cell, a scan is slower with it. On by default (the fork shows
+ * the priorities on the screen); `prio off` or the Cardputer's settings page turns it off. */
+extern bool scan_prio;
 /* Why SIB1 was not read, from a cell's sib1_rc; "read" when it was. */
 const char *scan_sib1_why(const struct cell *c);
 /* What scan_detect() makes the verdict from: the console, the screen, the sounds and the logs all use this. */

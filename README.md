@@ -418,6 +418,10 @@ one (the 2G-downgrade indicator), `legacy only` when legacy neighbours are adver
 Each cell also gets a JSON line with `"lte_prio"`, `"legacy_prio"` and `"downgrade"`. The SI message
 is walked entry by entry (`esp_sdr_si_scan`), so the usual SIB2 + SIB3 bundle in one message still
 yields SIB3, and each SI entry is swept with its own period and slot (SIB5 often sits in a later window).
+The sweep costs up to 16 extra captures per cell: it is on by default here (`prio off` at the console, or
+the Cardputer's settings page, turns it off for a faster scan). A SIB-Type in SIB1's schedulingInfoList that
+this version does not know (SIB19 and newer, an extension addition) is skipped: the SIB1 is still read
+(PLMN, TAC, band).
 
 A SIB1 whose `schedulingInfoList` has a single entry is flagged too (Rayhunter's `incomplete_sib` hint:
 a real cell normally announces several SI messages): ` | sib1 incomplete` on the scan line and
