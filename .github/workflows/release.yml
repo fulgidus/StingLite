@@ -1,13 +1,12 @@
-# Builds the receive-only cell scanner (apps/cell_scan). Every change of it on main goes to the browser flasher (GitHub
-# Pages); a tag v* makes a GitHub release. Only the scanner: no lab builds, nothing from private/. Also by hand (Actions
-# tab). A failed build (no_tx.cmake: transmit code in the image) publishes nothing.
+# Builds the receive-only cell scanner (apps/cell_scan) on v* tag pushes or manual dispatch. Tags make a GitHub release;
+# Pages deploys only on v* tags or manual dispatch from main, when FLASH_PAGES is true. Only the scanner: no lab builds,
+# nothing from private/. A failed build (no_tx.cmake: transmit code in the image) publishes nothing.
 name: release cell_scan
 on:
   workflow_dispatch:
   push:
-    branches: [main]
     tags: ["v*"]
-    paths: # for main; tags always run
+    paths: # tags always run; ignored for tag pushes
       - "apps/cell_scan/**"
       - "apps/lab_shell.*"
       - "components/**"
@@ -80,10 +79,10 @@ jobs:
             Board with only a USB-UART port (CH343, CP2102): `cell_scan-uart-merged.bin`, its prompt is on that port.
             M5Stack Cardputer ADV: `cell_scan-cardputer.bin`, to install with M5Launcher from the SD card.
   # The browser flasher (docs/flash with the images) on GitHub Pages: only when the owner has enabled Pages and set
-  # the repository variable FLASH_PAGES to true. From main only (the github-pages environment's rule).
+  # FLASH_PAGES to true, on v* tag pushes or manual dispatch from main. Ordinary main pushes never run this workflow.
   pages:
     needs: build
-    if: vars.FLASH_PAGES == 'true' && github.ref == 'refs/heads/main'
+    if: vars.FLASH_PAGES == 'true' && (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
     runs-on: ubuntu-latest
     permissions:
       pages: write
