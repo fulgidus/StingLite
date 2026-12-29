@@ -64,11 +64,13 @@ bool scan_sib1_incomplete(unsigned n_sched)
 	return n_sched < 2;
 }
 
-unsigned scan_sib1_anomalies(unsigned n_sched, unsigned nplmn, bool barred)
+unsigned scan_sib1_anomalies(bool decoded, unsigned n_sched, unsigned nplmn, bool barred, unsigned tac)
 {
+	if (!decoded) return 0;
 	unsigned a = 0;
 	if (nplmn > 1) a |= SCAN_SIB1_ANOM_MULTI_PLMN;
 	if (barred && n_sched > 0) a |= SCAN_SIB1_ANOM_BARRED_SI;
+	if (tac == 0 || tac == 0xffffU) a |= SCAN_SIB1_ANOM_TAC;
 	return a;
 }
 

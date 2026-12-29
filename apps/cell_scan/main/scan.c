@@ -1328,7 +1328,7 @@ struct scan_signals scan_cell_signals(const struct cell *c)
 	struct scan_signals sg = {
 		.unread = !c->sib1,
 		.hint = scan_cell_flagged(c->sib1 && scan_sib1_incomplete(c->n_sched),
-					  c->sib1 ? scan_sib1_anomalies(c->n_sched, c->si.nplmn, c->si.barred) : 0,
+					  scan_sib1_anomalies(c->sib1, c->n_sched, c->si.nplmn, c->si.barred, c->si.tac),
 					  c->sib1 ? (c->si_overflow ? SCAN_SI_ANOM_WINDOW_OVERFLOW : SCAN_SI_ANOM_NONE) : 0,
 					  c->sib1 && scan_si_unseen_counts(c->sib_schedule_mask, c->sib_seen_mask, c->snr_db),
 					  scan_priority_hints(c->lte_prio_set, c->lte_prio, c->legacy_prio_set,
@@ -1392,9 +1392,9 @@ void scan_print(const struct cell *c, int n)
 			size_t at = strlen(details);
 			snprintf(details + at, sizeof(details) - at, " | sib1 incomplete");
 		}
-		/* SIB1 anomalies (scan_verdict.c): more than one PLMN, or barred while scheduling SI. */
-		const unsigned sib1_anom = c->sib1
-			? scan_sib1_anomalies(c->n_sched, (unsigned)c->si.nplmn, c->si.barred) : 0;
+		/* SIB1 anomalies (scan_verdict.c): multiple PLMNs, barred while scheduling SI, or reserved-looking TAC. */
+		const unsigned sib1_anom = scan_sib1_anomalies(c->sib1, c->n_sched, (unsigned)c->si.nplmn, c->si.barred,
+							       c->si.tac);
 		if (sib1_anom & SCAN_SIB1_ANOM_MULTI_PLMN) {
 			size_t at = strlen(details);
 			snprintf(details + at, sizeof(details) - at, " | multi-plmn");
@@ -1402,6 +1402,10 @@ void scan_print(const struct cell *c, int n)
 		if (sib1_anom & SCAN_SIB1_ANOM_BARRED_SI) {
 			size_t at = strlen(details);
 			snprintf(details + at, sizeof(details) - at, " | barred with SI");
+		}
+		if (sib1_anom & SCAN_SIB1_ANOM_TAC) {
+			size_t at = strlen(details);
+			snprintf(details + at, sizeof(details) - at, " | tac anomaly");
 		}
 		/* SI schedule consistency (scan_verdict.c): a window spilling past its period, and a SIB
 		 * announced in the schedule that never decoded in the SI window sweep. */
@@ -1490,9 +1494,11 @@ void scan_print(const struct cell *c, int n)
 			       x->si.barred ? "true" : "false");
 		if (x->sib1 && scan_sib1_incomplete(x->n_sched)) P(",\"sib1_incomplete\":true");
 		if (x->sib1) {
-			const unsigned a = scan_sib1_anomalies(x->n_sched, (unsigned)x->si.nplmn, x->si.barred);
+			const unsigned a = scan_sib1_anomalies(true, x->n_sched, (unsigned)x->si.nplmn, x->si.barred,
+							       x->si.tac);
 			if (a & SCAN_SIB1_ANOM_MULTI_PLMN) P(",\"sib1_multi_plmn\":true");
 			if (a & SCAN_SIB1_ANOM_BARRED_SI) P(",\"sib1_barred_si\":true");
+			if (a & SCAN_SIB1_ANOM_TAC) P(",\"sib1_tac_anomaly\":true");
 			if ((x->si_overflow ? SCAN_SI_ANOM_WINDOW_OVERFLOW : SCAN_SI_ANOM_NONE) &
 			    SCAN_SI_ANOM_WINDOW_OVERFLOW) P(",\"si_window_overlap\":true");
 			if (scan_si_unseen(x->sib_schedule_mask, x->sib_seen_mask) != 0)

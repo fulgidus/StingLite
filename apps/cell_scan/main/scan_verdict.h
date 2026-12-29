@@ -36,12 +36,14 @@ bool scan_sib1_incomplete(unsigned n_sched);
  *   MULTI_PLMN: more than one PLMN in the PLMN-IdentityList (a normal cell broadcasts its operator; a
  *               multi-PLMN list is how a cell advertises several networks at once)
  *   BARRED_SI:  cellBarred=barred while the SIB1 still schedules SI (a barred cell should not serve UEs)
+ *   TAC:        tracking area code is 0x0000 or 0xffff (odd reserved-looking values)
  * An empty mask means no anomaly. Host-buildable. */
 enum scan_sib1_anomaly {
 	SCAN_SIB1_ANOM_MULTI_PLMN = 1U << 0,
 	SCAN_SIB1_ANOM_BARRED_SI = 1U << 1,
+	SCAN_SIB1_ANOM_TAC = 1U << 2,
 };
-unsigned scan_sib1_anomalies(unsigned n_sched, unsigned nplmn, bool barred);
+unsigned scan_sib1_anomalies(bool decoded, unsigned n_sched, unsigned nplmn, bool barred, unsigned tac);
 
 /* SI schedule consistency (36.331 5.2.1.2): the SI windows of the messages in schedulingInfoList are laid
  * out back to back — message i's window starts at x = i*w (w = si-WindowLength, in subframes) inside its

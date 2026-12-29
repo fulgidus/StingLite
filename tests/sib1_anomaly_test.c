@@ -56,7 +56,7 @@ int main(void)
 		struct sib1_info si;
 		struct sib1_sched sched = {0};
 		int rc = sib1_cell(buf, n, &si, &sched);
-		unsigned got = scan_sib1_anomalies(sched.n_sched, (unsigned)si.nplmn, si.barred);
+		unsigned got = scan_sib1_anomalies(rc == 0, sched.n_sched, (unsigned)si.nplmn, si.barred, si.tac);
 		bool ok = rc == 0 && si.nplmn == (int)v->exp_nplmn && si.barred == v->exp_barred &&
 			  got == v->exp_mask;
 		printf("%-18s rc=%d nplmn=%d barred=%d mask=0x%x (want 0x%x) -> %s\n",
@@ -64,11 +64,18 @@ int main(void)
 		if (!ok) fail++;
 	}
 	/* the rule itself, independent of the parser */
-	if (scan_sib1_anomalies(2, 1, false) != 0 ||
-	    scan_sib1_anomalies(2, 2, false) != SCAN_SIB1_ANOM_MULTI_PLMN ||
-	    scan_sib1_anomalies(2, 1, true) != SCAN_SIB1_ANOM_BARRED_SI ||
-	    scan_sib1_anomalies(1, 2, true) != (SCAN_SIB1_ANOM_MULTI_PLMN | SCAN_SIB1_ANOM_BARRED_SI) ||
-	    scan_sib1_anomalies(0, 1, true) != 0) {
+	if (scan_sib1_anomalies(true, 2, 1, false, 4321) != 0 ||
+	    scan_sib1_anomalies(true, 2, 2, false, 4321) != SCAN_SIB1_ANOM_MULTI_PLMN ||
+	    scan_sib1_anomalies(true, 2, 1, true, 4321) != SCAN_SIB1_ANOM_BARRED_SI ||
+	    scan_sib1_anomalies(true, 1, 2, true, 4321) != (SCAN_SIB1_ANOM_MULTI_PLMN | SCAN_SIB1_ANOM_BARRED_SI) ||
+	    scan_sib1_anomalies(true, 0, 1, true, 4321) != 0 ||
+	    scan_sib1_anomalies(true, 2, 1, false, 0) != SCAN_SIB1_ANOM_TAC ||
+	    scan_sib1_anomalies(true, 2, 1, false, 0xffff) != SCAN_SIB1_ANOM_TAC ||
+	    scan_sib1_anomalies(true, 2, 1, false, 1) != 0 ||
+	    scan_sib1_anomalies(true, 2, 1, false, 0xfffe) != 0 ||
+	    scan_sib1_anomalies(true, 2, 1, false, 4321) != 0 ||
+	    scan_sib1_anomalies(false, 2, 1, false, 0) != 0 ||
+	    scan_sib1_anomalies(false, 2, 1, false, 0xffff) != 0) {
 		printf("FAIL: scan_sib1_anomalies on boundary values\n");
 		fail++;
 	}

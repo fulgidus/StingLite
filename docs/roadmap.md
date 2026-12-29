@@ -59,8 +59,9 @@ Passive, nothing beyond what the scanner already hears.
       quick-action letters and `?` legend; `scripts/make_cardputer_bin.sh` builds the `.bin` for the M5
       Launcher (`CARDPUTER=1`). Host-tested layout/state (`tests/ui_layout_test.c`, `tests/ui_state_test.c`);
       the display orientation, the keymap and the battery divider are untested on a board.
-- [ ] **TAC anomaly**: a TAC that belongs to another area (needs a known TAC list/expected area; no
-      offline data today — flag only when a cell's TAC is 0 or the all-ones special value).
+- [x] **TAC anomaly (special values)**: flag SIB1 TAC 0x0000 or 0xffff as a soft SIB1 hint —
+      ` | tac anomaly`, JSON `sib1_tac_anomaly`, host-tested. **Still open:** identifying a TAC
+      that belongs to another area needs a known TAC list/expected area; no offline data today.
 
 ## Next: sniff the downlink of a UE (still no connection of our own)
 
